@@ -26,7 +26,7 @@ impl<T, C> Page<T, C> {
     pub fn last(items: Vec<T>) -> Self { Page { items, cursor: None } }
 }
 
-/// Items loading a page at a time (see the [module](self)).
+/// Items loaded a page at a time by [`Ui::async_items`].
 pub struct AsyncItems<'b, T: 'static, C: 'static> {
     /// The items of the pages landed, in order.
     pub items: Input<'b, Vec<T>>,

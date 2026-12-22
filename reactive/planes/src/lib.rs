@@ -1,5 +1,5 @@
-//! craft_reactive's model on families, bit planes and typed columns: a
-//! prototype to measure against craft_reactive (`examples/compare.rs`).
+//! Craft's reactive graph groups cells into families backed by bit planes
+//! and typed columns. See `examples/compare.rs` for graph benchmarks.
 //!
 //! - **Families by type.** Every `cx.input::<T>` is a slot of one family
 //!   per `T`; every `cx.derive(f)` (and `cx.effect`) of one closure type a
@@ -22,9 +22,9 @@
 //!   stored), the sink applies each changed entry's difference, and folds
 //!   again only when a cell the map read changed.
 //!
-//! Semantics as craft_reactive's: lazy, pulled through Clean/Check/Dirty,
-//! equality cutoff, dynamic dependencies; effects delivered when the
-//! outermost transaction ends (or at `flush`).
+//! Reads pull through Clean/Check/Dirty states with equality cutoffs and
+//! dynamic dependencies. Effects run at the end of the outermost
+//! transaction or at `flush`.
 
 #![no_std]
 extern crate alloc;
@@ -33,6 +33,7 @@ extern crate std;
 
 mod sorted;
 use sorted::Sorted;
+pub mod hot;
 mod scope;
 pub use scope::{Scope, Child, Parent, Dispose, Effect, Handler};
 mod chain;
@@ -50,6 +51,10 @@ mod sort_by;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick, Same};
 mod project;
 pub use project::{Collection, Draft, Entry};
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
+#[cfg(feature = "diagnostics")]
+pub use diagnostics::{CellId, Checkpoint, Dependency, DependencyReport, DependencyState, DiagnosticTarget};
 mod inspect;
 pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
@@ -88,6 +93,8 @@ mod measured;
 pub mod runs;
 pub use measured::Measured;
 mod rank_step;
+mod effect_bits;
+use effect_bits::{CHECK, DEAD, DIRTY, PENDING, visit_bits};
 mod ranked;
 pub use ranked::Ranked;
 mod members;
@@ -206,13 +213,9 @@ impl core::ops::DerefMut for Block {
     fn deref_mut(&mut self) -> &mut [u64; 8] { &mut self.0 }
 }
 
-const DIRTY: usize = 0;
-const CHECK: usize = 1;
 const COMPUTING: usize = 2;
 /// A derived slot holds a value; an entry of a collection is there.
 const PRESENT: usize = 3;
-/// An effect to look at in the flush.
-const PENDING: usize = 4;
 /// An effect whose value changed, to deliver.
 const DELIVER: usize = 5;
 /// A sink to fold again whole (a cell its map reads changed).
@@ -225,11 +228,6 @@ const GHOST: usize = GENERAL;
 /// How many times a sink folds again in one run (`Cx::refold`) before it
 /// is left to fold whole at its next run.
 const REFOLD_LIMIT: usize = 8;
-/// A slot whose cell was disposed (its scope ended): free, to be reused. A
-/// dead slot is also marked dirty and check at once (never so otherwise):
-/// a read's test for fresh is dirty or check, unchanged, and what marks
-/// readers skips a dirty slot already.
-const DEAD: usize = 7;
 
 impl Marks {
     /// Makes room for slot `s` (every slot of the family is made so).
@@ -265,7 +263,8 @@ impl Marks {
     #[inline(always)]
     fn block(&mut self, s: u32) -> (&mut [u64; 8], u64) {
         // SAFETY: `s` is a slot of the family, made with `ensure`.
-        (unsafe { &mut self.blocks.get_unchecked_mut((s >> 6) as usize).0 }, 1u64 << (s & 63))
+        let (word, bit) = effect_bits::address(s);
+        (unsafe { &mut self.blocks.get_unchecked_mut(word as usize).0 }, bit)
     }
 
     /// Slot `s` dirty (not check: dirty and check at once is dead).
@@ -278,26 +277,29 @@ impl Marks {
 
     #[inline(always)]
     fn pend(&mut self, slot: u32) {
-        self.pend_word(slot >> 6, 1 << (slot & 63));
+        let (word, bit) = effect_bits::address(slot);
+        self.pend_word(word, bit);
     }
 
     #[inline(always)]
     fn pend_word(&mut self, word: u32, bits: u64) {
         debug_assert_ne!(bits, 0);
-        let pending = &mut self.blocks[word as usize][PENDING];
-        if *pending == 0 { self.pending_blocks.push(word); }
-        *pending |= bits;
+        effect_bits::pend_word(&mut self.blocks[word as usize].0, &mut self.pending_blocks, word, bits);
     }
 
     fn drain_pending(&mut self, mut visit: impl FnMut(u32)) {
         self.drain_words(|word, bits| visit_bits(word, bits, &mut visit));
     }
 
+    #[inline]
+    fn take_pending(block: &mut Block) -> u64 {
+        effect_bits::take_pending(&mut block.0)
+    }
+
     fn drain_words(&mut self, mut visit: impl FnMut(u32, u64)) {
         self.pending_blocks.sort_unstable();
         for word in self.pending_blocks.drain(..) {
-            let block = &mut self.blocks[word as usize];
-            let bits = core::mem::take(&mut block[PENDING]) & !block[DEAD];
+            let bits = Self::take_pending(&mut self.blocks[word as usize]);
             if bits != 0 { visit(word, bits); }
         }
     }
@@ -638,10 +640,14 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, MapFold, Project, Aspect, Fan }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, MapFold, Project, Aspect, Fan, Retired }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
+    /// Pure caches with a patchable compute. In particular, skip watchers
+    /// (which deliver unconditionally), async work and stored inputs.
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    fn reloadable(&self) -> bool { false }
     /// Runs slot `s`'s rule and keeps its result: whether it changed.
     /// `at`: the slot's place in its columns' chunks (`locate(s)`; a block
     /// run finds it from the block's). `had`: it holds a value; `full`: a
@@ -820,6 +826,14 @@ impl<M: Mode, B: Brand> Fam<M, B> {
 
 
 struct Graph<M: Mode, B: Brand> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    code_version: u64,
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    code_sites: hot::Sites,
+    #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+    automatic: hot::Bindings,
+    #[cfg(feature = "diagnostics")]
+    diagnostics: diagnostics::Diagnostics,
     fams: Col<Fam<M, B>>,
     by_type: BTreeMap<(u8, TypeId), u32>,
     /// The running rule (`NONE` outside one) and where its reads begin on
@@ -886,6 +900,9 @@ struct Graph<M: Mode, B: Brand> {
     acts: actions::Acts<M, B>,
     #[cfg(feature = "std")]
     has_async: bool,
+    // Keep last. Jobs, handlers and cleanup closures may borrow these
+    // values, including in their destructors when the graph is dropped.
+    root_allocations: scope::RootAllocations,
 }
 
 // ---------------------------------------------------------------- modes
@@ -1159,6 +1176,7 @@ pub trait Value<Mk>: Sized {
     /// The cell's handle.
     type Cell<B: Brand>;
     #[doc(hidden)]
+    #[cfg_attr(any(feature = "diagnostics", all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))), track_caller)]
     fn derive_in<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Self + Holds<M> + Outlives<B>>(cx: &mut Cx<M, B>, f: F) -> Self::Cell<B> where Self::Out: Shares<M> + Outlives<B>, Self: Holds<M> + Outlives<B>;
 }
 
@@ -1172,7 +1190,12 @@ impl<T: PartialEq> Value<Now> for T {
     type Cell<B: Brand> = Derived<T, B>;
     #[inline(always)]
     fn derive_in<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(cx: &mut Cx<M, B>, f: F) -> Derived<T, B> where T: Shares<M> + Outlives<B> {
-        cx.derive_now(f)
+        // Only synchronous user rules have a directly patchable source site.
+        // Internal derives and future constructors use different lifecycles.
+        let cell = cx.derive_now(f);
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        cx.g.get_mut().code_sites.insert(core::panic::Location::caller(), cell.id);
+        cell
     }
 }
 
@@ -1260,7 +1283,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph {
+            #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+            code_version: hot::version(),
+            #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+            code_sites: Default::default(),
+            #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+            automatic: Default::default(),
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1314,6 +1344,22 @@ impl<M: Mode, B: Brand> Drop for Cx<M, B> {
 pub trait Handle<B: Brand>: Copy {
     #[doc(hidden)]
     fn raw(self) -> u64;
+    #[doc(hidden)]
+    fn __check_root(self, _root: u64) {}
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    // Handle is public and safe to implement. A raw coordinate from it
+    // cannot be passed directly to the graph's unchecked column indices.
+    #[inline]
+    fn handle_id(&self, h: impl Handle<B>) -> Id {
+        h.__check_root(self.root_id());
+        let x = h.raw();
+        let fam = self.gr().fams.0.get(fam_of(x) as usize).expect("invalid cell family");
+        let s = slot_of(x);
+        assert!((s as usize) < fam.readers.len() && !fam.marks.get(DEAD, s), "invalid or disposed cell");
+        x
+    }
 }
 
 macro_rules! handle {
@@ -1371,6 +1417,10 @@ macro_rules! handle {
             #[inline(always)]
             fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
                 C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id());
+                // A self-disposing callback can still have this handle.
+                // Do not let it repopulate a detached family, even while
+                // its closure is pinned by the active owner.
+                if C::SCOPED && cx.gr().fams[fam_of(self.id) as usize].kind == Kind::Retired { disposed(); }
                 self.id
             }
         }
@@ -1382,6 +1432,8 @@ macro_rules! cell_handle {
         impl<T, B: Brand, C: Brand> Handle<C> for $name<T, B> where B: Under<C> {
             #[inline(always)]
             fn raw(self) -> u64 { self.id }
+            #[inline(always)]
+            fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.stamp), root); }
         }
     };
 }
@@ -1514,10 +1566,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// A family of its own (a `family`, a `keyed`, a sum), owned by the
     /// scope being built.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn new_fam<'a>(&mut self, kind: Kind, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
+        self.assert_building_live();
         let g = self.g.get_mut();
         g.fams.push(Fam::new(kind, erase(ops)));
         let f = g.fams.len() as u32 - 1;
+        #[cfg(feature = "diagnostics")]
+        if matches!(kind, Kind::Sum | Kind::MapFold) { g.diagnostics.created(id(f, 0), None); }
         self.own_fam(f);
         f
     }
@@ -1752,22 +1808,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let kind = fam.kind;
         if kind == Kind::Fan { Self::fan_out(g, f, s); return false; }
         let (b, bit) = fam.marks.block(s);
-        if b[DIRTY] & bit != 0 { return false; }
-        let was_check = b[CHECK] & bit != 0;
-        if dirty { b[DIRTY] |= bit; b[CHECK] &= !bit; }
-        else if was_check { return false; } else { b[CHECK] |= bit; }
+        if !effect_bits::raise_one(b, bit, dirty) && tasks::take_suspended(kind, b, bit) == 0 { return false; }
         // CHECK effects already have a turn (or await an async wake).
         // Promoting one while pulling its source must not queue it twice.
-        if kind == Kind::Effect && !was_check {
+        if kind == Kind::Effect {
             fam.marks.pend(s);
-            if !fam.queued { fam.queued = true; g.pending.push(f); }
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, f);
         }
-        !was_check
+        true
     }
 
     /// `x`'s value changed: its readers dirty, theirs check.
     #[inline(always)]
     fn changed(&self, x: Id) {
+        #[cfg(feature = "diagnostics")]
+        self.g().diagnostics.changed(x);
         let w = self.g().fams[fam_of(x) as usize].readers[slot_of(x) as usize];
         if w == NONE { return; }
         // A map fold that is the only reader is pulling this value
@@ -1796,15 +1851,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             let fam = &mut g.fams[rf as usize];
             let (b, bit) = fam.marks.block(rs);
-            if b[DIRTY] & bit == 0 {
-                let was_check = b[CHECK] & bit != 0;
-                b[DIRTY] |= bit;
-                b[CHECK] &= !bit;
-                if kind == Kind::Effect && !was_check {
+            if effect_bits::raise_one(b, bit, true) || tasks::take_suspended(kind, b, bit) != 0 {
+                if kind == Kind::Effect {
                     fam.marks.pend(rs);
-                    if !fam.queued { fam.queued = true; g.pending.push(rf); }
+                    effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, rf);
                 }
-                if !was_check && has_readers { g.work.push(w); }
+                if has_readers { g.work.push(w); }
             }
         } else {
             Self::raise_overflow::<true>(g, x, (w & !OVER) as usize);
@@ -1889,24 +1941,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             return;
         }
         let block = &mut fam.marks.blocks[at];
-        let new = bits & !block[DIRTY];
-        let was_clean = new & !block[CHECK];
-        if new == 0 { return; }
+        let retry = tasks::take_suspended(kind, block, bits);
+        if bits & !block[DIRTY] == 0 && retry == 0 { return; }
+        let (dirty, check, was_clean) = effect_bits::raise(block[DIRTY], block[CHECK], bits, CHANGED);
         if CHANGED {
-            block[DIRTY] |= new;
-            block[CHECK] &= !new;
-            if kind == Kind::Sum { block[GENERAL] |= new; }
-        } else {
-            block[CHECK] |= was_clean;
+            if kind == Kind::Sum { block[GENERAL] |= dirty & !block[DIRTY]; }
+            block[DIRTY] = dirty;
         }
-        if was_clean == 0 { return; }
+        block[CHECK] = check;
+        let propagate = was_clean | retry;
+        if propagate == 0 { return; }
         if kind == Kind::Effect {
-            fam.marks.pend_word(word, was_clean);
-            if !fam.queued { fam.queued = true; g.pending.push(family); }
+            fam.marks.pend_word(word, propagate);
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, family);
             // Effects are terminal. Their outputs only go to apply.
             return;
         }
-        visit_bits(word, was_clean, |slot| {
+        visit_bits(word, propagate, |slot| {
             if fam.readers[slot as usize] != NONE { g.work.push(id(family, slot)); }
         });
     }
@@ -1925,22 +1976,29 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
+    /// Follow a source's reader edge now. Queue only its readers' own
+    /// outgoing work, keeping long chains on the explicit stack.
+    #[inline(always)]
+    fn propagate_readers(g: &mut Graph<M, B>, x: Id, w: u64) {
+        if w == NONE { return; }
+        if w & OVER == 0 {
+            let (family, slot) = (fam_of(w), slot_of(w));
+            let fold = g.fams[family as usize].kind == Kind::MapFold;
+            if fold { Self::mark_map_fold(&g.fams[family as usize], x); }
+            if Self::raise(g, family, slot, fold) && g.fams[family as usize].readers[slot as usize] != NONE {
+                g.work.push(w);
+            }
+        } else {
+            Self::raise_overflow::<false>(g, x, (w & !OVER) as usize);
+        }
+    }
+
     /// Marks check everything that reads what is on the work list.
     fn propagate(&self) {
         let g = self.g();
         while let Some(x) = g.work.pop() {
             let w = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
-            if w == NONE { continue; }
-            if w & OVER == 0 {
-                let (family, slot) = (fam_of(w), slot_of(w));
-                let fold = g.fams[family as usize].kind == Kind::MapFold;
-                if fold { Self::mark_map_fold(&g.fams[family as usize], x); }
-                if Self::raise(g, family, slot, fold) && g.fams[family as usize].readers[slot as usize] != NONE {
-                    g.work.push(w);
-                }
-                continue;
-            }
-            Self::raise_overflow::<false>(g, x, (w & !OVER) as usize);
+            Self::propagate_readers(g, x, w);
         }
     }
 
@@ -2114,7 +2172,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             let srcs = Self::sources_of(g, n);
             let Some(&src) = srcs.get(i as usize) else {
-                g.fams[f as usize].marks.clear(CHECK, s);
+                let fam = &mut g.fams[f as usize];
+                fam.marks.clear(CHECK, s);
+                #[cfg(feature = "std")]
+                if g.has_async { fam.marks.clear(tasks::suspended(fam.kind), s); }
                 g.checks.pop();
                 continue;
             };
@@ -2172,7 +2233,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             b[GENERAL] &= !bit;
             // A sink applying differences reads only the changed entries'
             // cells: what it read before stays read.
-            if had && !full { g.reads.extend_from_slice(Self::sources_in(&g.fams, x)); }
+            if had && !full && fam.sources[s as usize] != NONE {
+                g.reads.extend_from_slice(Self::sources_in(&g.fams, x));
+            }
             full
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
@@ -2180,6 +2243,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let through = trace::Through::new(unsafe { &*ops }, if kind == Kind::Effect { "effect" } else { "rule" });
         #[cfg(feature = "std")]
         let changed = if !EFFECT && g.has_async {
+            g.fams[f as usize].marks.clear(tasks::suspended(kind), s);
             // A first run while a hold is open: it reads committed answers
             // (no last value of its own to show while held).
             let first = !had && matches!(kind, Kind::Derived | Kind::Member) && self.holds_open();
@@ -2195,7 +2259,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
         #[cfg(not(feature = "std"))]
         let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
-        let changed = changed | (kind == Kind::Sum && self.refold(x, start, ops));
+        let (changed, retry) = if kind == Kind::Sum && !self.gr().missed.is_empty() {
+            self.refold(x, start, ops, changed)
+        } else { (changed, false) };
         drop(through);
         let g = self.g();
         (g.running, g.running_from) = outer;
@@ -2204,24 +2270,29 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[COMPUTING] &= !bit;
         b[DIRTY] &= !bit;
         b[CHECK] &= !bit;
-        if kind == Kind::MapFold { b[GENERAL] &= !bit; }
+        // Reading a missed cell again can empty the list during the
+        // run. In that case its GENERAL mark must still be cleared.
+        if matches!(kind, Kind::Sum | Kind::MapFold) && !retry { b[GENERAL] &= !bit; }
         if kind == Kind::MapFold && had && !full {
             self.append_members(x, start);
         } else {
             self.reconcile(x, start);
         }
         if changed {
-            if kind == Kind::Effect { self.g().fams[f as usize].marks.set(DELIVER, s); } else { self.changed(x); }
+            if kind == Kind::Effect {
+                #[cfg(feature = "diagnostics")]
+                self.g().diagnostics.changed(x);
+                self.g().fams[f as usize].marks.set(DELIVER, s);
+            } else { self.changed(x); }
         }
     }
 
     /// Sink `x`'s run brought a source up to date (a projection it reads
     /// by key) whose writes changed cells `x` had read and did not read
     /// again (`missed`): it folds every entry again, until none is missed;
-    /// whether a run reported a change. Marks the run raised are its own:
-    /// cleared (`GENERAL`; `run` clears the rest).
-    fn refold(&self, x: Id, start: usize, ops: *const dyn Ops<M, B>) -> bool {
-        let mut changed = false;
+    /// whether any run reported a change and whether to retry next time.
+    #[cold]
+    fn refold(&self, x: Id, start: usize, ops: *const dyn Ops<M, B>, mut changed: bool) -> (bool, bool) {
         for _ in 0..REFOLD_LIMIT {
             let g = self.g();
             let n = g.missed.len();
@@ -2235,30 +2306,44 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if g.missed.iter().any(|m| m.0 == x) {
             // Still missing cells: left to fold whole at its next run.
             g.missed.retain(|m| m.0 != x);
-            return changed;
+            return (changed, true);
         }
-        g.fams[fam_of(x) as usize].marks.clear(GENERAL, slot_of(x));
-        changed
+        (changed, false)
     }
 
     // ------------------------------------------------------------ effects
 
     /// Delivers the effects whose values changed.
+    #[inline]
     pub fn flush(&mut self) {
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        self.reload_at_boundary();
+        #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+        self.auto_boundary();
+        // Pure pulls need no delivery frame. Scope retirement, a mailbox,
+        // host hooks and choice families can all bring work to an empty round.
+        let g = self.g.get_mut();
+        #[cfg(feature = "std")]
+        if g.inbox.is_some() { return self.flush_rounds(); }
+        if g.pending.is_empty() && g.whiches.is_empty() && g.round_hook.is_none() && !g.sc.needs_burial() {
+            g.round_now = 0;
+            return;
+        }
+        self.flush_rounds();
+    }
+
+    fn flush_rounds(&mut self) {
         self.g.get_mut().sc.flushing += 1;
-        // What other threads sent first: their edits are writes like any.
+        // A root effect may run during a child build. The apply must
+        // register new work with the owner of the effect. Root is the
+        // default here, child effects re-enter their scope on delivery.
+        let outer = if B::SCOPED { core::mem::replace(&mut self.g.get_mut().sc.building, scope::ROOT) } else { 0 };
+        let guard = FlushGuard(self as *const Self, outer);
+        // Mailbox callbacks can unwind too. Enter the guard before them.
         #[cfg(feature = "std")]
         self.receive();
-        // Round by round: the effects pending now, in creation order; those
-        // an effect's apply makes pending go to the next round.
-        // Guarded: a panic in an effect leaves no frame behind, and the
-        // flush ends (its scopes are buried by a later one).
-        // A fresh context: what an effect's apply makes belongs to the
-        // context, not to the scope whose handler or build is running (the
-        // apply's handles are typed by its own scope, which may outlive
-        // that one). A UI enters the effect's scope itself (`Cx::enter`).
-        let outer = if B::SCOPED { core::mem::replace(&mut self.g.get_mut().sc.building, scope::ROOT) } else { 0 };
-        let guard = FlushGuard(self as *const Self);
+        // Effects deliver in creation order. Writes from an apply queue
+        // work for the next round, even on the single-word fast path.
         for rounds in 0.. {
             // A bug in the program (effects that keep writing what they
             // read): a panic, the graph left sound.
@@ -2270,10 +2355,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     let pending = core::mem::take(&mut g.pending);
                     let (effects, bindings): (Vec<u32>, Vec<u32>) = pending.into_iter().partition(|&f| g.fams[f as usize].made.0.first().is_some_and(|&m| m < LATE));
                     g.pending = bindings;
-                    self.deliver_round();
-                    let g = self.g.get_mut();
-                    g.pending.extend(effects);
-                    g.deferred = true;
+                    let deferred = DeferredEffects(self, effects);
+                    deferred.0.deliver_round();
                     break
                 }
                 self.rounds_exceeded()
@@ -2300,8 +2383,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // A changed source would have promoted us to DIRTY.
             if let &[source] = Self::sources_of(self.gr(), x) {
                 let m = &self.gr().fams[fam_of(source) as usize].marks;
-                if !m.get(DIRTY, slot_of(source)) && !m.get(CHECK, slot_of(source)) {
-                    self.g().fams[f as usize].marks.clear(CHECK, s);
+                // The only source is fresh or definitely dirty. Pull it
+                // directly, then test the promotion, just as check_in does.
+                // A checked or disposed source needs the general walk.
+                if !m.get(CHECK, slot_of(source)) {
+                    if m.get(DIRTY, slot_of(source)) { self.run(source); }
+                    let marks = &mut self.g().fams[f as usize].marks;
+                    if marks.get(DIRTY, s) { self.run_rule::<true>(x); }
+                    else { marks.clear(CHECK, s); }
                     return;
                 }
             }
@@ -2311,43 +2400,68 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Delivers the effects pending now, in creation order; whether there
     /// were any.
+    #[inline]
     fn deliver_round(&mut self) -> bool {
         // What the host brings up to date before a round (a UI's layout,
         // which rules then read as it is now): its writes join the round.
         if let Some(hook) = self.g.get_mut().round_hook { hook(self); }
-        self.settle_whiches();
-        {
-            let g = self.g.get_mut();
-            if g.pending.is_empty() { return false; }
-            let mut round = core::mem::take(&mut g.round);
-            round.clear();
-            // One family without reused slots is already in creation
-            // order. Keep its sparse pending words packed until delivery.
-            let packed = g.pending.len() == 1 && !g.fams[g.pending[0] as usize].reused;
-            while let Some(f) = g.pending.pop() {
-                let fam = &mut g.fams[f as usize];
+        if !self.gr().whiches.is_empty() { self.settle_whiches(); }
+        if self.gr().pending.is_empty() { return false; }
+        self.deliver_pending();
+        true
+    }
+
+    fn deliver_pending(&mut self) {
+        let g = self.g.get_mut();
+        // A single word is already sorted. Keep the snapshot on the
+        // stack so callbacks can freely queue another round.
+        if let &[f] = g.pending.as_slice() {
+            let fam = &mut g.fams[f as usize];
+            if !fam.reused && fam.marks.pending_blocks.len() == 1 {
+                g.pending.clear();
                 fam.queued = false;
                 fam.fresh = false;
-                if packed {
-                    fam.marks.drain_words(|word, bits| round.push((bits, id(f, word))));
-                } else {
-                    fam.marks.drain_pending(|s| round.push((fam.made[s as usize], id(f, s))));
-                }
+                let word = fam.marks.pending_blocks.pop().unwrap();
+                let bits = Marks::take_pending(&mut fam.marks.blocks[word as usize]);
+                let snapshot = [(bits, id(f, word))];
+                self.visit_snapshot(Delivery::Words(&snapshot), Self::deliver_one);
+                return;
             }
-            if !packed { round.sort_by_key(|e| e.0); }
-            let delivery = if packed { Delivery::Words(&round) } else { Delivery::Ordered(&round) };
-            let guard = Repend(self, delivery);
-            delivery.visit(|x| guard.0.deliver_one(x));
-            core::mem::forget(guard);
-            // Reuse small snapshots without retaining a large peak.
-            if round.capacity() <= 1024 { self.g.get_mut().round = round; }
         }
-        true
+        let mut round = core::mem::take(&mut g.round);
+        round.clear();
+        // One family without reused slots is already in creation
+        // order. Keep its sparse pending words packed until delivery.
+        let packed = g.pending.len() == 1 && !g.fams[g.pending[0] as usize].reused;
+        while let Some(f) = g.pending.pop() {
+            let fam = &mut g.fams[f as usize];
+            fam.queued = false;
+            fam.fresh = false;
+            if packed {
+                fam.marks.drain_words(|word, bits| round.push((bits, id(f, word))));
+            } else {
+                fam.marks.drain_pending(|s| round.push((fam.made[s as usize], id(f, s))));
+            }
+        }
+        if !packed { round.sort_by_key(|e| e.0); }
+        let delivery = if packed { Delivery::Words(&round) } else { Delivery::Ordered(&round) };
+        self.visit_snapshot(delivery, Self::deliver_one);
+        // Reuse small snapshots without retaining a large peak.
+        if round.capacity() <= 1024 { self.g.get_mut().round = round; }
+    }
+
+    /// Delivery and round-limit cleanup both invoke user rules. If one
+    /// unwinds, restore the whole snapshot, including the unvisited tail.
+    fn visit_snapshot(&mut self, delivery: Delivery<'_>, mut visit: impl FnMut(&mut Self, Id)) {
+        let guard = Repend(self, delivery);
+        delivery.visit(|x| visit(guard.0, x));
+        core::mem::forget(guard);
     }
 
     #[inline]
     fn deliver_one(&mut self, x: Id) {
         let (f, s) = (fam_of(x), slot_of(x));
+        if B::SCOPED && self.gr().fams[f as usize].kind == Kind::Retired { return; }
         // One disposed by an apply before it, this round, looks fresh
         // and has nothing to deliver.
         if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) {
@@ -2382,16 +2496,30 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &mut g.fams[fam_of(x) as usize];
         fam.marks.pend(slot_of(x));
         fam.marks.set(DELIVER, slot_of(x));
-        if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
+        effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_of(x));
     }
 
     /// Writes deliver nothing by themselves: effects wait for `flush` or a
-    /// transaction's end, as craft_reactive's.
+    /// transaction's end.
     #[inline(always)]
     fn before_write(&mut self) {}
 
     #[inline(always)]
     fn after_write(&mut self) {}
+
+    // A callback can unwind. Restore nesting without running user
+    // effects during unwinding. Writes stay visible, so the next flush
+    // delivers them even when the caller caught a nested panic.
+    #[inline]
+    fn without_delivery<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        struct Depth<'a, M: Mode, B: Brand>(&'a mut Cx<M, B>);
+        impl<M: Mode, B: Brand> Drop for Depth<'_, M, B> {
+            fn drop(&mut self) { self.0.g.get_mut().depth -= 1; }
+        }
+        self.g.get_mut().depth += 1;
+        let guard = Depth(self);
+        f(guard.0)
+    }
 
     /// Group writes and deliver effects once when the outermost transaction ends.
     /// An ordinary closure reads its writes immediately and returns its own result.
@@ -2412,10 +2540,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// ```
     pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.before_write();
-        self.g.get_mut().depth += 1;
-        let r = f(self);
+        let r = self.without_delivery(f);
         let g = self.g.get_mut();
-        g.depth -= 1;
         // Inside a flush (an effect's apply), the flush's next round
         // delivers what this made pending: no nested flush, so mounting
         // inside an effect cannot recurse.
@@ -2436,22 +2562,16 @@ impl<M: Mode, B: Brand> Drop for FrameGuard<M, B> {
 }
 
 /// `flush`'s: the frames reset, and the flush ends.
-struct FlushGuard<M: Mode, B: Brand>(*const Cx<M, B>);
+struct FlushGuard<M: Mode, B: Brand>(*const Cx<M, B>, u32);
 
 impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
     fn drop(&mut self) {
         // SAFETY: made from a live `&mut Cx`, dropped within its borrow.
         let cx = unsafe { &*self.0 };
         cx.reset_frames();
-        cx.g().sc.flushing -= 1;
-    }
-}
-
-#[inline]
-fn visit_bits(word: u32, mut bits: u64, mut visit: impl FnMut(u32)) {
-    while bits != 0 {
-        visit(word << 6 | bits.trailing_zeros());
-        bits &= bits - 1;
+        let sc = &mut cx.g().sc;
+        if B::SCOPED { sc.building = self.1; }
+        sc.flushing -= 1;
     }
 }
 
@@ -2475,6 +2595,19 @@ impl Delivery<'_> {
     }
 }
 
+/// Temporarily hide deferred families from bindings. Their queued flags
+/// stay set, so even if a hook or binding unwinds we must restore the
+/// indices alongside any work queued during the final round.
+struct DeferredEffects<'a, M: Mode, B: Brand>(&'a mut Cx<M, B>, Vec<u32>);
+
+impl<M: Mode, B: Brand> Drop for DeferredEffects<'_, M, B> {
+    fn drop(&mut self) {
+        let g = self.0.g.get_mut();
+        effect_bits::restore_families(&mut g.pending, &mut self.1);
+        g.deferred = true;
+    }
+}
+
 /// On a panic, queue the snapshot again. Already delivered slots are fresh.
 struct Repend<'a, M: Mode, B: Brand>(&'a mut Cx<M, B>, Delivery<'a>);
 
@@ -2484,7 +2617,7 @@ impl<M: Mode, B: Brand> Drop for Repend<'_, M, B> {
         self.1.visit(|x| {
             let fam = &mut g.fams[fam_of(x) as usize];
             fam.marks.pend(slot_of(x));
-            if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_of(x));
         });
     }
 }
@@ -2519,23 +2652,50 @@ impl<M: Mode, B: Brand> Ops<M, B> for WholeCol {
 
 // ---------------------------------------------------------------- inputs
 
-struct InputCol<T> { vals: UnsafeCell<Vec<T>> }
+// A scoped input may borrow a scope allocation. Its value goes at burial,
+// leaving a hole until reuse. Persistent brands keep stale handles readable,
+// so every slot of their column stays initialized until context teardown.
+struct InputCol<T> { vals: UnsafeCell<Vec<MaybeUninit<T>>> }
 
 impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<T>() }
-    // Values stay until reused, and go with the `Vec`.
+
+    fn free(&self, s: u32, present: bool) {
+        if B::SCOPED && present {
+            // SAFETY: retirement took PRESENT. Burial runs once, before
+            // the slot can be reused and while its borrowed data is live.
+            unsafe { (&mut *self.vals.get())[s as usize].assume_init_drop(); }
+        }
+    }
+
+    fn release(&mut self, present: &Plane, _: &Plane) {
+        if !core::mem::needs_drop::<T>() { return; }
+        let vals = self.vals.get_mut();
+        if B::SCOPED {
+            for (s, value) in vals.iter_mut().enumerate() {
+                if present.contains(s as u32) {
+                    // SAFETY: only initialized slots retain PRESENT.
+                    unsafe { value.assume_init_drop(); }
+                }
+            }
+        } else {
+            // SAFETY: free kept every value initialized, even in dead slots.
+            // Drop as a slice so unwinding also drops the remaining values.
+            let all = core::ptr::slice_from_raw_parts_mut(vals.as_mut_ptr().cast::<T>(), vals.len());
+            unsafe { core::ptr::drop_in_place(all); }
+        }
+    }
 }
-
-
-
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new input cell.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn input<T: Shares<M> + Outlives<B>>(&mut self, v: T) -> Input<T, B> { self.input_in(v) }
 
     /// `input`, its bounds checked by the caller.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn input_in<T>(&mut self, v: T) -> Input<T, B> {
         self.before_write();
         let f = self.fam_for(Kind::Input, type_key::<T>(), || {
@@ -2544,21 +2704,40 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         });
         let fam = &mut self.g.get_mut().fams[f as usize];
         // SAFETY: the column is `InputCol<T>` (its family is `T`'s).
-        let vals = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Vec<T>>)).get() };
+        let vals = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Vec<MaybeUninit<T>>>)).get() };
         let s = match fam.free.pop() {
-            // A freed slot keeps its value until reused (a stale handle reads
-            // a value, never freed memory).
-            Some(s) => { vals[s as usize] = v; fam.marks.revive(s); s }
-            None => { vals.push(v); fam.slot(); vals.len() as u32 - 1 }
+            Some(s) => {
+                let slot = &mut vals[s as usize];
+                if B::SCOPED { slot.write(v); }
+                // SAFETY: persistent slots still hold the previous value.
+                else { unsafe { *slot.assume_init_mut() = v; } }
+                fam.marks.revive(s);
+                s
+            }
+            None => { vals.push(MaybeUninit::new(v)); fam.slot(); vals.len() as u32 - 1 }
         };
+        if B::SCOPED { fam.marks.set(PRESENT, s); }
         self.own(id(f, s));
         Input::at(id(f, s), self.g.get_mut().root)
     }
 
     #[inline(always)]
-    fn input_vals<T>(&self, x: Id) -> *mut Vec<T> {
+    fn input_vals<T>(&self, x: Id) -> *mut Vec<MaybeUninit<T>> {
         let fam = &self.gr().fams[fam_of(x) as usize];
-        unsafe { (*(fam.vals as *const UnsafeCell<Vec<T>>)).get() }
+        if B::SCOPED && !fam.marks.get(PRESENT, slot_of(x)) { disposed(); }
+        unsafe { (*(fam.vals as *const UnsafeCell<Vec<MaybeUninit<T>>>)).get() }
+    }
+
+    /// SAFETY: x identifies an input of type T in this context.
+    #[inline(always)]
+    unsafe fn input_ref<T>(&self, x: Id) -> &T {
+        unsafe { (&*self.input_vals::<T>(x)).get_unchecked(slot_of(x) as usize).assume_init_ref() }
+    }
+
+    /// SAFETY: x identifies an input of type T in this context.
+    #[inline(always)]
+    unsafe fn input_mut<T>(&mut self, x: Id) -> &mut T {
+        unsafe { (&mut *self.input_vals::<T>(x)).get_unchecked_mut(slot_of(x) as usize).assume_init_mut() }
     }
 }
 
@@ -2568,7 +2747,7 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Input<T, H>> for Cx<M, B> {
     fn index(&self, h: Input<T, H>) -> &T {
         let x = h.of(self);
         self.record(x);
-        unsafe { (&*self.input_vals::<T>(x)).get_unchecked(slot_of(x) as usize) }
+        unsafe { self.input_ref(x) }
     }
 }
 
@@ -2846,7 +3025,7 @@ impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
         self.before_write();
         self.changed(h.id);
         self.after_write();
-        unsafe { (&mut *self.input_vals::<T>(h.id)).get_unchecked_mut(slot_of(h.id) as usize) }
+        unsafe { self.input_mut(h.id) }
     }
 }
 
@@ -2865,6 +3044,7 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for StateCol<T> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new cell at `T`'s default, stored only once it differs.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn state<T: Default + PartialEq + Shares<M> + Outlives<B>>(&mut self) -> State<T, B> {
         self.before_write();
         let f = self.fam_for(Kind::State, type_key::<T>(), || {
@@ -2895,7 +3075,7 @@ impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Input<T, H> {
     #[inline]
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
         let x = self.of(cx);
-        let slot = unsafe { (&mut *cx.input_vals::<T>(x)).get_unchecked_mut(slot_of(x) as usize) };
+        let slot = unsafe { cx.input_mut::<T>(x) };
         if *slot == v { return; }
         *slot = v;
         cx.changed(x);
@@ -2908,6 +3088,7 @@ impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for State<T, H> {
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
         let x = self.of(cx);
         let fam = &cx.g.get_mut().fams[fam_of(x) as usize];
+        if B::SCOPED && fam.marks.get(DEAD, slot_of(x)) { disposed(); }
         let packed = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Packed<T>>)).get() };
         if packed.set(slot_of(x), v) { cx.changed(x); }
     }
@@ -2918,8 +3099,9 @@ impl<M: Mode, B: Brand, H: Under<B>, T: PartialEq> Index<State<T, H>> for Cx<M, 
     #[inline(always)]
     fn index(&self, h: State<T, H>) -> &T {
         h.of(self);
-        self.record(h.id);
         let fam = &self.gr().fams[fam_of(h.id) as usize];
+        if B::SCOPED && fam.marks.get(DEAD, slot_of(h.id)) { disposed(); }
+        self.record(h.id);
         unsafe { (*(*(fam.vals as *const UnsafeCell<Packed<T>>)).get()).get(slot_of(h.id)) }
     }
 }
@@ -3049,7 +3231,7 @@ trait SlotRules<M: Mode, B: Brand, V> {
 impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> SlotRules<M, B, V> for Chunks<F> {
     fn call(&self, cx: &Cx<M, B>, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed (at `at`).
-        unsafe { (*self.at_in(at))(cx) }
+        hot::call(|| unsafe { (*self.at_in(at))(cx) })
     }
     fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
     fn site(&self) -> &'static str { site_name::<F>() }
@@ -3078,7 +3260,7 @@ impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> 
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed with its key (at `at`).
-        (self.0)(cx, unsafe { &*space.keys.at_in(at) })
+        hot::call(|| (self.0)(cx, unsafe { &*space.keys.at_in(at) }))
     }
 }
 
@@ -3089,7 +3271,7 @@ impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> W
     fn call(&self, cx: &Cx<M, B>, space: &Over<K, V, P>, s: u32, _: (usize, usize)) -> W {
         let d = cx.keyed_ref::<K, V>(space.src);
         // SAFETY: entry `s` is present (`Over::present`, asked first).
-        (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() })
+        hot::call(|| (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() }))
     }
 }
 
@@ -3102,7 +3284,7 @@ impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool>
         let x = cx.map_member::<W0>(self.from, s);
         cx.fetch(x);
         let d = cx.keyed_ref::<K, ()>(space.src);
-        (self.f)(cx, &d.keys[s as usize], cx.derived_value::<W0>(x))
+        hot::call(|| (self.f)(cx, &d.keys[s as usize], cx.derived_value::<W0>(x)))
     }
 }
 
@@ -3132,6 +3314,8 @@ impl<K> MapSpace for Keys<K> {}
 impl<K, V, const P: bool> MapSpace for Over<K, V, P> { fn fam(&self) -> u32 { self.fam } }
 
 impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     fn site(&self) -> &'static str { self.task.site().unwrap_or_else(site_name::<Self>) }
     fn settle(&self, cx: &Cx<M, B>, f: u32) { self.task.settle(cx, f, &self.space) }
@@ -3184,15 +3368,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// cell is async ([`Async`], `std` feature): its value is the future's
     /// answer. Which it is, the compiler decides ([`Value`]): a rule
     /// returning a value is today's derived cell, with no poll and no check.
+    #[cfg_attr(any(feature = "diagnostics", all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))), track_caller)]
     pub fn derive<Mk, R: Value<Mk>, F: Fn(&Cx<M, B>) -> R + Holds<M> + Outlives<B>>(&mut self, f: F) -> R::Cell<B> where R::Out: Shares<M> + Outlives<B>, R: Holds<M> + Outlives<B> {
         R::derive_in(self, f)
     }
 
     /// A derived cell (`derive` of a rule returning a value).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn derive_now<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> { self.derive_in(f) }
 
     /// `derive` of a rule returning a value, its bounds checked by the
     /// caller.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn derive_in<T: PartialEq, F: Fn(&Cx<M, B>) -> T>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
@@ -3234,6 +3421,8 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Derived<T, H>> for Cx<M, B> {
 struct InPlace<F, V> { vals: Chunks<MaybeUninit<V>>, task: Chunks<(F, V)> }
 
 impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> for InPlace<F, V> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }
@@ -3246,7 +3435,7 @@ impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> fo
         // The first run (or one after a panic left it without a value)
         // starts from the first value.
         if !had { slot.write(init.clone()); }
-        f(cx, unsafe { slot.assume_init_mut() }) || !had
+        hot::call(|| f(cx, unsafe { slot.assume_init_mut() })) || !had
     }
     fn release(&mut self, present: &Plane, dead: &Plane) {
         for s in 0..self.vals.len.get() {
@@ -3283,6 +3472,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `init`, and returns whether it changed: a reader runs again only
     /// then. For a value worth keeping between runs (a buffer rewritten, a
     /// list updated where it differs) instead of built anew and compared.
+    #[cfg_attr(any(feature = "diagnostics", all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))), track_caller)]
     pub fn derive_in_place<T: Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut T) -> bool + Holds<M> + Outlives<B>>(&mut self, init: T, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, type_key::<InPlace<F, T>>(), || {
@@ -3298,13 +3488,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             None => { let s = col.task.push((f, init)); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
         };
         fam.marks.set(DIRTY, s);
-        self.own(id(fam_id, s));
-        Derived::at(id(fam_id, s), self.g.get_mut().root)
+        let x = id(fam_id, s);
+        self.own(x);
+        let g = self.g.get_mut();
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        g.code_sites.insert(core::panic::Location::caller(), x);
+        Derived::at(x, g.root)
     }
 
     /// A derived cell that may also be written (`cx[w] = v`, `cx.set`): the
     /// write holds until a cell `f` read changes, which computes it again.
     /// A draft of a source (an edited name, reset when the source changes).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn writable<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Writable<T, B> {
         let d = self.derive_in(f);
         Writable::at(d.id, self.g.get_mut().root)
@@ -3340,7 +3535,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// effect or a watcher. A host asks it of an animation clock: no
     /// reader, no frame to schedule.
     pub fn is_observed<H: Handle<B>>(&self, h: H) -> bool {
-        let x = h.raw();
+        let x = self.handle_id(h);
         self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE
     }
 
@@ -3427,11 +3622,11 @@ trait EffectRules<M: Mode, B: Brand, T> {
 impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> EffectRules<M, B, T> for Chunks<(C, A)> {
     fn compute(&self, cx: &Cx<M, B>, at: (usize, usize)) -> T {
         // SAFETY: the slot was pushed (at `at`).
-        unsafe { ((*self.at_in(at)).0)(cx) }
+        hot::call(|| unsafe { ((*self.at_in(at)).0)(cx) })
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32, v: T) {
         // SAFETY: only the flush calls a slot's apply, never reentrantly.
-        unsafe { ((*self.at(s)).1)(cx, v) }
+        hot::call(|| unsafe { ((*self.at(s)).1)(cx, v) })
     }
     fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
     /// Its compute's type: the apply is made beside it.
@@ -3441,6 +3636,8 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> Ef
 struct EffectCol<'a, M: Mode, B: Brand, T> { rules: Box<dyn EffectRules<M, B, T> + 'a>, vals: Chunks<MaybeUninit<T>> }
 
 impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, T> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     fn site(&self) -> &'static str { self.rules.site() }
     #[inline]
@@ -3470,10 +3667,30 @@ impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `compute` (tracked) and hands its value to `apply` whenever it
     /// changes, when the outermost transaction ends.
-    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) -> Effect<B> { self.effect_in(compute, apply) }
+    #[cfg_attr(any(feature = "diagnostics", all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))), track_caller)]
+    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) -> Effect<B> {
+        let effect = self.effect_in(compute, apply);
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        self.g.get_mut().code_sites.insert(core::panic::Location::caller(), effect.id);
+        effect
+    }
 
     /// `effect`, its bounds checked by the caller.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn effect_in<T: PartialEq + Clone, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T)>(&mut self, compute: C, apply: A) -> Effect<B> {
+        // Only Fresh child rules need an owner in their closure. The
+        // lifetime on their captures permits borrowing child allocations.
+        if B::SCOPED && self.gr().sc.building != scope::ROOT {
+            let owner = self.building();
+            let mut apply = apply;
+            self.install_effect(compute, move |cx, value| cx.with_owner(owner, |cx| apply(cx, value)))
+        } else {
+            self.install_effect(compute, apply)
+        }
+    }
+
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    fn install_effect<T: PartialEq + Clone, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T)>(&mut self, compute: C, apply: A) -> Effect<B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
             Box::new(EffectCol::<M, B, T> { rules: Box::new(Chunks::<(C, A)>::new()), vals: Chunks::new() })
@@ -3505,6 +3722,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Effect slot `s` of family `f`, its rule in place (in a freed slot
     /// when `reused`): queued to run, owned by the scope being built.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn effect_made(&mut self, f: u32, s: u32, reused: bool) -> Effect<B> {
         let g = self.g.get_mut();
         let made = g.made;
@@ -3513,7 +3731,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if reused { fam.made[s as usize] = made; fam.reused = true; } else { fam.made.push(made); }
         fam.marks.set(DIRTY, s);
         fam.marks.pend(s);
-        if !fam.queued { fam.queued = true; g.pending.push(f); }
+        effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, f);
         self.own(id(f, s));
         let (scope, generation) = self.building();
         Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
@@ -3521,6 +3739,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Derived slot `s` of family `f`, its rule in place: dirty, owned by
     /// the scope being built.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn derived_made(&mut self, f: u32, s: u32) -> Id {
         self.g.get_mut().fams[f as usize].marks.set(DIRTY, s);
         self.own(id(f, s));
@@ -3549,7 +3768,7 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
         // SAFETY: only the flush calls a slot's apply.
-        unsafe { ((*self.rules.at(s)).1)(cx) }
+        hot::call(|| unsafe { ((*self.rules.at(s)).1)(cx) })
     }
     fn release(&mut self, _: &Plane, dead: &Plane) {
         for s in 0..self.rules.len.get() { if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } } }
@@ -3560,8 +3779,20 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Calls `f` whenever cell `h`'s value changes (compared, as an
     /// effect's), when the outermost transaction ends or at `flush`.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn on_change<H: Handle<B>, F: FnMut(&mut Cx<M, B>) + Holds<M> + Outlives<B>>(&mut self, h: H, f: F) -> Effect<B> {
-        let target = h.raw();
+        let target = self.handle_id(h);
+        if B::SCOPED && self.gr().sc.building != scope::ROOT {
+            let owner = self.building();
+            let mut f = f;
+            self.install_watch(target, move |cx| cx.with_owner(owner, |cx| f(cx)))
+        } else {
+            self.install_watch(target, f)
+        }
+    }
+
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    fn install_watch<F: FnMut(&mut Self)>(&mut self, target: Id, f: F) -> Effect<B> {
         let fam_id = self.fam_for(Kind::Effect, type_key::<WatchCol<F>>(), || Box::new(WatchCol::<F> { rules: Chunks::new() }));
         let g = self.g.get_mut();
         let fam = &mut g.fams[fam_id as usize];
@@ -3574,7 +3805,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.made += 1;
         fam.marks.set(DIRTY, s);
         fam.marks.pend(s);
-        if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
+        effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_id);
         self.own(id(fam_id, s));
         let (scope, generation) = self.building();
         Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
@@ -3834,6 +4065,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 if target.kind == Kind::Sum { unsafe { (*target.ops).note(s, old); } }
                 // Fan nodes forward every change, even while dirty.
                 if target.kind != Kind::Fan && target.marks.get(DIRTY, slot_of(x)) { continue; }
+                if target.kind == Kind::Sum && target.readers[slot_of(x) as usize] == NONE {
+                    g.fams[fam_of(x) as usize].marks.dirty(slot_of(x));
+                    continue;
+                }
             }
             Self::wake_entry(g, x);
         }
@@ -3844,22 +4079,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn wake_entry(g: &mut Graph<M, B>, x: Id) {
         if Self::raise(g, fam_of(x), slot_of(x), true) {
             let reader = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
-            if reader == NONE { return; }
-            // Forward the common member -> single fold edge directly.
-            // Still enqueue each member when the fold is already dirty.
-            if reader & OVER == 0 {
-                let target = fam_of(reader);
-                let fold = &g.fams[target as usize];
-                if fold.kind == Kind::MapFold {
-                    debug_assert_eq!(slot_of(reader), 0);
-                    Self::mark_map_fold(fold, x);
-                    if Self::raise(g, target, 0, true) && g.fams[target as usize].readers[0] != NONE {
-                        g.work.push(reader);
-                    }
-                    return;
-                }
-            }
-            g.work.push(x);
+            Self::propagate_readers(g, x, reader);
         }
     }
 

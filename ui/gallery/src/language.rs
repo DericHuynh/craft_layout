@@ -12,6 +12,10 @@ pub enum Language {
 
 include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
+impl craft_ui::rx::ItemText for Language {
+    fn item_text(&self) -> Text { self.label() }
+}
+
 impl Language {
     const fn registered(tag: &'static str) -> Self {
         match tag.as_bytes() {

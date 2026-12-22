@@ -112,6 +112,8 @@ pub(crate) fn install(width: f32, height: f32) {
         overlay: body,
         viewport,
         layout_dirty: true,
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        code_version: craft_planes::hot::render_version(),
         a11y_ids: alloc::collections::BTreeMap::new(),
         next_a11y: 1,
         paint_dirty: true,
@@ -160,6 +162,7 @@ pub(crate) fn install(width: f32, height: f32) {
         flash_scopes: Vec::new(),
         frame: 0,
         full_repaint: true,
+        canvas_cleared: false,
         scale: 1.0,
         framed: true,
         damage_memo: None,

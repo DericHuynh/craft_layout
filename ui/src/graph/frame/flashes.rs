@@ -29,6 +29,7 @@ impl Graph<'_> {
     /// move (`root_moved` says which did: the move came from inside it);
     /// one hidden, by the outermost hidden element over it, whose change
     /// hid it; else by its own scope.
+    #[cfg(feature = "std")]
     pub(crate) fn flashing_now(&self, el: El, moved: Option<&dyn Fn(El) -> bool>) -> bool {
         if self.data(el).is_none() { return crate::graph::flash_updates(); }
         if let Some(root_moved) = moved {

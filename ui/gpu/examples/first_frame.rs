@@ -13,14 +13,14 @@ fn main() {
         let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
         app.set_pixel_scale(scale);
         let mut now = 0.0;
-        let mut frame = |app: &mut WebApp, gpu: &mut Gpu, now: f64| {
+        let frame = |app: &mut WebApp, gpu: &mut Gpu, now: f64| {
             let t = Instant::now();
             let drew = gpu.draw_frame(app, now, &target, scale);
             gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             drew.then(|| t.elapsed().as_secs_f64() * 1e3)
         };
         frame(&mut app, &mut gpu, now);
-        let mut run = |app: &mut WebApp, gpu: &mut Gpu, now: &mut f64, name: &str, act: &mut dyn FnMut(&mut WebApp, usize) -> bool| {
+        let run = |app: &mut WebApp, gpu: &mut Gpu, now: &mut f64, name: &str, act: &mut dyn FnMut(&mut WebApp, usize) -> bool| {
             for _ in 0..20 { *now += 16.0; frame(app, gpu, *now); }
             let mut times = Vec::new();
             for i in 0..40 {

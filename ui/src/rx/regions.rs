@@ -31,13 +31,32 @@ pub fn dynamic<'b, K: Ord + Clone + 'static>(
     key: impl Fn(&Ctx<'b>) -> K + 'b,
     build: impl for<'c> Fn(&mut Sub<'c, 'b>, K) -> View<'c> + 'b,
 ) -> View<'b> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    let (key, build) = {
+        let site = craft_planes::hot::Boundary::default();
+        let probe = site.clone();
+        (move |cx: &Ctx<'b>| (craft_planes::hot::call(|| key(cx)), probe.key()), (site, build))
+    };
     region(move |cx| {
         let k = key(cx);
         vec![((k.clone(), 0), k)]
     }, move |Row { cx, item, .. }| {
         let key = cx.untracked(item).clone();
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        return build.0.build(|| (build.1)(cx, key.0));
+        #[cfg(not(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))))]
         build(cx, key)
     }, None)
+}
+
+/// A replayable child for structural edits. Keep state you want to preserve
+/// in the parent. In native debug builds with `hot-reload`, changing the
+/// builder replaces its child scope on the next settle. Other builds keep
+/// the child for the lifetime of this region.
+pub fn live_view<'b>(
+    build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b,
+) -> View<'b> {
+    dynamic(|_| (), move |cx, ()| build(cx))
 }
 
 /// [`dynamic`] for builders that return an [`Element`] directly.

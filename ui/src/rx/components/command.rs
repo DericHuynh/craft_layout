@@ -32,7 +32,12 @@ impl<'b> Command<'b> {
     /// A command named by its action's own words ([`NamedAction`](crate::rx::NamedAction)),
     /// running it and showing its shortcut; disabled while it is not
     /// available (`cx.enable`).
-    pub fn of(action: impl crate::rx::NamedAction) -> Self { Command::action(action.label(), action) }
+    pub fn of(action: impl crate::rx::NamedAction) -> Self {
+        let icon = action.icon();
+        let mut command = Command::action(action.label(), action);
+        command.icon = icon;
+        command
+    }
     /// A command that runs `action` (`keymap::Action`), showing its
     /// shortcut; disabled while it is not available (`cx.enable`).
     pub fn action(label: impl Into<Text>, action: impl crate::keymap::Action) -> Self {
@@ -84,6 +89,15 @@ impl<'b> CommandPalette<'b> {
     /// A palette shown while `open` holds.
     pub fn new(open: impl IntoBinding<'b, bool>) -> Self {
         CommandPalette { metadata: Default::default(), open: open.into_binding(), groups: Vec::new(), placeholder: Text::from(crate::strings::KitMessage::CommandSearch), name: None, id: None, style: StyleRefinement::default() }
+    }
+    /// Append a named action to the current unheaded group.
+    pub fn action(mut self, action: impl crate::rx::NamedAction) -> Self {
+        if let Some((None, commands)) = self.groups.last_mut() {
+            commands.push(Command::of(action));
+            self
+        } else {
+            self.commands([Command::of(action)])
+        }
     }
     /// Commands under no heading.
     pub fn commands(mut self, commands: impl IntoIterator<Item = Command<'b>>) -> Self { self.groups.push((None, commands.into_iter().collect())); self }

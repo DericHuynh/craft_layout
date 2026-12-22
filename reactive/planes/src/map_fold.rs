@@ -8,13 +8,9 @@ use super::*;
 use crate::chain::{Agg, SumA, CountA, AsCount, ExtremeA, FoldA, ReduceA};
 use core::ops::{Add, Mul, Sub};
 
-#[derive(Default)]
-struct Pending {
-    marked: Plane,
-    // Only nonempty words. A million simultaneous edits enqueue 15,625
-    // word indices, while a single edit still visits just one word.
-    words: Vec<u32>,
-}
+#[path = "map_fold_pending.rs"]
+mod pending;
+use pending::Pending;
 
 /// A map's fold column: the map and its collection, the fold, the value it
 /// shows, and each member's value as folded (`None`: absent).
@@ -34,13 +30,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
 
     fn cell_changed(&self, source: Id) -> bool {
         if fam_of(source) == self.map {
-            let s = slot_of(source);
-            let mut pending = self.pending.borrow_mut();
-            let w = s >> 6;
-            let word = &mut pending.marked.words[w as usize];
-            let empty = *word == 0;
-            *word |= 1 << (s & 63);
-            if empty { pending.words.push(w); }
+            self.pending.borrow_mut().mark(slot_of(source));
         }
         true
     }
@@ -69,7 +59,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
         }
         // Reader edges cover only previously fetched slots. Reserve a
         // bit for each before fetching, including during nested pulls.
-        self.pending.borrow_mut().marked.words.resize((n as usize).div_ceil(64), 0);
+        self.pending.borrow_mut().marked.resize(pending::word_count(n), 0);
         let seen = last.len() as u32;
         last.resize_with(n as usize, || None);
         let mut apply = |s: u32| {
@@ -100,18 +90,13 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
         loop {
             let (w, bits) = {
                 let mut p = self.pending.borrow_mut();
-                let Some(w) = p.words.pop() else { break };
-                (w, p.marked.words[w as usize])
+                if p.words.is_empty() { break; }
+                p.take()
             };
-            let mut rest = bits;
-            while rest != 0 {
-                let s = w << 6 | rest.trailing_zeros();
+            visit_bits(w, bits, |s| {
                 if s < seen { apply(s); }
-                rest &= rest - 1;
-            }
-            let mut p = self.pending.borrow_mut();
-            p.marked.words[w as usize] &= !bits;
-            if p.marked.words[w as usize] != 0 { p.words.push(w); }
+            });
+            self.pending.borrow_mut().finish(w, bits);
         }
         for s in seen..n { apply(s); }
         self.agg.flush(acc);

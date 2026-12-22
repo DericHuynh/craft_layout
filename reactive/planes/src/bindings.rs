@@ -1,4 +1,4 @@
-//! Binding families (craft_reactive's `bindings.rs`): many outputs of one
+//! A binding family groups many outputs of one
 //! kind, each a compute and a target, delivered by one function. A host
 //! binds an element property per binding: its compute boxed, its target
 //! kept in the slot, its last value in the column; one `deliver` for the
@@ -7,10 +7,9 @@
 //! A binding is an effect of its family's (its slot queued, run and
 //! delivered by the flush's rounds) whose creation number sorts after every
 //! effect's, and a round with effects pending leaves its bindings pending:
-//! bindings deliver once, after the effects have settled (as
-//! craft_reactive's projection phase), so an effect that ends a binding's
-//! scope does so before the binding runs again, and no effect sees what
-//! bindings deliver in its flush.
+//! bindings deliver once after effects settle. An effect that ends a
+//! binding's scope does so before the binding runs again. No effect sees
+//! what bindings deliver in its flush.
 
 use super::*;
 
@@ -47,6 +46,8 @@ struct BindCol<M: Mode, B: Brand, T, D> {
 }
 
 impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     /// Its targets' type: what its bindings are of.
     fn site(&self) -> &'static str { crate::site_name::<D>() }
@@ -189,7 +190,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// delivered when this transaction ends (now, outside one), later ones
     /// when they change. It goes with the scope being built.
     pub fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Binding<B> {
-        let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = Box::new(compute);
+        let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = Box::new(move |cx| hot::call(|| compute(cx)));
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let compute: Compute<M, B, T> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>) -> T + '_>, Compute<M, B, T>>(compute) };
@@ -201,7 +202,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `unshare` and its last binding are both gone.
     pub fn share<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, compute: impl Fn(&Cx<M, B>, &D) -> T + Holds<M> + Outlives<B>) -> SharedCompute<T, D, B> {
         B::check(family.stamp, self.root_id());
-        let compute: Box<dyn Fn(&Cx<M, B>, &D) -> T + '_> = Box::new(compute);
+        let compute: Box<dyn Fn(&Cx<M, B>, &D) -> T + '_> = Box::new(move |cx, target| hot::call(|| compute(cx, target)));
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let compute: SharedFn<M, B, T, D> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>, &D) -> T + '_>, SharedFn<M, B, T, D>>(compute) };
@@ -273,7 +274,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             };
             fam.marks.set(DIRTY, s);
             fam.marks.pend(s);
-            if !fam.queued { fam.queued = true; g.pending.push(f); }
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, f);
             fam.fresh |= fam.fenced;
             if owned { cx.own(id(f, s)); }
             let (scope, generation) = if owned { cx.building() } else { (scope::ROOT, 0) };

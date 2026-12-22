@@ -1,6 +1,6 @@
 //! The scene a frame produces, in paint order: quads, rings, glyph runs,
-//! paths, icons and clips. Renderers replay it: the canvas renderer on the
-//! web (see `web`), and an SVG writer for tests and snapshots. Text arrives
+//! paths, icons and clips. Renderers include `craft_ui_gpu` for native and
+//! WebGPU apps, headless Canvas 2D and the SVG snapshot writer. Text arrives
 //! shaped, as positioned glyphs that renderers fill from the font's outlines.
 
 #[allow(unused_imports)]
@@ -261,7 +261,7 @@ impl PaintOp {
     }
 
     /// The operation's code on the frame wire (`crate::wire`, which the
-    /// canvas host's decoder and the verified frame grammar share).
+    /// headless decoder and the verified frame grammar share).
     pub fn wire_code(&self) -> u32 {
         match self {
             PaintOp::Quad { .. } => crate::wire::QUAD,
@@ -331,7 +331,7 @@ impl Scene {
 
     /// This scene with its `Shift`s folded into the coordinates (at `scale`
     /// device pixels per logical pixel): every operation where it lands, in
-    /// logical pixels, and no `Shift`. The 2D canvas draws these.
+    /// logical pixels, and no `Shift`. Used by the frame checker.
     pub fn resolved(&self, scale: f32) -> Scene {
         if !self.ops.iter().any(|op| matches!(op, PaintOp::Shift { .. })) {
             return self.clone();

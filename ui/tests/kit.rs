@@ -4914,6 +4914,59 @@ mod landmarks {
     }
 }
 
+mod drop_zone {
+    use super::*;
+    use craft_ui::rx::collection::DropOperation;
+
+    #[test]
+    fn tab_to_the_named_target_and_paste_a_copy() {
+        let received = counter();
+        let count = received.clone();
+        let mut web = craft_ui::web::WebApp::rx(420.0, 280.0, move |_| {
+            column()
+                .child(Button::new(Text::untranslated("Before")).id(Ids::Before))
+                .child(DropZone::new(Text::untranslated("Drop notes here"))
+                    .accessibility_label(Text::untranslated("Import notes"))
+                    .on_drop(move |_, event| {
+                        assert_eq!(event.operation, DropOperation::Copy);
+                        assert!(!event.internal);
+                        assert_eq!(event.items.texts, ["Café\n東京"]);
+                        bump(&count);
+                    }))
+                .into()
+        });
+        web.frame(0.0);
+        let app = web.harness();
+        assert!(app.exists("Drop notes here"));
+        app.click(Ids::Before).press(Key::Tab);
+        assert!(app.is_focused(Role::Button.labeled("Import notes")));
+        web.paste("");
+        web.paste("Café\n東京");
+        web.frame(16.0);
+        assert_eq!(received.get(), 1);
+    }
+
+    #[test]
+    fn disabled_by_skips_the_target_and_preserves_child_focus() {
+        let mut app = Harness::rx(420.0, 280.0, |cx| {
+            let blocked = cx.input(false);
+            column()
+                .child(Button::new(Text::untranslated("Toggle access")).id(Ids::Before)
+                    .on_click(move |cx| cx[blocked] = !cx[blocked]))
+                .child(DropZone::new(Text::untranslated("Drop notes here"))
+                    .disabled_by(blocked)
+                    .child(Button::new(Text::untranslated("Use sample")).id(Ids::After)))
+                .into()
+        });
+        app.click(Ids::Before).press(Key::Tab);
+        assert!(app.is_focused(Ids::After));
+        app.click(Ids::Before).press(Key::Tab);
+        assert!(app.is_focused(Role::Button.labeled("Drop notes here")));
+        app.press(Key::Tab);
+        assert!(app.is_focused(Ids::After));
+    }
+}
+
 mod focus_group {
     //! A focus manager's moves (`craft_ui::focus::next` and the rest).
     use super::*;

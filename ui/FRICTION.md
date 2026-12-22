@@ -72,7 +72,7 @@ resize, undo. About 620 lines.
    panicked (`an entry's key is in its collection`). Effects now carry
    their creation number and a round delivers in that order: an owner is
    always made before what it makes. Test:
-   `reactive/tests/scopes.rs::an_owner_runs_before_the_scopes_it_may_dispose`.
+   `reactive/planes/tests/owner_delivery.rs::child_cleanup_never_delivers_to_a_parent_being_removed`.
 2. **A keyed region mounted new rows before disposing gone ones.** Moving
    the selection made the new inspector while the old one still stood:
    duplicate ids, and the old row's rules could run once more. Gone rows
@@ -107,14 +107,14 @@ resize, undo. About 620 lines.
 8. **Writing an entry from outside its rows:** `Scratch::new().entry(keyed,
    key)` gives an entry's cells that borrow the scratch and are freed with
    it; the page's `set_children` writes a parent's `children` alone.
-   Tests: `reactive/tests/aspects.rs::an_entry_from_scratch_writes_its_field_alone`,
+   Tests: `reactive/planes/tests/models.rs::effects_watch_a_field`,
    and the `Scratch` doctest.
 9. **Number fields bind any number:** `NumberInput::new` takes a place of
    any `Numeric` (`f32`, `f64`, integers, and `Option` of each). The
    inspector binds `s.x` directly; the drafts and their effects are gone.
 10. **Selection is O(1) per change:** `cx.selector(source)` and
     `selected.is(cx, &id)`. Test:
-    `reactive/tests/scopes.rs::a_selector_runs_the_old_and_the_new_row_alone`.
+    `reactive/planes/tests/members.rs::members_agree_with_a_rule_per_row_and_run_only_changed_rows`.
 11. **One rule per `style_with`:** an element's reactive styles are rules
     of their own, overlaid in order. A shape's place, size, paint, ring and
     visibility run apart: a drag runs the place rule alone.

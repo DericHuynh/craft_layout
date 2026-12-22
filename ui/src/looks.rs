@@ -728,7 +728,8 @@ impl Recipe<Select> for Kit {
     fn look(&self, part: &SelectPart, look: Look) -> Look {
         let c = colors();
         match part {
-            SelectPart::Trigger => look.items_center().justify_between().gap_2().h_9().px_3().min_w(px(180.0)).rounded_md().border_1().border_color(crate::style::Sides::ALL, c.input).bg(c.background).text_sm().shadow_xs().disabled(|s| s.opacity(0.5).cursor_not_allowed()),
+            // A preferred size, so an explicit width or a narrow field wins.
+            SelectPart::Trigger => look.items_center().justify_between().gap_2().h_9().px_3().w(px(180.0)).min_w_0().rounded_md().border_1().border_color(crate::style::Sides::ALL, c.input).bg(c.background).text_sm().shadow_xs().disabled(|s| s.opacity(0.5).cursor_not_allowed()),
             SelectPart::Placeholder => look.text_color(c.muted_foreground),
             SelectPart::Chevron => look.text_color(c.muted_foreground),
             // Options look like a list's; this part is for overrides.
@@ -1107,7 +1108,7 @@ impl Recipe<Stepper> for Kit {
                 let look = look.size_7().rounded_full().flex_row().items_center().justify_center().text_xs().font_semibold().border_1();
                 match o.phase {
                     StepPhase::Done => look.bg(c.primary).border_color(crate::style::Sides::ALL, c.primary).text_color(c.primary_foreground),
-                    StepPhase::Current => look.bg(c.background).border_color(crate::style::Sides::ALL, c.primary).text_color(c.primary),
+                    StepPhase::Current => look.bg(c.background).border_color(crate::style::Sides::ALL, c.ring).text_color(c.foreground),
                     _ => look.bg(c.background).border_color(crate::style::Sides::ALL, c.border).text_color(c.muted_foreground),
                 }
             }

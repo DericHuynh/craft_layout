@@ -2,13 +2,13 @@
 //! titles. Only topology changes rebuild views. Selection and resizing keep
 //! the mounted editors and their focus.
 
-use super::{Binding, Button, Disable, Resizable, ResizablePanel, Sizes, TabBar};
+use super::{Binding, Button, Disable, HasParts, PartStyles, Resizable, ResizablePanel, ResizablePart, Sizes, TabBar};
 use crate::a11y::Role;
 use crate::alloc_prelude::*;
 use crate::components::{IconName, Size};
 use crate::events::DragPhase;
 use crate::paint::Bounds;
-use crate::rx::{self, Derived, Input, Sub, Text, View, div};
+use crate::rx::{self, Derived, Input, Nested, Sub, Text, View, div};
 use crate::strings::KitMessage;
 use crate::style::StyleRefinement;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -315,7 +315,17 @@ pub struct Dock<'b> {
     style: StyleRefinement,
 }
 
+impl<'b> rx::DragPreview<'b> for Dock<'b> {
+    type Item = u32;
+
+    fn preview_slot(&mut self) -> &mut Option<rx::drag::PreviewContent<'b, u32>> {
+        &mut self.content.preview
+    }
+}
+
 struct DockContent<'b> {
+    preview: Option<rx::drag::PreviewContent<'b, u32>>,
+    parts: PartStyles<ResizablePart>,
     split: Text,
     move_tab: Text,
     axis: DockAxis,
@@ -335,6 +345,8 @@ impl<'b> Dock<'b> {
             layout: layout.into_binding(),
             label: label.into(),
             content: DockContent {
+                preview: None,
+                parts: PartStyles::default(),
                 split: split.into(),
                 move_tab: move_tab.into(),
                 axis: DockAxis::Horizontal,
@@ -358,6 +370,13 @@ impl<'b> Dock<'b> {
     ) -> Self {
         self.content.panels.insert(id, (title.into(), Box::new(build)));
         self
+    }
+}
+
+impl HasParts for Dock<'_> {
+    type Part = ResizablePart;
+    fn parts_mut(&mut self) -> &mut PartStyles<Self::Part> {
+        &mut self.content.parts
     }
 }
 
@@ -444,6 +463,13 @@ fn render<'c, 'b: 'c>(
                     }
                 },
             ));
+            // All nested splits, including those opened after mounting,
+            // receive the dock's grip and rule overrides.
+            for part in [ResizablePart::Grip, ResizablePart::Rule] {
+                if let Some(style) = dock.parts.get(part) {
+                    split = split.part(part, |s| s.style(style));
+                }
+            }
             for (i, child) in children.iter().enumerate() {
                 let mut path = path.to_vec();
                 path.push(i);
@@ -497,7 +523,7 @@ fn render<'c, 'b: 'c>(
                 })
                 .tooltip(dock.split.clone())
                 .ghost()
-                .with_size(Size::Small)
+                .with_size(Size::Medium)
                 .disabled(move |_| !can_split)
                 .on_click(move |cx| {
                     let id = cx[selected];
@@ -509,7 +535,8 @@ fn render<'c, 'b: 'c>(
                 .icon(IconName::GripVertical)
                 .tooltip(dock.move_tab.clone())
                 .ghost()
-                .with_size(Size::Small)
+                .with_size(Size::Medium)
+                .cursor(if can_move { crate::style::Cursor::Grab } else { crate::style::Cursor::Default })
                 .disabled(move |_| !can_move)
                 .on_click(move |cx| {
                     let id = cx[selected];
@@ -517,31 +544,50 @@ fn render<'c, 'b: 'c>(
                         focus.set(Some(id));
                     }
                 });
+            let dragged = cx.input(None::<u32>);
+            let point = cx.input((0.0, 0.0));
+            let preview = rx::show(move |cx| cx[dragged]).then(move |row| {
+                let id = row.cx[row.item];
+                let title = dock.panels.get(&id).map(|(name, _)| name.clone())
+                    .unwrap_or_else(|| Text::data(id.to_string()));
+                let custom = dock.preview.as_ref().map(|render| render(row.cx.nested(), &[id]));
+                rx::drag::preview_layer(point, custom, title, None)
+            });
             let transfer = div()
                 .on(rx::Drag, move |cx, event| {
+                    if !can_move || event.phase == DragPhase::Start { return; }
                     let (x, y) = event.position;
-                    let hover = targets
-                        .iter()
+                    let hover = targets.iter()
                         .position(|(_, bounds)| cx[*bounds].contains(x, y))
                         .filter(|&i| i != index);
-                    cx[destination] = if event.phase == DragPhase::Move {
-                        hover
+                    if event.phase == DragPhase::Move {
+                        // A press inside the grip is also a click-to-move action.
+                        // Lift once, keeping that tab even if selection changes.
+                        if cx[dragged].is_none() {
+                            if libm::hypotf(event.delta.0, event.delta.1) <= crate::events::DRAG_SLOP { return; }
+                            cx[dragged] = Some(cx[selected]);
+                        }
+                        cx[point] = (x + 12.0, y + 12.0);
+                        cx[destination] = hover;
                     } else {
-                        None
-                    };
-                    if event.phase == DragPhase::End
-                        && let Some(i) = hover
-                    {
-                        let id = cx[selected];
-                        if cx[layout].move_to(id, targets[i].0) {
+                        cx[destination] = None;
+                        if let Some(id) = cx[dragged].take()
+                            && let Some(i) = hover
+                            && cx[layout].move_to(id, targets[i].0)
+                        {
                             focus.set(Some(id));
                         }
                     }
                 })
-                .child(transfer);
+                .on(rx::DragCancel, move |cx, _| {
+                    cx[dragged] = None;
+                    cx[destination] = None;
+                })
+                .child(transfer)
+                .child(preview);
             let close = Button::icon_only(IconName::Close, KitMessage::Close)
                 .ghost()
-                .with_size(Size::Small)
+                .with_size(Size::Medium)
                 .disabled(move |_| !can_close)
                 .on_click(move |cx| {
                     let id = cx[selected];
@@ -562,6 +608,8 @@ fn render<'c, 'b: 'c>(
                 .style_with(move |cx, s| {
                     if cx[destination] == Some(index) {
                         s.tint(crate::theme::ColorToken::Primary, 0.12)
+                            .outline(2.0, crate::theme::colors().primary)
+                            .outline_offset(-2.0)
                     } else {
                         s
                     }

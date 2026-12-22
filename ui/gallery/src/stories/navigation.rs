@@ -77,9 +77,13 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (vertical, readonly, navigation, skip, disabled, empty) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (example, completion) = (cx.input(0u8), cx.input(0u8));
     let (step_labels, autofocus, random) = (cx.input(false), cx.input(false), cx.input(false));
-    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| (cx[vertical], cx[readonly], cx[navigation], cx[skip], cx[example], cx[step_labels], cx[autofocus], cx[random], cx[completion] == 0), move |cx, (vertical, readonly, navigation, skip, example, step_labels, autofocus, random, infer)| {
+    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| {
+        let example = cx[example];
+        if example >= 2 { return (false, false, false, false, example, false, false, false, false); }
+        (cx[vertical], cx[readonly], cx[navigation], cx[skip], example, cx[step_labels], cx[autofocus], cx[random], cx[completion] == 0)
+    }, move |cx, (vertical, readonly, navigation, skip, example, step_labels, autofocus, random, infer)| {
         if example >= 6 { return progress_marker_sample(cx, example == 6); }
-        if example > 1 { return wizard_forms(cx, example); }
+        if example > 1 { return wizard_forms(cx, example, disabled.within()); }
         if example == 1 {
             let (current, completion, disabled) = (current.within(), completion.within(), disabled.within());
             return wizard_steps(cx, current, completion, disabled, WizardExample { vertical, navigation, skip, labels: step_labels, autofocus, random, infer });
@@ -90,8 +94,7 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if navigation { s = s.navigation_buttons(); }
         if vertical { s.vertical().into() } else { s.into() }
     })).into();
-    let step = cx.input(1.0f32);
-    cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
+    let step = Binding::split(move |cx| cx[current] as f32, move |cx, step| cx[current] = round(step) as usize);
     let code = cx.derive(move |cx| {
         if cx[example] >= 6 {
             return if cx[example] == 6 {
@@ -192,7 +195,7 @@ fn email_address(value: &str) -> bool {
     !name.is_empty() && !host.is_empty() && !suffix.is_empty() && !value.chars().any(|ch| ch.is_whitespace()) && !host.contains('@') && !suffix.contains('@')
 }
 
-fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8) -> rx::View<'b> {
+fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8, disabled: rx::Input<'b, bool>) -> rx::View<'b> {
     let current = cx.input(0usize);
     let (first, second, third) = (cx.input(String::new()), cx.input(String::new()), cx.input(String::new()));
     let finished = cx.input(false);
@@ -200,7 +203,7 @@ fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8) -> rx::View<'b> {
     let validated = example <= 3;
     let random = example == 5;
     let names = if domain { [W::Domain, W::Dns, W::Advanced] } else { [W::Details, W::Members, W::Review] };
-    let mut wizard = Stepper::new(current).steps(names.clone().map(Step::new)).label(if domain { W::Setup } else { W::Project });
+    let mut wizard = Stepper::new(current).steps(names.clone().map(Step::new)).label(if domain { W::Setup } else { W::Project }).disabled(move |cx| cx[disabled]);
     if validated {
         // Form submission, rather than step activation, is what advances
         // these examples. Completed steps stay revisitable.
@@ -224,9 +227,10 @@ fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8) -> rx::View<'b> {
             (false, 0) => (W::Name, first, W::NameError, false),
             (false, _) => (W::Email, second, W::EmailError, true),
         };
+        let disabled = disabled.within();
         let mut content = rx::column().gap_3();
         if domain || at < 2 {
-            let field = Field::new(field_name, TextInput::new(value)).required();
+            let field = Field::new(field_name, TextInput::new(value).disabled(move |cx| cx[disabled]).on_change(move |cx, _| cx[finished] = false)).required();
             let field = if validated {
                 field.error(move |cx| {
                     let valid = if email { email_address(&cx[value]) } else { !cx[value].trim().is_empty() };
@@ -240,15 +244,16 @@ fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8) -> rx::View<'b> {
         let final_step = at == 2;
         if validated {
             let nav = rx::row().gap_2()
-                .child(Button::new(craft_ui::strings::KitMessage::Previous).disabled(move |_| at == 0).on_click(move |cx| cx[current] = at.saturating_sub(1)))
-                .child(Button::new(if !final_step { KitMessage::Next.into() } else if domain { Text::from(W::Finish) } else { W::Create.into() }).submit());
+                .child(Button::new(craft_ui::strings::KitMessage::Previous).disabled(move |cx| at == 0 || cx[disabled]).on_click(move |cx| cx[current] = at.saturating_sub(1)))
+                .child(Button::new(if !final_step { KitMessage::Next.into() } else if domain { Text::from(W::Finish) } else { W::Create.into() }).disabled(move |cx| cx[disabled]).submit());
             let form = Form::new().child(content).child(nav).on_submit(move |cx| {
+                if cx[disabled] { return; }
                 if final_step { cx[finished] = true; } else { cx[current] = at + 1; }
             });
             rx::div().role(Role::Form).aria_label(names[at].clone()).child(form).into()
         } else {
             if final_step {
-                content = content.child(Button::new(W::Create).disabled(move |cx| cx[first].trim().is_empty() || !email_address(&cx[second]))
+                content = content.child(Button::new(W::Create).disabled(move |cx| cx[disabled] || cx[first].trim().is_empty() || !email_address(&cx[second]))
                     .on_click(move |cx| cx[finished] = true));
             }
             content.into()
@@ -308,29 +313,39 @@ fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // A drawer starts closed over a phone's width.
     let width = craft_ui::viewport().x;
     let collapsed = cx.input(width > 0.0 && width < 640.0);
-    let page = cx.input(M::InboxPage);
+    use crate::ControlsMsg as Mail;
+    let page = cx.input(Text::from(M::InboxPage));
+    let preferred = cx.input(256.0f32);
     let canvas = rx::div().w_full().max_w(px(640.0)).child(dynamic(move |cx| cx[right], move |_, right| {
-        let item = move |label: M, icon: IconName| {
-            let (this, go) = (label.clone(), label.clone());
-            SidebarItem::new(label).icon(icon).active(move |cx| cx[page] == this).on_click(move |cx| cx[page] = go.clone())
+        let item = move |label: Text, icon: IconName| {
+            SidebarItem::new(label.clone()).value(label).icon(icon)
         };
-        let mut nav = Sidebar::new().label(M::Mailboxes).collapsed(move |cx| cx[collapsed])
+        let mut nav = Sidebar::new().selection(page).label(M::Mailboxes).rail(collapsed).resizable(preferred)
             // Over a phone's width, a drawer that a press beside closes.
-            .overlay_below(640.0).on_dismiss(move |cx| cx[collapsed] = true)
+            .overlay_below(640.0)
+            .style_item(|s| s.transition(Motion::Fast))
             .group(SidebarGroup::new(M::Mailboxes)
-                .child(item(M::InboxPage, IconName::Inbox))
-                .child(item(M::SentPage, IconName::Send))
-                .child(item(M::DraftsPage, IconName::File)));
+                .child(item(M::InboxPage.into(), IconName::Inbox)
+                    .trailing(Tag::new(Mail::Unread(12)).rounded_full().with_size(craft_ui::components::Size::Small)))
+                .child(item(M::SentPage.into(), IconName::Send))
+                .child(item(M::DraftsPage.into(), IconName::File))
+                .child(SidebarItem::new(Mail::Folders).icon(IconName::Folder).children([
+                    item(Mail::Travel.into(), IconName::File),
+                    item(Mail::Receipts.into(), IconName::File),
+                ])));
         if right { nav = nav.right(); }
         let edge = if right { SidebarEdge::Right } else { SidebarEdge::Left };
         let content = rx::column().flex_1().min_w_0().p_4().gap_2()
             .child(SidebarTrigger::new(collapsed).edge(edge).disabled(move |cx| cx[locked]))
-            .child(rx::div().id(Ids::Subject).text_lg().font_semibold().child(rx::text(move |cx| cx[page].clone())));
-        let frame = rx::row().h(px(280.0)).w_full().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden();
+            .child(rx::div().id(Ids::Subject).text_lg().font_semibold().child(rx::text(move |cx| cx[page].clone())))
+            .child(rx::div().text_xs().text_color(colors().muted_foreground)
+                .style_with(move |cx, s| if cx[collapsed] { s.hidden() } else { s })
+                .child(rx::text(move |cx| Mail::PanelWidth(cx[preferred] as u32))));
+        let frame = rx::row().h(px(332.0)).w_full().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden();
         (if right { frame.child(content).child(nav) } else { frame.child(nav).child(content) }).into()
     })).into();
     let code = cx.derive(move |cx| format!(
-        "Sidebar::new(){}\n    .collapsed(move |cx| cx[collapsed])\n    .overlay_below(640.0)\n    .on_dismiss(move |cx| cx[collapsed] = true)\n    .group(SidebarGroup::new(\"Mailboxes\").children(items))\n// Beside it:\nSidebarTrigger::new(collapsed){}",
+        "Sidebar::new(){}\n    .selection(page)\n    .rail(collapsed)\n    .resizable(256.0)\n    .overlay_below(640.0)\n    .style_item(|s| s.transition(Motion::Fast))\n    .group(SidebarGroup::new(\"Mailboxes\").children(items))\n// Beside it:\nSidebarTrigger::new(collapsed){}",
         if cx[right] { ".right()" } else { "" },
         if cx[locked] { "\n    .disabled(move |cx| cx[locked])" } else { "" },
     ));

@@ -62,12 +62,13 @@ enum Ids {
 impl Names<kind::Id> for Ids {}
 
 /// The page's commands, bound to keys in the keymap.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Action)]
 enum EditAction {
+    #[action(label = M::Rename, icon = IconName::Pencil, shortcut = "f2")]
     Rename,
+    #[action(label = M::EditProfile)]
+    EditProfile,
 }
-
-impl Action for EditAction {}
 
 
 /// What the Controls page says.
@@ -275,32 +276,28 @@ const NOTIFY: [ControlsMsg; 3] = [M::Mentions, M::DirectMessages, M::WeeklyDiges
 #[view]
 pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) {
     use crate::ui::rx::heading;
-    let lanes = rx::grid()
-        .grid_cols(GridTemplate::auto_fill(Lu::px(420)))
-        .grid_lanes()
-        .gap_4()
-        .child(choices(cx))
-        .child(ranges(cx))
-        .child(tabs(cx))
-        .child(disclosure(cx))
-        .child(navigation(cx))
-        .child(mail_sidebar(cx))
-        .child(title_bar())
-        .child(panels(cx))
-        .child(scrolled())
-        .child(preferences(cx))
-        .child(dates(cx))
-        .child(color(cx))
-        .child(editing(cx))
-        .child(slides(cx))
-        .child(entry(cx))
-        .child(display());
+    // Keep the reading order aligned with Tab. Packing a shorter card
+    // into the next free lane could put a later button left of the
+    // current one on the same line. Group demos of similar height.
+    // Each pair sizes itself independently. The calendar should not
+    // force a short group of switches to grow to the same height.
+    let pair = |a: rx::Element<'b>, b: rx::Element<'b>| {
+        let cell = |card: rx::Element<'b>| card.flex_1().flex_basis(px(420.0)).min_w_0();
+        rx::row().gap_4().flex_wrap().child(cell(a)).child(cell(b))
+    };
+    let examples = rx::column().gap_4()
+        .child(pair(choices(cx), ranges(cx)))
+        .child(pair(tabs(cx), navigation(cx)))
+        .child(pair(disclosure(cx), preferences(cx)))
+        .child(pair(panels(cx), scrolled()))
+        .child(pair(mail_sidebar(cx), dates(cx)))
+        .child(pair(title_bar(), color(cx)))
+        .child(pair(editing(cx), entry(cx)))
+        .child(pair(slides(cx), display()));
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
-        // As many lanes as fit at 420 px each (two on a wide window, one on
-        // a narrow one), each card under the one that ends highest.
-        .child(lanes)
+        .child(examples)
         .child(overlays(cx, toasts))
 }
 
@@ -313,13 +310,14 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let airplane = cx.input(false);
     let locked = cx.input(true);
     let size = cx.input(Some(1usize));
-    let mut group = rx::div().pl_6().gap_2();
+    let mut group = rx::div().px_6().gap_2();
     for (i, label) in NOTIFY.into_iter().enumerate() {
         group = group.child(Checkbox::new(Binding::split(move |cx| cx[picked][i], move |cx, on| cx[picked][i] = on)).label(label));
     }
     card()
-        .child(card_title(M::Choices, caption(rx::text(move |cx| M::OnCount(cx[picked].iter().filter(|&&on| on).count())))))
+        .child(card_title(M::Choices, caption(rx::text(move |cx| M::OnCount(cx[picked].iter().filter(|&&on| on).count()))).tabular_nums()))
         .child(Checkbox::new(Binding::split(all, move |cx, on| cx[picked] = [on; 3])).id(Ids::NotifyAll).label(M::AllNotifications)
+            .font_medium()
             .indeterminate(move |cx| cx[picked].iter().any(|&on| on) && !all(cx)))
         .child(group)
         .child(Separator::horizontal())
@@ -331,18 +329,28 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 
 /// A slider driving a progress bar.
 fn ranges<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
-    use crate::ui::rx::{caption, card, card_title};
-    use rx::components::{Alert, Progress, Separator, Slider};
+    use crate::ui::rx::{card, card_title};
+    use rx::components::{Alert, Label, Progress, Separator, Slider};
     let volume = cx.input(40.0f32);
     let upload = cx.input(64.0f32);
+    // Keep both tracks aligned as the readout changes width. The label
+    // also gives keyboard and pointer users a second way onto the thumb.
+    let mut range = |value: rx::Input<'b, f32>, id: Ids, name: M, icon: IconName, step, format: fn(u32) -> M| {
+        let slider = cx.node_ref();
+        let display = move |v: f32| format((v + 0.5) as u32);
+        rx::column().gap_2()
+            .child(rx::row().items_center().gap_2()
+                .child(rx::icon(icon).size_4().text_color(colors().muted_foreground))
+                .child(Label::new(name.clone()).for_control(slider).flex_1())
+                .child(rx::text(move |cx| display(cx[value])).text_sm().font_medium().tabular_nums()))
+            .child(Slider::new(value).id(id).step(step).node_ref(slider).accessibility_label(name.clone()).format_value(display))
+            .child(Progress::new(move |cx| cx[value]).label(name).value_text(move |cx| display(cx[value])).h_1())
+    };
     card()
-        .child(card_title(M::Ranges, caption(rx::text(move |cx| M::Percent((cx[volume] + 0.5) as u32)))))
-        .child(Slider::new(volume).id(Ids::Volume).step(5.0).accessibility_label(M::Volume))
-        .child(Progress::new(move |cx| Some(cx[volume])).label(M::Volume))
+        .child(card_title(M::Ranges, rx::View::empty()))
+        .child(range(volume, Ids::Volume, M::Volume, IconName::Volume, 5.0, M::Percent))
         .child(Separator::horizontal())
-        .child(rx::row().items_center().justify_between().child(caption(rx::label(M::Upload))).child(caption(rx::text(move |cx| M::Megabytes((cx[upload] + 0.5) as u32)))))
-        .child(Progress::new(move |cx| Some(cx[upload])).label(M::Upload))
-        .child(Slider::new(upload).id(Ids::Upload).step(1.0).accessibility_label(M::Upload))
+        .child(range(upload, Ids::Upload, M::Upload, IconName::Upload, 1.0, M::Megabytes))
         .child(Alert::new(AlertVariant::Success, M::SavedAsYouChange).title(M::Saved))
 }
 
@@ -374,9 +382,9 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(Button::new(M::Undo).id(Ids::Undo).ghost().with_size(Size::Small).disabled(move |cx| cx[edits] == 0).on_click(move |cx| cx[edits] = cx[edits].saturating_sub(1)))
             .child(Button::new(M::Redo).id(Ids::Redo).ghost().with_size(Size::Small).on_click(move |cx| cx[edits] += 1)));
     card()
-        .child(card_title(M::Editing, rx::div()))
+        .child(card_title(M::Editing, rx::View::empty()))
         .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-            .child(rx::div().p_1().child(bar))
+            .child(rx::div().bg(colors().muted).p_1().child(bar))
             .child(rx::div().p_2().border_t_1().border_color(Sides::ALL, colors().border)
                 .child(rx::components::TextInput::new(draft).caret(caret).multiline(4).label(M::DraftLabel).id(Ids::Draft)))
             .child(StatusBar::new()
@@ -405,7 +413,7 @@ fn entry<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     const STEPS: usize = 4;
     card()
         .child(card_title(M::Entry, caption(rx::text(move |cx| M::StarsOf(cx[stars] as u32, 5)))))
-        .child(rx::row().items_center().gap_3().child(caption(rx::label(M::RateIt))).child(Rating::new(stars).label(M::RateIt).id(Ids::Stars)))
+        .child(rx::row().items_center().flex_wrap().gap_3().child(caption(rx::label(M::RateIt))).child(Rating::new(stars).label(M::RateIt).id(Ids::Stars)))
         .child(Separator::horizontal())
         .child(Stepper::new(step).id(Ids::Steps)
             .step(Step::new(M::StepAccount).description(M::YourDetails))
@@ -457,7 +465,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .tab(SettingsTab::Security, M::Security)
             .tab(SettingsTab::Billing, M::Billing)
             .disabled_tab(SettingsTab::Team, M::Team))
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).min_h(px(40.0)).child(rx::text(move |cx| panel(cx[tab]))))
+        .child(rx::div().text_sm().min_h(px(40.0)).justify_center().child(rx::text(move |cx| panel(cx[tab]))))
         .child(
             // Two bars side by side while they fit (longer translations
             // put the second under the first).
@@ -486,7 +494,6 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .content(|_| crate::ui::rx::caption(rx::label(M::Unmounted)).into()))
 }
 
-/// A breadcrumb over a paginated list.
 /// A carousel of four slides.
 fn slides<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
@@ -569,8 +576,11 @@ fn preferences<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 fn scrolled<'b>() -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::ScrollArea;
-    let mut lines = rx::column().p_3().gap_1();
-    for n in 1..=40 { lines = lines.child(rx::div().text_sm().child(rx::label(M::LogLine(n)))); }
+    let mut lines = rx::column().py_1().text_sm().font_mono().tabular_nums();
+    for n in 1..=40 {
+        let line = rx::div().px_3().py_1().child(rx::label(M::LogLine(n)));
+        lines = lines.child(if n % 2 == 0 { line.bg(colors().list_even) } else { line });
+    }
     card()
         .child(card_title(M::ScrollTitle, caption(rx::label(M::ScrollHint))))
         .child(rx::div().h(px(180.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
@@ -582,9 +592,10 @@ fn panels<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Resizable, ResizablePanel};
     let sizes = cx.input(alloc::vec::Vec::<f32>::new());
-    let panel = move |name: M, i: usize| rx::column().size_full().p_3().gap_1()
+    let panel = move |name: M, i: usize| rx::column().size_full().p_2().gap_1()
+        .items_center().justify_center().bg(if i == 1 { colors().background } else { colors().muted })
         .child(rx::div().text_sm().font_medium().child(rx::label(name)))
-        .child(caption(rx::text(move |cx| M::PanelWidth(cx[sizes].get(i).copied().unwrap_or(0.0) as u32))));
+        .child(caption(rx::text(move |cx| M::PanelWidth(cx[sizes].get(i).copied().unwrap_or(0.0) as u32))).tabular_nums());
     card()
         .child(card_title(M::ResizableTitle, caption(rx::label(M::ResizableHint))))
         .child(rx::div().h(px(160.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
@@ -612,27 +623,29 @@ fn mail_sidebar<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let shown = cx.input(M::Inbox);
     let collapsed = cx.input(false);
     let item = move |label: M, icon: IconName| {
-        let this = label.clone();
-        let that = label.clone();
-        SidebarItem::new(label).icon(icon).active(move |cx| cx[shown] == this).on_click(move |cx| cx[shown] = that.clone())
+        SidebarItem::new(label.clone()).value(label).icon(icon)
     };
+    // The toggle stays reachable even if the sidebar fills the whole sample.
+    let toggle = Button::new(M::Collapse).id(Ids::CollapseMail).outline().with_size(Size::Small)
+        .icon(IconName::PanelLeft)
+        .label_with(move |cx| if cx[collapsed] { M::Expand } else { M::Collapse })
+        .on_click(move |cx| cx[collapsed] = !cx[collapsed]);
     card()
-        .child(card_title(M::SidebarTitle, caption(rx::label(M::SidebarHint))))
+        .child(card_title(M::SidebarTitle, toggle))
         .child(rx::row().h(px(300.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-            .child(Sidebar::new().label(M::Mail).id(Ids::Mail).collapsed(move |cx| cx[collapsed])
+            .child(Sidebar::new().selection(shown).label(M::Mail).id(Ids::Mail).rail(collapsed).resizable(256.0)
                 .group(SidebarGroup::new(M::Mailboxes)
                     .child(item(M::Inbox, IconName::Inbox).suffix(rx::text(|_| M::Unread(12))))
                     .child(item(M::Drafts, IconName::File))
                     .child(item(M::Sent, IconName::Send))
                     .child(SidebarItem::new(M::Folders).icon(IconName::Folder).children([item(M::Receipts, IconName::File), item(M::Travel, IconName::File)]))
                     .child(item(M::Archive, IconName::Trash).disabled())))
-            .child(rx::column().p_4().gap_3().items_start()
-                .child(Button::new(M::Collapse).id(Ids::CollapseMail).outline().with_size(Size::Small)
-                    .label_with(move |cx| if cx[collapsed] { M::Expand } else { M::Collapse })
-                    .on_click(move |cx| cx[collapsed] = !cx[collapsed]))
-                .child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| cx[shown].clone()))).flex_1()))
+            .child(rx::column().p_3().gap_2().min_w_0().flex_1()
+                .child(rx::text(move |cx| cx[shown].clone()).text_sm().font_semibold().text_ellipsis())))
+        .child(caption(rx::label(M::SidebarHint)))
 }
 
+/// A breadcrumb over a paginated list.
 fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Breadcrumb, Pagination};
@@ -691,7 +704,7 @@ const PRIORITIES: [Priority; 4] = [Priority::Low, Priority::Normal, Priority::Hi
 /// Modal dialogs, a sheet, menus, a select and notifications.
 fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
-    use rx::components::{AlertDialog, Button, Checkbox, Command, CommandPalette, ContextMenu, Dialog, DropdownMenu, Label, Select, Sheet};
+    use rx::components::{AlertDialog, Button, Checkbox, Command, CommandPalette, ContextMenu, Dialog, DropdownMenu, Field, Select, Sheet};
     let edit = cx.input(false);
     let confirm = cx.input(false);
     let filters = cx.input(false);
@@ -703,21 +716,22 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
     let commands = cx.input(false);
     let only_open = cx.input(true);
     let mine = cx.input(false);
-    // F2 renames: bound in the keymap, shown by the menu item.
-    craft_ui::keymap::rebind(EditAction::Rename, [craft_ui::shortcut!("f2")]);
+    // Menu, palette, button and F2 dispatch through the same scope.
     card()
+        .on(EditAction::Rename, move |cx, _| cx[edit] = true)
+        .on(EditAction::EditProfile, move |cx, _| cx[edit] = true)
         .child(card_title(M::Overlays, caption(rx::label(M::FocusMoves))))
         .child(
             rx::row().items_center()
                 .gap_3()
                 .flex_wrap()
                 .items_center()
-                .child(Button::new(M::EditProfile).id(Ids::OpenEdit).outline().on_click(move |cx| cx[edit] = true))
+                .child(Button::of(EditAction::EditProfile).id(Ids::OpenEdit).outline())
                 .child(Button::new(M::DeleteProject).id(Ids::OpenDelete).danger().on_click(move |cx| cx[confirm] = true))
                 .child(Button::new(M::Filters).id(Ids::OpenFilters).icon(IconName::Filter).outline().on_click(move |cx| cx[filters] = true))
                 .child(DropdownMenu::new().id(Ids::MoreMenu).trigger(Button::new(M::More).id(Ids::MoreTrigger).dropdown_caret().outline()).menu(move |menu| {
                     menu.label(M::Project)
-                        .action_item(M::Rename, EditAction::Rename)
+                        .action_of(EditAction::Rename)
                         .item(M::Duplicate, move |cx| { toasts.push(cx, Notification::info(Text::from(M::Duplicated))); })
                         .disabled_item(M::Archive)
                         .separator()
@@ -729,13 +743,13 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
                 .child(Button::new(M::CommandsButton).id(Ids::OpenCommands).outline().on_click(move |cx| cx[commands] = true))
                 .child(CommandPalette::new(commands)
                     .group(M::Project, [
-                        Command::action(M::Rename, EditAction::Rename),
+                        Command::of(EditAction::Rename),
                         Command::new(M::Duplicate, move |cx| { toasts.push(cx, Notification::info(Text::from(M::Duplicated))); }),
                         Command::new(M::Archive, |_| {}).disabled(),
                         Command::new(M::Pinned, move |cx| cx[pinned] = !cx[pinned]).checked(move |cx| cx[pinned]),
                     ])
                     .group(M::Settings, [
-                        Command::new(M::EditProfile, move |cx| cx[edit] = true),
+                        Command::of(EditAction::EditProfile),
                         Command::new(M::Filters, move |cx| cx[filters] = true),
                         Command::new(M::Notify, move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); }),
                     ]))
@@ -753,7 +767,9 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
             Dialog::new(edit).id(Ids::EditDialog)
                 .title(M::EditProfile)
                 .description(M::EditDescription)
-                .content_element(move |_| rx::div().gap_2().child(Label::new(M::Name)).child(rx::components::TextInput::new(name).id(Ids::EditName)))
+                .initial_focus(Ids::EditName)
+                .content(move |_| Field::labelled(M::Name)
+                    .control(rx::components::TextInput::new(name).id(Ids::EditName)).into())
                 .footer(move |_| {
                     rx::row().items_center()
                         .gap_2()

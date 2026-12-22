@@ -72,7 +72,7 @@ pub fn page(cx: &mut rx::Ui) {
     let chosen = cx.input(OverlaysChoice::NothingYet);
     let open = cx.input(false);
     let menu = Popover::new().id(Ids::Menu).open(open)
-        .trigger(Button::new(M::Actions).id(Ids::MenuTrigger).dropdown_caret().outline())
+        .trigger(Button::new(M::Actions).id(Ids::MenuTrigger).dropdown_caret().primary())
         .content(move |_| {
             let mut list = rx::div().w_56().gap_0p5();
             for (label, icon, keys) in ACTIONS {
@@ -80,17 +80,16 @@ pub fn page(cx: &mut rx::Ui) {
                     rx::button()
                         // Read as its action; the shortcut is shown, not spoken.
                         .aria_label(label)
-                        .role(craft_ui::a11y::Role::Button)
-                        .focusable()
                         .flex_row().items_center()
                         .gap_2()
                         .px_2()
-                        .h_8()
+                        .min_h(px(36.0))
                         .rounded_md()
                         .text_sm()
-                        .when(State::Hover, |s| s.bg(colors().accent))
+                        .hover(|s| s.bg(colors().accent))
+                        .focus_visible(|s| s.bg(colors().accent))
                         .on(Click, move |cx, _| { cx[chosen] = label; cx[open] = false; })
-                        .child(rx::icon(icon).size(Axes::BOTH, px(14.0)))
+                        .child(rx::icon(icon).size_4().text_color(colors().muted_foreground))
                         .child(rx::div().child(rx::label(label)).flex_1())
                         .child(Kbd::new(Text::data(&keys.symbols()))),
                 );
@@ -103,27 +102,28 @@ pub fn page(cx: &mut rx::Ui) {
         .child(heading(M::Title, M::Subtitle))
         .child(
             // The three cards share a row, and stack on a narrow screen.
-            rx::row().items_center()
-                .gap_4()
-                .items_start()
-                .flex_wrap()
-                .child(card().min_w(px(220.0))
-                        .child(card_title(M::PopoverMenu, Kbd::new(Text::data(&craft_ui::shortcut!("esc").symbols()))))
-                        .child(rx::row().items_center().child(menu))
-                        .child(caption(rx::text(move |cx| M::Chose(cx[chosen])))).flex_1())
-                .child(card().min_w(px(220.0))
-                        .child(card_title(M::Tooltips, caption(rx::label(M::HoverThenWait))))
-                        .child(
-                            rx::row().items_center()
-                                .gap_2()
-                                .child(tip(Ids::Bold, IconName::Bold, M::Bold))
-                                .child(tip(Ids::Italic, IconName::Italic, M::Italic))
-                                .child(tip(Ids::Underline, IconName::Underline, M::Underline))
-                                .child(tip(Ids::Code, IconName::Code, M::InlineCode)),
-                        ).flex_1())
-                .child(card().min_w(px(220.0))
-                        .child(card_title(M::HoverCard, caption(rx::label(M::HoverTheAvatar))))
-                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::label(M::Handle))), |_| profile())).flex_1()),
+            rx::row().gap_4().items_stretch().flex_wrap()
+                .child(card().flex_1().flex_basis(px(252.0))
+                    .child(card_title(M::PopoverMenu, Kbd::new(Text::data(&craft_ui::shortcut!("esc").symbols()))))
+                    .child(rx::row().items_center().min_h(px(40.0)).child(menu))
+                    .child(caption(rx::text(move |cx| M::Chose(cx[chosen])))))
+                .child(card().flex_1().flex_basis(px(252.0))
+                    .child(card_title(M::Tooltips, rx::View::empty()))
+                    .child(rx::row().items_center().gap_1().p_1().w_fit().rounded_lg().bg(colors().muted)
+                        .child(tip(Ids::Bold, IconName::Bold, M::Bold))
+                        .child(tip(Ids::Italic, IconName::Italic, M::Italic))
+                        .child(tip(Ids::Underline, IconName::Underline, M::Underline))
+                        .child(tip(Ids::Code, IconName::Code, M::InlineCode)))
+                    .child(caption(rx::label(M::HoverThenWait))))
+                .child(card().flex_1().flex_basis(px(252.0))
+                    .child(card_title(M::HoverCard, rx::View::empty()))
+                    .child(HoverCard::new(rx::row().items_center().gap_3().w_fit().rounded_lg()
+                        .hover(|s| s.bg(colors().list_hover))
+                        .child(Avatar::new().name(M::Grace).with_size(Size::Large))
+                        .child(rx::column().gap_0p5()
+                            .child(rx::label(M::Grace).text_sm().font_medium())
+                            .child(caption(rx::label(M::Handle)))), |_| profile()))
+                    .child(caption(rx::label(M::HoverTheAvatar)))),
         )
 }
 

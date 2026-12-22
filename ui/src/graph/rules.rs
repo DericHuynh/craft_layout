@@ -41,6 +41,7 @@ impl RulesNode {
 }
 
 /// An attribute's cache: values by element.
+#[cfg(any(feature = "std", test))]
 impl<V: Copy> Cache<El, V> for hashbrown::HashMap<El, V> {
     fn get(&self, k: El) -> Option<V> {
         hashbrown::HashMap::get(self, &k).copied()
@@ -50,6 +51,7 @@ impl<V: Copy> Cache<El, V> for hashbrown::HashMap<El, V> {
         self.insert(k, v);
     }
 
+    #[cfg(test)]
     fn remove(&mut self, k: El) {
         hashbrown::HashMap::remove(self, &k);
     }
@@ -142,11 +144,9 @@ pub(super) fn rules_step(window: crate::style::LayoutDefaults, own: Option<Rules
     RulesNode { rules, offers, mode, scope, find, for_children: *style.layout_for_children }
 }
 
-/// Drop the cached values of `e`'s subtree, `e` included (the attribute's
-/// cache contract; the scene resolves styles, so only a walk's cache uses
-/// it).
-#[allow(dead_code)]
-pub(super) fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e: El) {
+/// The reference cache used to check the scene after a single style edit.
+#[cfg(test)]
+fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e: El) {
     let mut stack = alloc::vec![e];
     while let Some(at) = stack.pop() {
         cache.remove(at);
@@ -157,8 +157,10 @@ pub(super) fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e
 /// Layout rules (`style::LayoutDefaults`) as an inherited attribute
 /// (`style::attribute`): each element's from its parent's record and its own
 /// style (`Graph::resolve_rules`).
+#[cfg(any(feature = "std", test))]
 pub(super) struct Rules<'g, 'w>(&'g Graph<'w>);
 
+#[cfg(any(feature = "std", test))]
 impl Inherit for Rules<'_, '_> {
     type Id = El;
     type Value = RulesNode;
@@ -175,10 +177,12 @@ impl Inherit for Rules<'_, '_> {
         self.0.resolve_rules(n, &passed)
     }
 
+    #[cfg(test)]
     fn same(&self, a: RulesNode, b: RulesNode) -> bool {
         a == b
     }
 
+    #[cfg(test)]
     fn forget_below<C: Cache<El, RulesNode>>(&self, cache: &mut C, e: El) {
         forget_subtree(self.0, cache, e);
     }
@@ -186,8 +190,10 @@ impl Inherit for Rules<'_, '_> {
 
 /// The inherited text style (`style::ResolvedText`) as an inherited
 /// attribute: each element's text style over its parent's.
-pub(super) struct TextStyle<'g, 'w>(&'g Graph<'w>);
+#[cfg(any(feature = "std", test))]
+pub(super) struct TextStyle<'g, 'w>(pub(super) &'g Graph<'w>);
 
+#[cfg(any(feature = "std", test))]
 impl Inherit for TextStyle<'_, '_> {
     type Id = El;
     type Value = ResolvedText;
@@ -209,10 +215,12 @@ impl Inherit for TextStyle<'_, '_> {
         }
     }
 
+    #[cfg(test)]
     fn same(&self, a: ResolvedText, b: ResolvedText) -> bool {
         a == b
     }
 
+    #[cfg(test)]
     fn forget_below<C: Cache<El, ResolvedText>>(&self, cache: &mut C, e: El) {
         forget_subtree(self.0, cache, e);
     }
@@ -242,21 +250,6 @@ impl Graph<'_> {
         }
     }
 
-    /// The layout rules `el` lays out under (`style::LayoutDefaults`),
-    /// resolved down its ancestors: each node's mode (its own edit, else its
-    /// parent's child edit, else its parent's mode, else `Inherit::DEFAULT`),
-    /// its base from that mode (a terminal, or a lookup with its fallback),
-    /// then its parent's child edit and its own edit over the base. Every
-    /// step reads only ancestors, so it always ends.
-    pub(crate) fn layout_rules(&self, el: El) -> crate::style::LayoutDefaults {
-        // Where the scene resolves styles (`scene::Resolved`), the store
-        // keeps no cache: a walk up the chain.
-        let resolved = attribute::resolve::<RustVec, _, _>(&Rules(self), &mut hashbrown::HashMap::new(), el);
-        #[cfg(debug_assertions)]
-        assert_eq!(resolved.rules, self.layout_rules_walk(el), "cached layout rules differ from the walk");
-        resolved.rules
-    }
-
     /// One node's record from its parent's (`RulesNode::above_root` at the
     /// root): its mode (its own edit, else its parent's child edit, else its
     /// parent's mode), its base by that mode, then its parent's child edit
@@ -264,6 +257,7 @@ impl Graph<'_> {
     /// scope entered at it, else its parent's rules if the parent offers,
     /// else the parent's `find`. It reads its own style and its parent's
     /// record only: the equation of `Rules`.
+    #[cfg(any(feature = "std", test))]
     pub(super) fn resolve_rules(&self, node: El, previous: &RulesNode) -> RulesNode {
         rules_step(self.layout_defaults, self.data(node).map(|data| RulesOwn::of(&data.style, data.kind)), previous)
     }
@@ -340,8 +334,8 @@ impl Graph<'_> {
     }
 
 
-    /// `layout_rules` resolved by walking the whole chain from the root.
-    #[cfg(debug_assertions)]
+    /// Layout rules resolved by walking the whole chain from the root.
+    #[cfg(test)]
     pub(super) fn layout_rules_walk(&self, el: El) -> crate::style::LayoutDefaults {
         use crate::style::{Inherit, LayoutDefaults, LayoutEdit, Lookup, ScopeRules, Terminal};
         struct Resolved {
@@ -490,20 +484,14 @@ impl Graph<'_> {
     /// Elements' layout rules and text styles, resolved with caches shared
     /// across the calls: a sweep over every element (the scene's style
     /// check) resolves each ancestor once, not once per descendant.
+    #[cfg(any(feature = "std", test))]
     pub(crate) fn style_resolver(&self) -> impl FnMut(El) -> (crate::style::LayoutDefaults, ResolvedText) + '_ {
         let (mut rules, mut text) = (hashbrown::HashMap::new(), hashbrown::HashMap::new());
         move |el| (attribute::resolve::<RustVec, _, _>(&Rules(self), &mut rules, el).rules, attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut text, el))
     }
 
-    pub(crate) fn resolved_text(&self, el: El) -> ResolvedText {
-        let resolved = attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut hashbrown::HashMap::new(), el);
-        #[cfg(debug_assertions)]
-        assert_eq!(resolved, self.resolved_text_walk(el), "cached text style differs from the walk");
-        resolved
-    }
-
-    /// `resolved_text` folded down the whole chain from the root.
-    #[cfg(debug_assertions)]
+    /// Text style folded down the whole chain from the root.
+    #[cfg(test)]
     pub(super) fn resolved_text_walk(&self, el: El) -> ResolvedText {
         let mut chain = Vec::new();
         let mut current = Some(el);

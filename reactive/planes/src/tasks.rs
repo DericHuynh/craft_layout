@@ -35,8 +35,9 @@
 //! - **No answer yet.** A rule reading an async cell that has never
 //!   answered stops (unwinding, as `settle`'s conflicts; the payload is
 //!   [`NotReady`]) and stays dirty: it reads it again when next pulled.
-//!   An effect whose compute stops waits, and runs again when an answer
-//!   lands: effects hold, and apply once what they read has answered. Read
+//!   An effect whose compute stops waits until an answer lands or a source
+//!   changes. A changed source can start a replacement request even if the
+//!   first one would never wake. Effects apply only with an answer. Read
 //!   at the top level, such a cell panics; [`Cx::latest`] and
 //!   [`Cx::try_read`] do not.
 //!
@@ -99,6 +100,28 @@ pub struct NotReady;
 /// an async family is never a sum.)
 pub(crate) const LOADING: usize = GENERAL;
 
+/// An interrupted pull stays dirty, but a new invalidation must traverse
+/// this slot once more to reach a waiting effect. Reuse a spare plane in
+/// each family's existing block. Only effects deliver, and they never fold
+/// differences or hold a future.
+#[inline(always)]
+pub(crate) fn suspended(kind: Kind) -> usize {
+    if kind == Kind::Effect { GENERAL } else { DELIVER }
+}
+
+#[inline(always)]
+pub(crate) fn take_suspended(kind: Kind, block: &mut [u64; 8], readers: u64) -> u64 {
+    #[cfg(feature = "std")]
+    {
+        let plane = &mut block[suspended(kind)];
+        let retry = *plane & readers;
+        *plane &= !retry;
+        retry
+    }
+    #[cfg(not(feature = "std"))]
+    { let _ = (kind, block, readers); 0 }
+}
+
 // ---------------------------------------------------------------- wakers
 
 /// Coalesce repeated wakes of the same run. FIFO keeps a perpetually ready
@@ -136,6 +159,7 @@ impl Wakes {
 }
 
 /// One future's waker: queues its cell and run.
+#[derive(Clone)]
 pub(crate) struct SlotWaker { pub(crate) wakes: Arc<Wakes>, pub(crate) x: Id, pub(crate) run: u32 }
 
 impl alloc::task::Wake for SlotWaker {
@@ -162,6 +186,9 @@ pub(crate) struct Tasks {
     replacing: BTreeMap<Id,Id>,
 
     pub(crate) wakes: Arc<Wakes>,
+    /// Reuse the wake batch between turns. Taken while polling so that
+    /// nested poll_ready calls cannot invalidate the outer batch.
+    wake_batch: Vec<(Id, u32)>,
     /// Effects whose compute stopped on a cell with no answer: looked at
     /// again when an answer lands.
     waiting_effects: Vec<Id>,
@@ -220,7 +247,7 @@ impl Tasks {
         self.waiting_rules.retain(|&y| y != x);
         self.probes.retain(|p| p.0 != x && p.1 != x);
     }
-    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, drivers: Default::default(), loading: 0, probes: Vec::new() } }
+    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 
 // Async cells are portable. Only thread-local reads during polls need std.
@@ -316,6 +343,7 @@ impl<M: Mode, B: Brand> AnyCx for Cx<M, B> {
         // SAFETY: a family's column lives with the graph.
         let ok = g.fams.0.get(f as usize).is_some_and(|fam| fam.kind == kind && unsafe { (*fam.ops).value() } == value && (s as usize) < fam.readers.len());
         if !ok { panic!("a handle read in a future of another context") }
+        if B::SCOPED && kind == Kind::Input && !g.fams[f as usize].marks.get(PRESENT, s) { disposed(); }
         match kind {
             Kind::Input | Kind::State => self.record(x),
             Kind::Derived => self.fetch(x),
@@ -353,7 +381,7 @@ macro_rules! reads {
         }
     };
 }
-reads!(Input, Kind::Input, |col, s| (&*(*(col as *const UnsafeCell<Vec<T>>)).get()).get_unchecked(s as usize));
+reads!(Input, Kind::Input, |col, s| (&*(*(col as *const UnsafeCell<Vec<MaybeUninit<T>>>)).get()).get_unchecked(s as usize).assume_init_ref());
 reads!(State, Kind::State, |col, s| (*(*(col as *const UnsafeCell<Packed<T>>)).get()).get(s));
 reads!(Derived, Kind::Derived, |col, s| (*(*(col as *const Chunks<MaybeUninit<T>>)).at(s)).assume_init_ref());
 reads!(Async, Kind::Async, |col, s| (*(*(col as *const Chunks<MaybeUninit<T>>)).at(s)).assume_init_ref());
@@ -484,9 +512,11 @@ impl<Fut: Future> Value<Later> for Fut where Fut::Output: PartialEq {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// An async cell (`derive` of a rule returning a future).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn derive_later<Fut: Future<Output = T> + Holds<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> Fut + Holds<M> + Outlives<B>>(&mut self, f: F) -> Async<T, B> { self.derive_later_in(f) }
 
     /// `derive_later`, its bounds checked by the caller.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn derive_later_in<Fut: Future<Output = T>, T: PartialEq, F: Fn(&Cx<M, B>) -> Fut>(&mut self, f: F) -> Async<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new(), stash: Chunks::new() }));
@@ -547,7 +577,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &mut g.fams[fam_of(e) as usize];
             if fam.marks.get(DEAD, slot_of(e)) { continue; }
             fam.marks.pend(slot_of(e));
-            if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_of(e));
         }
         // Boundaries that showed a fallback run again.
         self.wake_rules();
@@ -592,7 +622,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn unwound(&self, x: Id, outer: (Id, usize), start: usize, had: bool, p: Box<dyn core::any::Any + Send>) -> ! {
         let g = self.g();
         (g.running, g.running_from) = outer;
-        let marks = &mut g.fams[fam_of(x) as usize].marks;
+        let fam = &mut g.fams[fam_of(x) as usize];
+        let marks = &mut fam.marks;
+        if p.is::<NotReady>() { marks.set(suspended(fam.kind), slot_of(x)); }
         marks.clear(COMPUTING, slot_of(x));
         if !had { marks.clear(PRESENT, slot_of(x)); }
         self.reconcile(x, start);
@@ -607,6 +639,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         crate::trace::rethrow(p)
     }
 
+    /// A check may stop inside a previously settled chain. No rule ran
+    /// for the ancestors still on the check stack. Arm them as well as
+    /// the actual interrupted frames, retaining their equality cutoffs.
+    fn stop_checks(g: &mut Graph<M, B>, base: usize) {
+        for (x, _) in g.checks.drain(base..) {
+            let fam = &mut g.fams[fam_of(x) as usize];
+            fam.marks.set(suspended(fam.kind), slot_of(x));
+        }
+    }
+
     /// Runs `f`, a stop caught: `None` if what it read has no answer yet.
     pub fn try_read<R>(&self, f: impl FnOnce(&Self) -> R) -> Option<R> {
         let (checks, reads) = (self.gr().checks.len(), self.gr().reads.len());
@@ -616,7 +658,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.tasks.catching -= 1;
         match r {
             Ok(v) => Some(v),
-            Err(p) if stopped(&p) => { g.checks.truncate(checks); g.reads.truncate(reads); None }
+            Err(p) if stopped(&p) => { Self::stop_checks(g, checks); g.reads.truncate(reads); None }
             Err(p) => rethrow(p),
         }
     }
@@ -633,7 +675,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         match r {
             Ok(v) => Some(v),
             Err(p) if stopped(&p) => {
-                g.checks.truncate(checks);
+                Self::stop_checks(g, checks);
                 if g.running < crate::inspect::TRACE && !g.tasks.waiting_rules.contains(&g.running) { let r = g.running; g.tasks.waiting_rules.push(r); }
                 None
             }
@@ -698,14 +740,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// True while there is no first answer. A same-key reload is fetching only.
     pub fn is_loading<H: Handle<B>>(&self, h: H) -> bool {
-        self.probe_request(h.raw());
-        self.request_status(h.raw(), true)
+        let x = self.handle_id(h);
+        self.probe_request(x);
+        self.request_status(x, true)
     }
 
     /// True for any in-flight fetch, including a quiet refresh.
     pub fn is_fetching<H: Handle<B>>(&self, h: H) -> bool {
-        self.probe_request(h.raw());
-        self.request_status(h.raw(), false)
+        let x = self.handle_id(h);
+        self.probe_request(x);
+        self.request_status(x, false)
     }
 
     pub(crate) fn reads_initial(&self) -> bool {
@@ -741,7 +785,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// });
     /// ```
     pub fn is_pending<H: Handle<B>>(&self, h: H) -> bool {
-        let x = h.raw();
+        let x = self.handle_id(h);
         // In a rule: a probe (it runs again when the verdict may change, and
         // is not held by what it probes).
         self.probe(x);
@@ -884,7 +928,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &mut g.fams[fam_of(e) as usize];
             if fam.marks.get(DEAD, slot_of(e)) { continue; }
             fam.marks.pend(slot_of(e));
-            if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_of(e));
         }
         if g.tasks.waiting_rules.is_empty() { return; }
         let rules = core::mem::take(&mut g.tasks.waiting_rules);
@@ -926,8 +970,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // Groups: cells whose downstreams meet; a group with a fetch in
             // flight waits (`src/hold_groups.rs`, verified as shipped).
             let n = open.len();
-            let mut pairs = Vec::new();
-            for i in 0..n { for j in i + 1..n { if !open[i].2.is_disjoint(&open[j].2) { pairs.push((i, j)); } } }
+            let pairs = crate::hold_groups::meetings(n, |i, j| !open[i].2.is_disjoint(&open[j].2));
             let flight: Vec<bool> = open.iter().map(|o| o.1).collect();
             let commits = crate::hold_groups::commits(n, &pairs, &flight);
             let mut done = false;
@@ -956,6 +999,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let mut q = self.g.get_mut().tasks.wakes.0.lock();
         assert!(q.notify.is_none(), "a context's on_wake is set once");
         q.notify = Some(Arc::new(notify));
+        #[cfg(all(
+            debug_assertions,
+            any(
+                all(feature = "hot-reload", not(target_family = "wasm")),
+                all(feature = "auto-reload", target_os = "linux"),
+            )
+        ))]
+        hot::listen(q.notify.as_ref().unwrap());
     }
 
     /// Whether a bounded drain left work for the next frame.
@@ -973,7 +1024,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Poll at most this many queued entries, including stale wakes. The
     /// host is notified again if the budget expires with work remaining.
     pub fn poll_ready_budget(&mut self, mut budget: usize) -> usize {
-        let mut woken = Vec::new();
+        let mut woken = core::mem::take(&mut self.g.get_mut().tasks.wake_batch);
         let mut polled = 0;
         while budget > 0 {
             woken.clear();
@@ -986,12 +1037,45 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if woken.is_empty() && waiting.is_empty() { break; }
             let woken = &woken;
             self.transaction(|cx| {
-                cx.g.get_mut().tasks.deferring += 1;
-                cx.g.get_mut().tasks.catching += 1;
-                for &(x, run) in woken { if cx.poll_one(x, Some(run)) { polled += 1; } }
-                for &x in &waiting { if cx.poll_one(x, None) { polled += 1; } }
-                cx.g.get_mut().tasks.catching -= 1;
-                cx.g.get_mut().tasks.deferring -= 1;
+                // Polling can recursively poll or unwind through user code.
+                // Restore the enclosing batch before delivering any answers.
+                struct PollFrame<'a, M: Mode, B: Brand> {
+                    cx: &'a mut Cx<M, B>,
+                    deferring: u32,
+                    catching: u32,
+                    ready: &'a [(Id, u32)],
+                    waiting: &'a [Id],
+                }
+                impl<M: Mode, B: Brand> Drop for PollFrame<'_, M, B> {
+                    fn drop(&mut self) {
+                        let t = &mut self.cx.g.get_mut().tasks;
+                        t.deferring = self.deferring;
+                        t.catching = self.catching;
+                        // A panic consumes only the current callback. Retain
+                        // subsequent wakes, including any queued concurrently.
+                        if !self.ready.is_empty() {
+                            let mut q = t.wakes.0.lock();
+                            for &key in self.ready.iter().rev() {
+                                if q.queued.insert(key) { q.ready.push_front(key); }
+                            }
+                        }
+                        if !self.waiting.is_empty() {
+                            t.waiting_cells.splice(..0, self.waiting.iter().copied());
+                        }
+                    }
+                }
+                let t = &mut cx.g.get_mut().tasks;
+                let (deferring, catching) = (t.deferring, t.catching);
+                t.deferring += 1;
+                t.catching += 1;
+                let mut frame = PollFrame { cx, deferring, catching, ready: woken, waiting: &waiting };
+                while let Some(&(x, run)) = frame.ready.split_off_first() {
+                    if frame.cx.poll_one(x, Some(run)) { polled += 1; }
+                }
+                while let Some(&x) = frame.waiting.split_off_first() {
+                    if frame.cx.poll_one(x, None) { polled += 1; }
+                }
+                drop(frame);
                 if !cx.g.get_mut().acts.landed.is_empty() { cx.landed() }
             });
             // Holds with nothing in flight commit (and what waited on them
@@ -1002,6 +1086,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // cells that waited run): round again until none.
             if !self.has_ready_tasks() { break; }
         }
+        woken.clear();
+        self.g.get_mut().tasks.wake_batch = woken;
         if budget == 0 && self.has_ready_tasks() {
             let notify = self.gr().tasks.wakes.0.lock().notify.clone();
             if let Some(f) = notify { f(); }
@@ -1047,7 +1133,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let r = catch(|| unsafe { (*ops).poll(self, s, run.unwrap()) });
         let g = self.g.get_mut();
         (g.running, g.running_from) = outer;
-        g.checks.truncate(checks);
+        if matches!(&r, Err(p) if stopped(p)) { Self::stop_checks(g, checks); }
+        else { g.checks.truncate(checks); }
         self.reconcile(x, start);
         match r {
             Ok(None) => false,

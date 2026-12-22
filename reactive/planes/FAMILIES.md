@@ -1,8 +1,8 @@
-# craft_planes on families (FAMILIES.md of craft_reactive, here)
+# Families in craft_planes
 
 Status: plan (2026-12-07); steps A, B and C (over collections) done; D for
 sinks into cells and collections. The construct is
-craft_reactive's `FAMILIES.md` (accepted 2026-12-05): the store is a
+[the families design](../FAMILIES.md) (accepted 2026-12-05): the store is a
 function from keys to tasks ("Build systems à la carte"); a **family** is a
 key space with one task function (or none, for inputs), values in a
 column, marks in bit planes, and edges in shapes. Every primitive is a
@@ -118,5 +118,5 @@ it present again (now a conflict: it runs on the graph's thread); and a
 member of an entry gone kept its value, so the entry coming back with an
 equal value was no change (now it drops its value).
 
-Not here: models with per-field changes (craft_reactive's aspects), holds
+Not here: models with per-field changes, holds
 across async cells.

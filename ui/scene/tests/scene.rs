@@ -177,6 +177,35 @@ fn the_window_size_is_an_input() {
     assert_eq!(scene.bounds_of(fixed).map(|r| px(r)[2]), Some(100));
 }
 
+#[test]
+fn resizing_the_window_keeps_the_stationary_sidebars_descendants() {
+    use craft_flat::declare::{Factor, PixelScale};
+
+    for scale in [None, PixelScale::new(Factor::ratio(5, 4))] {
+        let root = Style { fill: true, row: true, height: Some(600), ..Style::default() };
+        let mut scene = Scene::new(Toy, root, BASE, window());
+        scene.set_scale(scale);
+        let sidebar = scene.add(ROOT, Style { width: Some(241), height: Some(600), ..Style::default() }, None);
+        for _ in 0..48 { scene.add(sidebar, Style::default(), text("item")); }
+        let main = scene.add(ROOT, Style { fill: true, height: Some(600), ..Style::default() }, None);
+        scene.add(main, Style::default(), text("centered"));
+        scene.lay_out();
+
+        for width in [801, 960, 802, 800] {
+            scene.set_window(Xy::new(Lu::px(width), Lu::px(600)));
+            scene.lay_out();
+            assert!(scene.last_run().visited < 48, "visited the entire sidebar at width {width}");
+            let (mut fresh, map) = rebuilt(&scene);
+            fresh.set_scale(scale);
+            for old in scene.preorder() {
+                let new = map[&old];
+                assert_eq!(scene.local_bounds_of(old), fresh.local_bounds_of(new), "local {old:?} at {width}");
+                assert_eq!(scene.bounds_of(old), fresh.bounds_of(new), "absolute {old:?} at {width}");
+            }
+        }
+    }
+}
+
 /// Every resolved style and rectangle of a scene edited step by step equals
 /// the one of a scene built at once from its final inputs.
 #[test]

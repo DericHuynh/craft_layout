@@ -120,7 +120,6 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
 struct Parts<'b, K: 'static> {
     metadata: crate::rx::Metadata,
     all: crate::rx::Derived<'b, Vec<K>>,
-    focused: Input<'b, Option<K>>,
     /// The tag to give focus once it shows.
     want: Input<'b, Option<K>>,
     entry: crate::rx::Derived<'b, Option<K>>,
@@ -346,7 +345,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     };
     let this = cx.this();
     let parts: &'b Parts<'b, K> = cx.alloc(Parts {
-        all, focused, want, entry, name, off, is_selected, detail, hint, tip, names, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
+        all, want, entry, name, off, is_selected, detail, hint, tip, names, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
         metadata, on_button, grid_ref, label: label.clone(), described, id, this, look, chosen_look,
     });
     let empty = empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoTags));
@@ -400,7 +399,7 @@ fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'
 /// button.
 #[crate::view]
 fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, p: &'b Parts<'b, K>) {
-    let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, tip, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
+    let Parts { want, entry, name, off, is_selected, detail, hint, tip, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
     let me = cx.node_ref();
     let shown = name(crate::rx::outer(cx), &key);
     let detail = detail.and_then(|f| f(&key));

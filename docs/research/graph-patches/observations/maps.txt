@@ -1,0 +1,9 @@
+original unique symbol names 950564
+libcraft_ui_gallery-patch-1797904798430.so
+elf=341830472 text=102460030 strtab=188254723 symbols=754430 unique_named=694855 matched=694852 json=14536404 read+index=2.40s encode=13.47ms decode=453.24ms rebase=62.06ms
+libcraft_ui_gallery-patch-1797904845562.so
+elf=341830552 text=102460126 strtab=188254725 symbols=754430 unique_named=694855 matched=694852 json=14535628 read+index=1.53s encode=13.60ms decode=417.51ms rebase=69.55ms
+libcraft_ui_gallery-patch-1797904894210.so
+elf=341830584 text=102460046 strtab=188254773 symbols=754431 unique_named=694856 matched=694853 json=14536426 read+index=1.55s encode=13.76ms decode=421.07ms rebase=65.30ms
+libcraft_ui_gallery-patch-1797904937270.so
+elf=341830552 text=102460126 strtab=188254725 symbols=754430 unique_named=694855 matched=694852 json=14535628 read+index=1.91s encode=35.52ms decode=429.44ms rebase=62.50ms

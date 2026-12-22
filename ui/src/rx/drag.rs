@@ -7,12 +7,12 @@
 //! cancels; each step announced). Files from the desktop dropped on a
 //! collection reach the same targets.
 //!
-//! A collection that takes part is a zone ([`zone`]): it knows its items'
+//! A collection using [`DragAndDrop`] acts as a zone. It knows its items'
 //! order (a [`Flow`]), and its rows ask it, each for its own key, whether
 //! it is being dragged and whether a drop target is on, before or after it
 //! (`which` and `members`, so a move of the target reruns the rows whose
 //! indicator flips and no others). One drag goes on at a time in a window;
-//! the zones hear of it through their handlers ([`Call`]).
+//! the zones hear of it through their handlers.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -172,12 +172,80 @@ pub struct DropOffer<'a> {
 pub(crate) type DropOperationRule<'b> = Box<dyn Fn(&Ctx<'b>, DropOffer<'_>) -> DropOperation + 'b>;
 type ItemPredicate<'b, K> = &'b dyn Fn(&Ctx<'b>, &K) -> bool;
 type IndicatorContent<'b, K> = Box<dyn for<'c> Fn(&mut Ui<'c>, &DropTarget<K>) -> crate::rx::View<'c> + 'b>;
-type PreviewContent<'b, K> = Box<dyn for<'c> Fn(&mut Ui<'c>, &[K]) -> crate::rx::View<'c> + 'b>;
+/// Builds preview content for a drag, once per gesture. Moving the pointer
+/// repositions the portal without rebuilding its children.
+pub type PreviewContent<'b, K> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &[K]) -> crate::rx::View<'c> + 'b>;
+
+/// Customize a drag source's floating representation. Receives the actual
+/// dragged items (including multiple selection), or the panel id for a dock.
+/// The framework supplies placement, outline, shadow and cancellation.
+/// The view is decorative. Keep interactive controls in the source.
+pub trait DragPreview<'b>: Sized {
+    /// Item type supplied to the preview renderer.
+    type Item: 'static;
+
+    #[doc(hidden)]
+    fn preview_slot(&mut self) -> &mut Option<PreviewContent<'b, Self::Item>>;
+
+    /// Replace the default label with a view. This does not enable dragging.
+    fn drag_preview(mut self, render: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &[Self::Item]) -> crate::rx::View<'c> + 'b) -> Self {
+        *self.preview_slot() = Some(Box::new(render));
+        self
+    }
+}
+
+impl<'b, K: 'static> DragPreview<'b> for DragAndDrop<'b, K> {
+    type Item = K;
+    fn preview_slot(&mut self) -> &mut Option<PreviewContent<'b, K>> { &mut self.preview_content }
+}
+
+/// Preserve the grab point, including a handle far from the start edge.
+/// Scale that anchor with the default card when compacting a large row.
+pub(crate) fn preview_geometry(
+    b: crate::paint::Bounds,
+    from: (f32, f32),
+    custom: bool,
+) -> ((f32, f32), (f32, f32)) {
+    let size = (b.width.clamp(72.0, 360.0), b.height.clamp(32.0, 80.0));
+    let (x, y) = (from.0 - b.x, from.1 - b.y);
+    let offset = if custom { (x, y) }
+        else { (x * size.0 / b.width.max(1.0), y * size.1 / b.height.max(1.0)) };
+    (size, offset)
+}
+
+/// One visual treatment for collection items, dock tabs and raw payloads.
+/// An outline consumes no layout space, so custom views keep their origin.
+pub(crate) fn preview_layer<'b>(
+    point: Input<'b, (f32, f32)>,
+    custom: Option<crate::rx::View<'b>>,
+    title: Text,
+    size: Option<(f32, f32)>,
+) -> crate::rx::View<'b> {
+    use crate::rx::{At, label};
+    use crate::style::px;
+    let colors = crate::theme::colors();
+    let frame = div()
+        .place(At::at_point(point, crate::graph::Placement::BottomStart))
+        .pointer_events_none().inert(|_| true)
+        .rounded_md().shadow_lg().outline(1.0, colors.primary).outline_offset(-1.0);
+    let frame = if let Some(view) = custom {
+        frame.child(view)
+    } else {
+        let mut card = frame.bg(colors.popover).text_color(colors.popover_foreground)
+            .px_3().py_1().justify_center().text_sm().font_medium().max_w(px(360.0));
+        if let Some((width, height)) = size {
+            card = card.w(px(width)).h(px(height));
+        }
+        card.child(label(title).truncate())
+    };
+    crate::rx::portal(frame)
+}
 
 #[derive(Clone, PartialEq)]
 struct Preview<K> {
     keys: Vec<K>,
     title: String,
+    size: Option<(f32, f32)>,
 }
 
 /// How a collection takes part in drag and drop: which of its items drag,
@@ -263,9 +331,8 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
         self
     }
     /// Renders the dragged keys at the source row's offset from the pointer.
-    pub fn render_drag_preview(mut self, f: impl for<'c> Fn(&mut Ui<'c>, &[K]) -> crate::rx::View<'c> + 'b) -> Self {
-        self.preview_content = Some(Box::new(f));
-        self
+    pub fn render_drag_preview(self, f: impl for<'c> Fn(&mut Ui<'c>, &[K]) -> crate::rx::View<'c> + 'b) -> Self {
+        self.drag_preview(move |cx, keys| f(cx, keys))
     }
     /// Builds the dragged data from the carried keys. By default each item
     /// offers its collection label as `text/plain`.
@@ -308,9 +375,13 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
     pub fn on_drag_start(mut self, f: impl Fn(&mut Ui<'b>, &Vec<K>) + 'b) -> Self { self.drags = true; self.on_drag_start = Some(Box::new(f)); self }
     /// Its items drag; `f` runs as a drag from it ends.
     pub fn on_drag_end(mut self, f: impl Fn(&mut Ui<'b>, &DragEnd<K>) + 'b) -> Self { self.drags = true; self.on_drag_end = Some(Box::new(f)); self }
-    /// Whether it takes any drop.
-    pub(crate) fn takes_drops(&self) -> bool {
-        self.on_reorder.is_some() || self.on_insert.is_some() || self.on_move.is_some() || self.on_item_drop.is_some() || self.on_root_drop.is_some()
+    /// Applying a configuration after a component preview keeps that
+    /// preview unless the configuration supplies its own renderer.
+    pub(crate) fn install(mut self, target: &mut Option<Self>) {
+        if self.preview_content.is_none() {
+            self.preview_content = target.as_mut().and_then(|old| old.preview_content.take());
+        }
+        *target = Some(self);
     }
 }
 
@@ -319,7 +390,7 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
 macro_rules! dnd_builders {
     ($field:ident) => {
         /// Takes part in drag and drop as `config` says.
-        pub fn drag_and_drop(mut self, config: $crate::rx::drag::DragAndDrop<'b, K>) -> Self { self.$field = Some(config); self }
+        pub fn drag_and_drop(mut self, config: $crate::rx::drag::DragAndDrop<'b, K>) -> Self { config.install(&mut self.$field); self }
         /// Its items drag to other places in it; `f` puts them there
         /// (React Aria's `onReorder`).
         pub fn on_reorder(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::Reorder<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_reorder(f)); self }
@@ -973,9 +1044,6 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         })
     }
 
-    /// Whether its items drag.
-    pub(crate) fn drags(&self) -> bool { self.cfg.drags }
-
     fn with_flow<R>(&self, cx: &Ctx<'b>, f: impl FnOnce(&dyn Flow<K>) -> R) -> R {
         let mut f = Some(f);
         let mut out = None;
@@ -1193,15 +1261,11 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 }
             }
         } else {
-            let offset = match (self.cfg.preview_content.as_ref(), origin_element, self.press.borrow().as_ref()) {
-                (Some(_), Some(row), Some(press)) => {
-                    let bounds = row.bounds();
-                    (press.from.0 - bounds.x, press.from.1 - bounds.y)
-                }
-                _ => (0.0, 0.0),
-            };
-            self.preview_offset.set(offset);
-            cx[self.preview] = Some(Preview { keys, title: shown });
+            let geometry = origin_row.or(origin_element).zip(self.press.borrow().as_ref())
+                .map(|(row, press)| preview_geometry(row.bounds(), press.from, self.cfg.preview_content.is_some()));
+            let size = geometry.map(|(size, _)| size);
+            self.preview_offset.set(geometry.map_or((0.0, 0.0), |(_, offset)| offset));
+            cx[self.preview] = Some(Preview { keys, title: shown, size });
         }
         true
     }
@@ -1732,18 +1796,9 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             d
         };
         let preview = crate::rx::show(move |cx| cx[zone.preview].clone()).then(move |row| {
-            let item = row.item;
-            let container = div().place(crate::rx::At::at_point(zone.point, crate::graph::Placement::BottomStart)).pointer_events_none();
-            let container = match &zone.cfg.preview_content {
-                Some(render) => {
-                    let keys = row.cx[item].keys.clone();
-                    container.child(render(row.cx, &keys))
-                }
-                None => container.px_2().py_1().rounded_md().shadow_lg().text_sm()
-                    .bg(crate::theme::colors().popover).text_color(crate::theme::colors().popover_foreground)
-                    .child(crate::rx::text(move |cx| Text::data(cx[item].title.clone()))),
-            };
-            crate::rx::portal(container)
+            let item = row.cx[row.item].clone();
+            let custom = zone.cfg.preview_content.as_ref().map(|render| render(row.cx, &item.keys));
+            preview_layer(zone.point, custom, Text::data(item.title), item.size)
         });
         if control.is_none() {
             let indicator = crate::rx::show(move |cx| zone.indicator_shown(cx, &DropTarget::Root))

@@ -41,10 +41,25 @@ pub fn code_says(says: &[&'static str]) -> Vec<Step> {
 pub fn story_page(story: Story) -> impl for<'b> FnOnce(&mut rx::Ui<'b>) -> rx::View<'b> {
     move |cx| {
         let themes = Themes::new(cx, FlashScope::Off);
-        let size = cx.bounds_cell();
-        let narrow = crate::app::narrow_window(cx, size);
-        themes.ui(move |cx| rx::div().size_full().bounds(size).bg(craft_ui::theme::colors().muted).text_color(craft_ui::theme::colors().foreground)
-            .child(rx::div().size_full().scroll_y().child(rx::div().p_4().child(stories::view(cx, story, narrow, themes)))))
+        let narrow = cx.window_below(crate::app::NARROW);
+        themes.ui(move |cx| crate::app::content_shell(stories::view(cx, story, narrow, themes)))
+    }
+}
+
+/// An alternate configuration that has no corresponding story control.
+/// Keep the gallery's real stage, typography and themed viewport around
+/// the supplied example without introducing controls of its own.
+pub fn fixture_page(
+    story: Story,
+    fixture: impl for<'b> FnOnce(&mut rx::Ui<'b>) -> rx::View<'b> + 'static,
+) -> impl for<'b> FnOnce(&mut rx::Ui<'b>) -> rx::View<'b> {
+    move |cx| {
+        let themes = Themes::new(cx, FlashScope::Off);
+        let narrow = cx.window_below(crate::app::NARROW);
+        themes.ui(move |cx| {
+            let preview = stories::preview(story, narrow, themes, fixture(cx), None);
+            crate::app::content_shell(preview)
+        })
     }
 }
 

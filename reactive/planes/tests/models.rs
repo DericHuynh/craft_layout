@@ -1,7 +1,5 @@
 //! Models (`#[derive(Model)]`): fields tracked alone, nested models,
-//! `cx.fields`. Ported from craft_reactive's `tests/aspects.rs` (its
-//! entry and writable-model tests wait for those features). In a fresh
-//! context, as there, rules borrow from around the call.
+//! `cx.fields`. In a fresh context, rules can borrow surrounding values.
 
 use craft_planes::{Model, fresh as root};
 use std::cell::Cell;
@@ -19,7 +17,7 @@ fn a_field_reader_reruns_only_for_its_field() {
         let app = cx.model(app());
         let title = cx.derive(move |cx| { title_runs.set(title_runs.get() + 1); cx[app.title].len() });
         let whole = cx.derive(move |cx| { whole_runs.set(whole_runs.get() + 1); cx[app].count });
-        // Derived cells run when first read (craft_reactive's at creation).
+        // Derived cells run when first read.
         let _ = (cx[title], cx[whole]);
         cx[app.count] += 1;
         cx[app.tags].push("x".into());

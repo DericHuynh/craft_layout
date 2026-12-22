@@ -181,6 +181,7 @@ pub struct Capabilities<'b>(Option<Box<Options<'b>>>);
 
 #[derive(Default)]
 struct Options<'b> {
+    field: Option<Box<FieldLinks<'b>>>,
     focus: Option<FocusHandle<'b>>,
     scroll: Option<ScrollHandle<'b>>,
     autofocus: bool,
@@ -190,6 +191,45 @@ struct Options<'b> {
     press: Option<Press<'b>>,
     long_press: Option<Press<'b>>,
     threshold: Option<f64>,
+}
+
+/// A field is attached to the control's actual semantic target. Node
+/// references are local to the mount and are cleared on branch disposal.
+pub(crate) struct FieldLinks<'b> {
+    pub control: Slot<'b>,
+    pub label: Text,
+    pub description: Option<Slot<'b>>,
+    pub error_text: Option<Slot<'b>>,
+    pub error: Option<super::Derived<'b, Option<Text>>>,
+    pub required: bool,
+    pub native: bool,
+}
+
+impl<'b> FieldLinks<'b> {
+    fn apply(self, target: Element<'b>) -> Element<'b> {
+        use crate::a11y::State;
+        let mut target = target.node_ref(self.control).aria_label(self.label);
+        if let Some(hint) = self.description {
+            target = target.aria_described_by_ref(hint);
+        }
+        if let Some(message) = self.error_text {
+            target = target.aria_also_described_by_ref(message);
+        }
+        if self.required {
+            target.flags.retain(|(state, _)| *state != State::Required);
+            target = target.state(State::Required, |_| true);
+        }
+        if let Some(error) = self.error {
+            // A field validator adds to any validation the control does itself.
+            let existing = target.flags.iter().position(|(s, _)| *s == State::Invalid)
+                .map(|at| target.flags.remove(at).1);
+            target = target.state(State::Invalid, move |cx| {
+                cx[error].is_some() || existing.as_ref().is_some_and(|f| f(cx))
+            });
+        }
+        if self.native { target = target.blocks_submit(); }
+        target
+    }
 }
 
 /// Storage shared by the opt-in capability traits. Custom controls can
@@ -397,6 +437,14 @@ impl<'b> Capabilities<'b> {
         self.apply(viewport)
     }
 
+    pub(crate) fn field(&mut self, links: FieldLinks<'b>) {
+        self.options().field = Some(Box::new(links));
+    }
+
+    pub(crate) fn field_error(&self) -> Option<super::Derived<'b, Option<Text>>> {
+        self.0.as_ref()?.field.as_ref()?.error
+    }
+
     fn options(&mut self) -> &mut Options<'b> {
         self.0.get_or_insert_with(Default::default)
     }
@@ -427,6 +475,7 @@ impl<'b> Capabilities<'b> {
     ) -> Element<'b> {
         let Some(opts) = self.0 else { return target };
         let Options {
+            field,
             focus,
             scroll,
             autofocus,
@@ -437,6 +486,7 @@ impl<'b> Capabilities<'b> {
             long_press,
             threshold,
         } = *opts;
+        if let Some(links) = field { target = links.apply(target); }
         if let Some(h) = focus {
             target = target.node_ref(h.0);
         }

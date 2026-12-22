@@ -21,7 +21,7 @@
 //! link's or a text box's children follow it (those elements hold no
 //! others), and `presentation` nodes leave only their children.
 //!
-//! [`matches`] checks a template as Playwright does: each list in the
+//! [`matches()`] checks a template as Playwright does: each list in the
 //! template is found, in order, among a node's children, with others
 //! between allowed; a node in the template without a name, or without a
 //! state, matches any. Names and texts in `/slashes/` are regular

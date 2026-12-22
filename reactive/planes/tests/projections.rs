@@ -1,7 +1,5 @@
 //! Collections a cell writes: `project` (a rule through a `Draft`) and a
-//! chain's `collect` by key; read as collections, chained again. Ported
-//! from craft_reactive's `keyed.rs`, `chains.rs`, `scaling.rs`,
-//! `scopes.rs`, `best.rs`.
+//! chain's `collect` by key, read as collections and chained again.
 
 use craft_planes::{root, Cx, Draft, Keyed};
 use std::cell::{Cell, RefCell};

@@ -1,17 +1,17 @@
 // Check the Canvas 2D host's root pixels when the first layer enters and
 // the last layer leaves. Run with Playwright and Chromium installed.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { openHeadlessPage } from './headless_fixture.mjs';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const bridge = readFileSync(new URL('../web/craft-canvas.js', import.meta.url));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   const page = await browser.newPage({ viewport: { width: 80, height: 80 } });
-  await page.setContent('<canvas style="width:40px;height:40px" tabindex="0"></canvas>');
-  const frames = await page.evaluate(async (url) => {
-    const { run } = await import(url);
+  await openHeadlessPage(page, '<canvas style="width:40px;height:40px" tabindex="0"></canvas>');
+  const frames = await page.evaluate(async () => {
+    const { run } = await import('./craft-canvas.js');
+    const { createCanvasRenderer } = await import('./craft-headless.js');
     const canvas = document.querySelector('canvas');
     const memory = new WebAssembly.Memory({ initial: 1 });
     const words = new Uint32Array(memory.buffer);
@@ -23,7 +23,7 @@ try {
       craft_compositing: noop, craft_cursor: () => 0,
       craft_frame: () => frameLength, craft_frame_ptr: () => 0,
       craft_layers_len: () => layerLength, craft_layers_ptr: () => 4 * layerOffset,
-    }, { manual: true, composite: true });
+    }, { headless: createCanvasRenderer, manual: true, composite: true });
     const view = canvas.getContext('2d');
     const drawImage = view.drawImage.bind(view);
     let copies = 0;
@@ -53,7 +53,7 @@ try {
       paint(idle, noLayers(overlay, [7])),
       paint(damage(blue, right), noLayers(right)),
     ];
-  }, `data:text/javascript;base64,${bridge.toString('base64')}`);
+  });
 
   const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255], red = [255, 0, 0, 255];
   assert.deepEqual(frames, [

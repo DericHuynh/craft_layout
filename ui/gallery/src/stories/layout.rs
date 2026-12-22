@@ -321,14 +321,16 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // default minimum (three control heights), beside the handle.
     let canvas = rx::column().gap_3().w_full().min_w(px(272.0)).max_w(px(480.0))
         .child(dynamic(move |cx| (cx[vertical], cx[label].clone(), cx[size]), move |_, (vertical, label, size)| {
-            let mut group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
+            let mut group = if vertical { Split::vertical() } else { Split::horizontal() };
             if !label.is_empty() { group = group.label(Text::data(label)); }
             // Stacked, the group is taller: each panel keeps room for the
             // other's default minimum (three control heights).
+            let navigator_pane = pane(M::Navigator).constrain(80.0..=240.0);
+            let navigator_pane = if vertical { navigator_pane.height(112.0) } else { navigator_pane.width(112.0) };
             rx::div().id(Ids::Subject).w_full().h(px(if vertical { 280.0 } else { 200.0 })).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(group.with_size(RESIZABLE_SIZES[size as usize])
-                    .panel(ResizablePanel::new(pane(M::Navigator)).size(px(112.0)).range(80.0, 240.0))
-                    .panel(ResizablePanel::new(pane(M::Editor)))
+                    .panel(navigator_pane)
+                    .panel(pane(M::Editor))
                     .on_resize(move |cx, sizes| { cx[resized] += 1; cx[navigator] = sizes[0]; }))
                 .into()
         }))
@@ -339,14 +341,15 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let mut s = format!("Resizable::{}()", if cx[vertical] { "vertical" } else { "horizontal" });
         if !cx[label].is_empty() { s += &format!("\n    .label({})", quoted(&cx[label])); }
         s += &format!("\n    .with_size(Size::{:?})", RESIZABLE_SIZES[cx[size] as usize]);
-        s + "\n    .panel(ResizablePanel::new(navigator).size(px(112.0)).range(80.0, 240.0))\n    .panel(ResizablePanel::new(editor))\n    .on_resize(|cx, sizes| …)"
+        let axis = if cx[vertical] { "height" } else { "width" };
+        s + &format!("\n    .panel(navigator.{axis}(112.0).constrain(80.0..=240.0))\n    .panel(editor)\n    .on_resize(|cx, sizes| …)")
     });
     Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), text_arg(label, Arg::Label), choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium])] }
 }
 
 /// A resizable story's panel: its name, centered.
 fn pane<'b>(name: M) -> rx::Element<'b> {
-    rx::div().size_full().p_3().items_center().justify_center().bg(colors().muted).text_sm().child(rx::label(name))
+    rx::div().fill().p_3().center().bg(colors().muted).text_sm().child(rx::label(name))
 }
 
 pub(super) const SCROLL_AREA: Spec = Spec {

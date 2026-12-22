@@ -12,7 +12,7 @@ use crate::rx::{Input};
 /// header's heading) and `end` (actions). The title stays centered in the
 /// header whatever the slots hold, as GTK's `HeaderBar` keeps it.
 pub struct Header<'b> {
-    metadata: crate::rx::Metadata, start: Option<View<'b>>, title: Option<crate::rx::Text>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+    metadata: crate::rx::Metadata, start: Option<View<'b>>, title: Option<View<'b>>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Header<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -24,7 +24,12 @@ impl<'b> Header<'b> {
     /// Before the title: navigation (a back button, a menu).
     pub fn start(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.start = Some(view.into_view()); self }
     /// The title, centered: the header's heading.
-    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().element().into()); self }
+    /// Keep the header actions mounted when the active page changes.
+    pub fn title_with<T: Into<crate::rx::Text>>(mut self, title: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
+        self.title = Some(crate::rx::text(title).into());
+        self
+    }
     /// After the title: actions.
     pub fn end(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.end = Some(view.into_view()); self }
 }
@@ -50,7 +55,7 @@ impl<'b> crate::rx::Component<'b> for Header<'b> {
         if let Some(v) = end { end_box = end_box.child(v); }
         let mut root = crate::rx::row().w_full().items_center().gap_2().px(px(8.0)).py(px(6.0)).child(start_box.flex_1());
         if let Some(t) = title {
-            root = root.child(div().role(Role::Heading(2)).font_semibold().text_no_wrap().child(t.element()));
+            root = root.child(div().role(Role::Heading(2)).font_semibold().min_w_0().truncate().child(t));
         }
         root = root.child(end_box.flex_1());
         root.take_app_style(&style);
@@ -304,6 +309,7 @@ pub struct Collapsible<'b> {
     metadata: crate::rx::Metadata,
     open: super::Binding<'b, bool>,
     trigger: Option<View<'b>>,
+    trigger_id: Option<crate::name::NameId>,
     label: Option<crate::rx::Text>,
     indicator: bool,
     content: Option<Part<'b>>,
@@ -323,7 +329,7 @@ impl Styled for Collapsible<'_> {
 
 impl<'b> Collapsible<'b> {
     /// A collapsible bound to the cell that says whether it is open.
-    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { metadata: Default::default(), open: open.into_binding(), trigger: None, label: None, indicator: true, content: None, disabled: None, panel_label: None, beside: None, style: StyleRefinement::default() } }
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { metadata: Default::default(), open: open.into_binding(), trigger: None, trigger_id: None, label: None, indicator: true, content: None, disabled: None, panel_label: None, beside: None, style: StyleRefinement::default() } }
     /// Its trigger does nothing while `f` holds (read as disabled); the
     /// app may still open it.
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
@@ -336,6 +342,11 @@ impl<'b> Collapsible<'b> {
     /// The kit's trigger, saying `text`: a press, Enter or Space opens
     /// and closes it.
     pub fn trigger_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
+    /// Name the built-in disclosure button for focus or automation.
+    pub fn trigger_id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self {
+        self.trigger_id = Some(crate::name::intern(&key));
+        self
+    }
     /// Whether the kit's trigger shows a chevron that turns as it opens
     /// (it does by default).
     pub fn show_indicator(mut self, show: bool) -> Self { self.indicator = show; self }
@@ -351,7 +362,7 @@ accessible!(Collapsible, metadata);
 
 impl<'b> crate::rx::Component<'b> for Collapsible<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Collapsible { metadata, open, trigger, label, indicator, content, disabled, panel_label, beside, style } = self;
+        let Collapsible { metadata, open, trigger, trigger_id, label, indicator, content, disabled, panel_label, beside, style } = self;
         let open = cx.place(open);
         let content = cx.alloc(content);
         let off = cx.disabled_flag(disabled);
@@ -368,6 +379,7 @@ impl<'b> crate::rx::Component<'b> for Collapsible<'b> {
                 .text_sm().font_medium().rounded_sm()
                 .aria_controls(panel)
                 .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s });
+            button.id = trigger_id;
             if indicator {
                 // Right while closed, down while open.
                 use crate::components::IconName;

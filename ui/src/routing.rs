@@ -539,7 +539,7 @@ pub fn propagate<D: Deliver>(d: &mut D, path: &[D::Id]) {
             assert(d.log().take(n) =~= old(d).log()) by {
                 assert forall|k: int| 0 <= k < n implies d.log()[k] == old(d).log()[k] by { assert(l.take(n)[k] == old(d).log()[k]); }
             }
-            assert forall|j: int| 0 <= j < i ==> (#[trigger] d.log()[n + j]).0 == path@[j] && !d.log()[n + j].1 by {
+            assert forall|j: int| 0 <= j < i implies (#[trigger] d.log()[n + j]).0 == path@[j] && !d.log()[n + j].1 by {
                 if 0 <= j < i { assert(d.log()[n + j] == l[n + j]); }
             }
         }

@@ -190,9 +190,9 @@ pub struct Doc {
 /// The shapes, by id (ids from 1; 0 is "none" and "the canvas").
 type Shapes<'b> = rx::Keyed<'b, u32, Shape>;
 
-/// The fills a shape may take.
-/// The last is ink, which text takes.
-const FILLS: [u32; 7] = [0x6366f1, 0xf43f5e, 0x10b981, 0xf59e0b, 0x0ea5e9, 0xe2e8f0, 0x0f172a];
+/// Document swatches are independent of the editor theme. The last is
+/// the ink for text on the starter frame.
+const FILLS: [u32; 7] = [0x176d67, 0xe77d66, 0x66c5ad, 0xf4bf68, 0x8294ce, 0xe8eeec, 0x172c32];
 const INK: u32 = 6;
 
 /// A drag in progress: moving or resizing, the shape's place and size when
@@ -217,8 +217,6 @@ struct Env<'b> {
     /// The selection, read per shape: a new selection runs the old and
     /// the new shape's rules alone.
     selected: rx::Which<'b, u32>,
-    /// The drag in progress.
-    drag: Cell<Option<Drag>>,
     undo: RefCell<Vec<Snapshot>>,
     redo: RefCell<Vec<Snapshot>>,
     /// Rule runs per panel, and scopes alive per kind (plain counters:
@@ -266,26 +264,28 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         let doc = cx.model(doc);
         let whole = cx.input(false);
         let selected = cx.which(move |cx| cx[doc.selected]);
-        cx.alloc(Env { doc, shapes, whole, selected, drag: Cell::new(None), undo: RefCell::new(Vec::new()), redo: RefCell::new(Vec::new()), runs: Default::default(), live: Default::default() })
+        cx.alloc(Env { doc, shapes, whole, selected, undo: RefCell::new(Vec::new()), redo: RefCell::new(Vec::new()), runs: Default::default(), live: Default::default() })
     };
     craft_ui::keymap::rebind(EditorAction::Undo, [craft_ui::shortcut!("mod-z")]);
     craft_ui::keymap::rebind(EditorAction::Redo, [craft_ui::shortcut!("mod-shift-z"), craft_ui::shortcut!("mod-y")]);
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
-        .child(card()
-            .child(card_title(M::AppTitle, rx::div()))
+        .child(card().p_0().gap_0()
+            .child(rx::div().px_4().py_3().child(card_title(M::AppTitle, rx::div())))
             // Undo and redo while focus is in the editor (a text field
             // in it undoes its own text first).
-            .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(rx::div().border_y_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .on(EditorAction::Undo, move |cx, _| undo(cx, env))
                 .on(EditorAction::Redo, move |cx, _| redo(cx, env))
-                .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(env)))
+                .child(rx::div().px_3().py_2().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(env)))
                 .child(rx::row().flex_wrap().items_stretch()
                     .child(layers(env).flex_basis(px(180.0)).grow(1.0))
-                    .child(canvas(env).flex_basis(px(440.0)).grow(4.0))
+                    .child(canvas(env).flex_basis(px(440.0)).grow(16.0))
                     .child(inspector(env).flex_basis(px(220.0)).grow(1.0))))
-            .child(caption(rx::label(M::Hint))))
+            .child(rx::row().items_center().gap_2().px_4().py_3()
+                .child(rx::icon(IconName::Keyboard).size_4().flex_shrink_0().text_color(colors().muted_foreground))
+                .child(caption(rx::label(M::Hint)).min_w_0().flex_1())))
         .child(card()
             .child(card_title(M::Runs, rx::components::Switch::new(env.whole).label(M::ReadWhole).id(Ds::Whole)))
             .child(counters(cx, env))
@@ -448,14 +448,22 @@ fn is_selected<'c, 'b: 'c>(cx: &rx::Ctx<'c>, env: &Env<'b>, id: u32) -> bool {
 
 /// Follows a drag of shape `s`: moving it, or (`resize`) its size, by how
 /// far the pointer has gone, snapped; an undo step on the first move.
-fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shape, rx::Brand<'c>>, resize: bool, d: &craft_ui::events::DragEvent) {
+fn dragged<'c, 'b: 'c>(
+    cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shape, rx::Brand<'c>>,
+    drag: rx::Input<'c, Option<Drag>>, resize: bool, d: &craft_ui::events::DragEvent,
+) {
     use craft_ui::events::DragPhase;
     match d.phase {
-        DragPhase::Start => env.drag.set(Some(Drag { resize, at: [cx[s.x], cx[s.y], cx[s.w], cx[s.h]], moved: false })),
-        DragPhase::End => env.drag.set(None),
+        DragPhase::Start => cx[drag] = Some(Drag { resize, at: [cx[s.x], cx[s.y], cx[s.w], cx[s.h]], moved: false }),
+        DragPhase::End => cx[drag] = None,
         DragPhase::Move => {
-            let Some(mut g) = env.drag.get() else { return };
-            if !g.moved { checkpoint(cx, env); g.moved = true; env.drag.set(Some(g)); }
+            let Some(mut g) = cx[drag] else { return };
+            if !g.moved {
+                if d.delta == (0.0, 0.0) { return; }
+                checkpoint(cx, env);
+                g.moved = true;
+                cx[drag] = Some(g);
+            }
             let snap = |v: f32| if cx[env.doc.prefs.snap] { round(v / 8.0) * 8.0 } else { round(v) };
             let (dx, dy) = d.delta;
             if g.resize {
@@ -478,6 +486,9 @@ fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shap
 #[view]
 fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
     let s = cx.cells_of(env.shapes, &id);
+    // Move and resize share this shape's capture. Its live, snapped bounds
+    // are the preview, so the lift needs no second hit target or focus stop.
+    let drag = cx.input(None::<Drag>);
     // Read once, outside any rule: a shape's kind never changes.
     let kind = cx[s.kind];
     env.live[0].set(env.live[0].get() + 1);
@@ -500,13 +511,16 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
         })
         .style_with(move |cx, st| {
             env.bump(0);
-            if is_selected(cx, env, id) { st.outline(2.0, rgb(0x2563eb)) } else if cx[env.doc.hovered] == id { st.outline(1.0, rgb(0x2563eb)) } else { st }
+            if is_selected(cx, env, id) { st.outline(2.0, colors().primary) } else if cx[env.doc.hovered] == id { st.outline(1.0, colors().ring) } else { st }
         })
         .style_with(move |cx, st| { env.bump(0); if read!(cx, env, s.visible) { st } else { st.hidden() } })
+        .state(State::Dragging, move |cx| cx[drag].is_some_and(|g| g.moved))
+        .when(State::Dragging, |st| st.shadow_lg().outline(2.0, colors().ring).outline_offset(2.0))
         .on(Drag, move |cx, d| {
             if d.phase == craft_ui::events::DragPhase::Start && cx[env.doc.selected] != id { cx[env.doc.selected] = id; }
-            dragged(cx, env, s, false, d);
+            dragged(cx, env, s, drag, false, d);
         })
+        .on(rx::DragCancel, move |cx, _| cx[drag] = None)
         .on(KeyDown, move |cx, e| {
             use craft_ui::events::Key;
             let by = if e.modifiers.shift { 10.0 } else { 1.0 };
@@ -531,9 +545,11 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
         el = el.child(shapes(env, move |cx| read!(cx, env, s.children)));
     }
     // The resize handle, on the selection's corner.
-    let handle = rx::div().id(Ds::Handle(id as usize)).w(px(10.0)).h(px(10.0)).bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x2563eb))
+    let handle = rx::div().id(Ds::Handle(id as usize)).size_3p5().rounded_sm()
+        .bg(colors().background).border_2().border_color(Sides::ALL, colors().primary)
         .style_with(move |cx, st| if is_selected(cx, env, id) { st } else { st.hidden() })
-        .on(Drag, move |cx, d| dragged(cx, env, s, true, d));
+        .on(Drag, move |cx, d| dragged(cx, env, s, drag, true, d))
+        .on(rx::DragCancel, move |cx, _| cx[drag] = None);
     el.child(handle.place(At::overlay(|at| at.right(px(0.0)).bottom(px(0.0)))))
 }
 
@@ -541,7 +557,8 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
 
 fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     rx::div().p_2().gap_1().border_r_1().border_color(Sides::ALL, colors().border).min_w_0()
-        .child(rx::div().px_2().py_1().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Layers)))
+        .max_h(px(420.0)).overflow_y_scroll()
+        .child(rx::div().px_2().py_2().text_sm().font_semibold().child(rx::label(M::Layers)))
         .child(layer_rows(env, 0, move |cx| cx[env.doc.roots].clone()))
 }
 
@@ -573,15 +590,22 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
         .child(rx::show(move |cx| !cx[visible]).then(move |_| Button::icon_only(IconName::EyeOff, M::Show).ghost().with_size(Size::Small)
             .on_click(move |cx| { checkpoint(cx, env); cx[s.visible] = true; }).into()))
         );
-    let line = rx::row().id(Ds::Layer(id as usize)).items_center().gap_2().pr_1().rounded_md().cursor_pointer().text_sm()
+    let line = rx::row().id(Ds::Layer(id as usize)).items_center().gap_2().h_9().pr_1().rounded_md().cursor_pointer().text_sm()
         .pl(px(8.0 + 14.0 * depth as f32))
-        .when(State::Hover, |st| st.bg(colors().accent))
-        .style_with(move |cx, st| { env.bump(1); if is_selected(cx, env, id) { st.bg(colors().accent).font_medium() } else { st } })
+        .when(State::Hover, |st| st.bg(colors().list_hover))
+        .style_with(move |cx, st| {
+            env.bump(1);
+            if is_selected(cx, env, id) { st.bg(colors().list_active).font_semibold() }
+            else if !cx[visible] { st.text_color(colors().muted_foreground) }
+            else { st }
+        })
         .on(Click, move |cx, _| cx[env.doc.selected] = id)
         .on(Hover, move |cx, &on| {
             if on { cx[env.doc.hovered] = id } else if cx[env.doc.hovered] == id { cx[env.doc.hovered] = 0 }
         })
-        .child(rx::icon(kind.icon()).text_color(colors().muted_foreground))
+        .child(rx::icon(kind.icon()).size_4().flex_shrink_0().style_with(move |cx, st| {
+            st.text_color(if is_selected(cx, env, id) { colors().primary } else { colors().muted_foreground })
+        }))
         .child(rx::text(move |cx| Text::data({ env.bump(1); read!(cx, env, s.name) })).text_ellipsis().min_w_0().flex_1())
         .child(eye);
     let mut el = rx::div().child(line);
@@ -603,8 +627,11 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     // As tall as the canvas at most, scrolling past it: selecting a shape
     // does not resize the editor (and move the page under it).
     rx::div().p_3().gap_3().border_l_1().border_color(Sides::ALL, colors().border).min_w_0().max_h(px(420.0)).overflow_y_scroll()
-        .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Inspector)))
-        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then_element(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NothingSelected))))
+        .child(rx::div().pt_1().text_sm().font_semibold().child(rx::label(M::Inspector)))
+        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then_element(|_|
+            rx::div().gap_3().pt_5().px_2().text_center().text_sm().leading_relaxed().text_color(colors().muted_foreground)
+                .child(rx::row().justify_center().child(rx::icon(IconName::Settings).size_5()))
+                .child(rx::label(M::NothingSelected))))
         .child(panel)
 }
 
@@ -621,11 +648,14 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
         .child(rx::div().w(px(14.0)).text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
         .child(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)).flex_1()) }} }
     let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(m));
-    let mut fills = rx::row().gap_2().flex_wrap();
+    let mut fills = rx::row().gap_1().flex_wrap();
     for (i, fill) in FILLS.into_iter().enumerate() {
-        fills = fills.child(rx::div().id(Ds::Fill(i)).w(px(22.0)).h(px(22.0)).rounded_full().bg(rgb(fill)).cursor_pointer().border_1().border_color(Sides::ALL, colors().border)
-            .style_with(move |cx, st| { env.bump(2); if read!(cx, env, s.fill) == i as u32 { st.outline(2.0, colors().foreground) } else { st } })
-            .on(Click, move |cx, _| if cx[s.fill] != i as u32 { checkpoint(cx, env); cx[s.fill] = i as u32 }));
+        let swatch = rx::div().size_5().rounded_full().bg(rgb(fill)).border_1().border_color(Sides::ALL, colors().border);
+        fills = fills.child(rx::components::Button::custom(Text::data(alloc::format!("#{fill:06X}")), swatch)
+            .id(Ds::Fill(i)).ghost().size_6().p_0().rounded_full()
+            .pressed(move |cx| { env.bump(2); read!(cx, env, s.fill) == i as u32 })
+            .when(State::Checked, |st| st.outline(2.0, colors().foreground))
+            .on_click(move |cx| if cx[s.fill] != i as u32 { checkpoint(cx, env); cx[s.fill] = i as u32 }));
     }
     // What the inspector shows of the place and size, counted: the fields
     // read them through their own rules.
@@ -655,9 +685,10 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
         cx.task(sleep(500.0), move |cx, ()| { cx[tick] += 1; refresh(cx, tick); });
     }
     refresh(cx, tick);
-    let tile = move |name: M, id: Ds, cell: &'b Cell<u32>| rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(110.0))
-        .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
-        .child(rx::div().text_lg().font_semibold().id(id).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Count(cell.get())) })));
+    let tile = move |name: M, id: Ds, cell: &'b Cell<u32>| {
+        let value = rx::div().id(id).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Count(cell.get())) }));
+        crate::ui::rx::metric(name, value).px_4().py_3().rounded_lg().bg(colors().muted).min_w_0()
+    };
     let mut runs = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
         runs = runs.child(tile(panel, Ds::Runs(i), &env.runs[i]).flex_1().flex_basis(px(110.0)));
@@ -668,9 +699,9 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
     }
     rx::div().gap_3()
         .child(runs)
-        .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Scopes)))
+        .child(rx::div().pt_1().text_sm().font_semibold().child(rx::label(M::Scopes)))
         .child(live)
-        .child(rx::row().child(Button::new(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
+        .child(rx::row().child(Button::new(M::Reset).icon(IconName::Refresh).outline().with_size(Size::Small).on_click(move |cx| {
             for c in &env.runs { c.set(0); }
             cx[tick] += 1;
         })))

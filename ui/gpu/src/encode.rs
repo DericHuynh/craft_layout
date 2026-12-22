@@ -1,5 +1,5 @@
 //! A frame's passes as instances for the shader (`shader.wgsl`), with the
-//! 2D canvas renderer's semantics (`web/craft-canvas.js`, `drawFrame`),
+//! headless Canvas 2D semantics (`web/craft-headless.js`, `drawFrame`),
 //! operation by operation: each pass clears its damage rectangle to the
 //! background and replays its operations scissored to exactly it; shadows,
 //! fill, inset shadows and borders of a box in that order; glyphs, icons and
@@ -746,16 +746,8 @@ impl Pass<'_, '_> {
 const IDENTITY_F32: Affine = IDENTITY;
 
 /// Encode `passes` (each a device rectangle and the operations meeting it)
-/// for a `size` target at `dpr` device pixels per logical pixel.
-pub(crate) fn encode(
-    passes: &[(IRect, &Scene)], background: Rgba, size: (u32, u32), dpr: f32, outlines: &mut Outlines,
-    glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
-) -> Frame {
-    encode_at(passes, background, size, (0, 0), dpr, true, outlines, glyph)
-}
-
-/// `encode` into a target that holds device pixels `origin` to `origin +
-/// size` (a layer's tile); coordinates stay the scene's own.
+/// at `dpr` device pixels per logical pixel. The target holds device pixels
+/// from `origin` to `origin + size` (a layer's tile) in scene coordinates.
 /// Without `clear`, a pass draws over what its rectangle holds (a settled
 /// overlay's rim, drawn onto the composited canvas).
 #[allow(clippy::too_many_arguments)]
@@ -917,7 +909,7 @@ mod tests {
         let scene = Scene::default();
         let mut outlines = Outlines::default();
         let rect = IRect { x0: -5, y0: 10, x1: 50, y1: 900 };
-        let frame = encode(&[(rect, &scene)], Rgba::WHITE, (40, 600), 2.0, &mut outlines, &mut |_, _| Vec::new());
+        let frame = encode_at(&[(rect, &scene)], Rgba::WHITE, (40, 600), (0, 0), 2.0, true, &mut outlines, &mut |_, _| Vec::new());
         assert_eq!(frame.draws.len(), 1);
         assert_eq!(frame.draws[0].scissor, [0, 10, 40, 600]);
         assert_eq!((frame.draws[0].first, frame.draws[0].count), (0, 1), "the runs cover the instances from the first");

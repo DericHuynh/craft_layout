@@ -675,7 +675,8 @@ added (above).
   and `.squircle()`. One exponent travels with the radii everywhere the
   shape is read: `Shape` (hit testing, its support by the dual norm, its
   boundary point), paint (`PaintOp::Quad`/`PushClip`), the SVG path, the
-  canvas host (`roundedRect` with `n`), the GPU shader (`shape_cover`: the
+  headless Canvas 2D renderer (`roundedRect` with `n` in
+  `ui/web/craft-headless.js`), the GPU shader (`shape_cover` uses the
   `n`-norm's excess over its gradient, exact for a circle) and the wire
   format (one float after the radii; its grammar, `ui/src/wire.rs`, is
   verified with the rest of `ui/proofs/repaint.rs`, 418 items). Layout reads

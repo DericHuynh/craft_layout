@@ -239,9 +239,9 @@ GroupBox::new().title(t("Connection")).child(label(t("Online")))
 Toolbar::new().child(Button::new(t("Save")))
 
 // Resizable
-Resizable::horizontal()
-    .panel(ResizablePanel::new(label(t("Files"))))
-    .panel(ResizablePanel::new(label(t("Editor"))))
+Split::horizontal()
+    .panel(label(t("Files")).width(180.0).constrain(120.0..=300.0))
+    .panel(label(t("Editor")))
 
 // ScrollArea
 ScrollArea::new(column().children((1..100).map(|i| label(Text::data(i.to_string())))))
@@ -265,7 +265,7 @@ Stepper::new(cx.input(0usize)).steps([Step::new(t("Cart")), Step::new(t("Payment
 Breadcrumb::new().step(t("Home"), |_| {}).current(t("Library"))
 
 // Sidebar
-Sidebar::new().label(t("Mail"))
+Sidebar::new().label(t("Mail")).resizable(256.0)
     .group(SidebarGroup::new(t("Folders")).children([SidebarItem::new(t("Inbox"))]))
 
 // Pagination

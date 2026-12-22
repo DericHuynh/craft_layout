@@ -4,18 +4,18 @@ Keru compares a retained view after an edit with a fresh full build of the same 
 
 ## Reproduce
 
-Run from the repository root with the Verus release and its bundled Z3 on `PATH`. The floating-point checks compile the production Rust arithmetic and check the resulting LLVM instructions. Pixel snapping uses the x86-64 Linux target. The verifier used here is Verus `0.2026.11.02.8bf68ee` with Rust `1.99.1`. The native declaration and registration checks use Kani 0.68.0 and CBMC 6.11 with the nightly Rust shown below. Cargo builds use the crate's normal stable toolchain. [Verus release](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.02.8bf68ee)
+Run from the repository root with the Verus release and its bundled Z3 on `PATH`. The floating-point checks compile the production Rust arithmetic and check the resulting LLVM instructions. Pixel snapping uses the x86-64 Linux target. The Verus roots use [Verus `0.2026.12.20.7c69201`](https://github.com/verus-lang/verus/tree/7c69201dc9760da87be2306d74fc2f281a4fbf50) with Rust `1.100.1`. The separate LLVM checks below still target Rust `1.99.1`. The native declaration and registration checks use Kani 0.68.0 and CBMC 6.11 with the nightly Rust shown below. Cargo builds use the crate's normal stable toolchain.
 
 ```sh
-RUSTUP_TOOLCHAIN=1.99.1 verus --edition 2024 --no-cheating --crate-type lib proofs/view.rs
-RUSTUP_TOOLCHAIN=1.99.1 verus --edition 2024 --no-cheating --crate-type lib -C debug-assertions=off proofs/view.rs
-RUSTUP_TOOLCHAIN=1.99.1 verus --edition 2024 --no-cheating --crate-type lib proofs/stack_tail_shortcut.rs
+RUSTUP_TOOLCHAIN=1.100.1 verus --num-threads 1 --edition 2024 --no-cheating --crate-type lib proofs/view.rs
+RUSTUP_TOOLCHAIN=1.100.1 verus --num-threads 1 --edition 2024 --no-cheating --crate-type lib -C debug-assertions=off proofs/view.rs
+RUSTUP_TOOLCHAIN=1.100.1 verus --num-threads 1 --edition 2024 --no-cheating --crate-type lib proofs/stack_tail_shortcut.rs
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/pixel_rounding.py --z3 "$(dirname "$(command -v verus)")/z3"
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/fill_budget.py --z3 "$(dirname "$(command -v verus)")/z3"
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/grid_intrinsics.py
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/frame_float_native.py
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/vec_memory_native.py
-RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/slotmap_native.py --verus "$(command -v verus)"
+RUSTUP_TOOLCHAIN=1.100.1 python3 proofs/slotmap_native.py --verus "$(command -v verus)"
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/text_intrinsics.py --svg-display
 RUSTUP_TOOLCHAIN=nightly-2026-08-21 python3 proofs/text_cpu.py
 RUSTUP_TOOLCHAIN=nightly-2026-08-21 python3 proofs/same_input.py
@@ -25,6 +25,13 @@ cargo test --locked
 cargo test --locked --no-default-features
 RUSTFLAGS='-C panic=abort -C overflow-checks=on' cargo build --locked --release
 RUSTFLAGS='-C panic=abort -C overflow-checks=on' cargo build --locked --release --no-default-features
+```
+
+The default test command skips browser conformance when its fixtures are absent. To require all 6,604 comparisons, fetch the [pinned Taffy revision](../benchmarks/conformance/fetch.sh) and run the strict harness. For an existing checkout of that revision, point `KERU_CONFORMANCE_DIR` at its `tests/xml` subdirectory.
+
+```sh
+sh benchmarks/conformance/fetch.sh
+cargo test --locked --test conformance -- --require-resolved
 ```
 
 ## Verify a downstream measurer
@@ -37,10 +44,10 @@ The downstream example uses `keru_layout::measurement` in an ordinary Cargo buil
 
 ```sh
 mkdir -p target/verus-measurement
-RUSTUP_TOOLCHAIN=1.99.1 verus --no-cheating --compile --crate-type lib --crate-name keru_measurement \
+RUSTUP_TOOLCHAIN=1.100.1 verus --num-threads 1 --no-cheating --compile --crate-type lib --crate-name keru_measurement \
     --out-dir target/verus-measurement \
     --export target/verus-measurement/keru_measurement.vir src/measurement.rs
-RUSTUP_TOOLCHAIN=1.99.1 verus --no-cheating --crate-type lib \
+RUSTUP_TOOLCHAIN=1.100.1 verus --num-threads 1 --no-cheating --crate-type lib \
     --import keru_measurement=target/verus-measurement/keru_measurement.vir \
     --extern keru_measurement=target/verus-measurement/libkeru_measurement.rlib \
     examples/verified_measurement.rs
@@ -70,7 +77,7 @@ cargo run --example verified_measurement
 | Direct Block sizing | The owned route checks live declarations, prior slot readiness, and bounded depth before computing widths and folding the canonical Block margin recurrence over the entire child sequence. It publishes the exact packed words and preserves the child-presence flag. Matching width bits and clean content permit reuse of a wrapped height. Unsupported trees use ordinary replay. [Block replay](../src/incremental/block_replay.rs) · [Margin fold](block_flow.rs) |
 | Width Grid preparation | The shared preview checks when the root viewport determines the grid's main size and derives positive integer track counts. The admitted row requests match their modeled sizing dependencies. The compiler audit checks binary32 normalization and saturating conversion. A hidden owned branch keeps its saved slot words behind empty active flags. Restoration checks epoch, axis, exact width words, dependency ranks, and clean descendants. Hidden edits expire parked records. [Preview](../src/grid_width.rs) · [Grid dependencies](grid_frame.rs) · [Compiler audit](grid_intrinsics.py) · [Saved sizing words](../src/node_data.rs) |
 | Leaf retention | Independent declarations preserve their bits and rank across a change of parent. A constrained intrinsic leaf can reuse a previous value when the opposite-axis input has the exact saved bits. [Leaf retention](leaf.rs) |
-| Wrapped text cache | A hit returns the canonical height word for the same live incarnation and width bits under the stable-measurer contract. Content invalidation clears its entries. Global invalidation advances the epoch and clears the table before reusing an epoch value. [Executable cache](../src/layout_tree/text_measure_cache.rs) · [Owned binding](../src/layout_tree.rs) |
+| Wrapped text cache | A hit returns the canonical height word for the same live incarnation and width bits under the stable-measurer contract. A miss in a resident bucket or a successfully initialized table installs the new reading and keeps the previous two for that owner. A hash collision evicts only the prior owner of that bucket. A failed table expansion preserves all saved readings. Invalidating a node clears all of its readings and preserves every other owner’s lookups, including a colliding owner’s. Global invalidation leaves every lookup empty even at epoch wraparound. [Executable cache](../src/layout_tree/text_measure_cache.rs) · [Owned binding](../src/layout_tree.rs) |
 | Fixed-pixel leaf cache | The packed predicates agree with a current ordinary leaf's flow, span and forward-stack facts. Invalidation clears both the marker and summary. Reuse requires the exact four solved-slot markers and neutral parent-flow words. Cached results refine the direct decisions under the owned cache freshness invariant. [Production cache](../src/fixed_leaf_cache.rs) · [Cache proof](fixed_leaf_cache.rs) |
 | Slot publication | Ordinary sizing publishes each solved value through the verified native writer. Stack, grid and wrapping fast paths can publish Regular and Final together, retaining unrelated values, flags and ranks. The proof takes computed size values as inputs. [Slot writer](../src/cycle_rules.rs) · [Ranks](../src/dependency_rules.rs) |
 | Unbounded numeric Final | The source-linked comparison executes the direct and canonical finishers from the same ready inputs. On admission, each publishes the same Final word. The canonical trace contains no warning or Width-grid assignment, and the direct write preserves ranks and unrelated values. Rejection leaves both comparison states unchanged. [Finisher comparison](../src/sizing_finish.rs) · [Record update](../src/node_data.rs) |
@@ -157,7 +164,7 @@ Collapsed block margins use a 63-bit one-based index and preserve the child-pres
 
 Topology ticket exhaustion leaves an empty snapshot and selects untracked reconciliation without reusing any ticket. Snapshot capture and untracked reconciliation walk iteratively. The capture proof checks row liveness, subtree ranges, and the earlier-parent step used to close a branch. Regional restoration validates each saved ID against the current traversal before writing its ticket. A native regression exercises capture and reconciliation on a deep chain on a small-stack thread. [Snapshot integration](../src/topology.rs) · [Capture and restoration](../src/topology/state.rs)
 
-The owned-tree API requires a `ChildId` for moves and removal, which makes those actions unavailable on the root. Stale and foreign handles, cyclic moves and unavailable rectangles return `TreeError`. The reservation guards account for the arena sentinel, and publishing a rectangle preserves the handle's incarnation. The two-arena insertion sequence commits one node and its optional context on success and preserves both logical record sets when reservation fails. The SlotMap proof checks the free list, generation parity, and live-key observations under arbitrary sequences of edits. The source checker pins SlotMap 1.1.1 and verifies arithmetic and key predicates extracted from that source. [Owned tree API](../src/layout_tree/id.rs) · [Structural guards and insertion](../src/layout_tree/structural_guard.rs) · [SlotMap](slotmap.rs) · [Source checker](slotmap_native.py)
+The owned-tree API requires a `ChildId` for moves and removal, which makes those actions unavailable on the root. Stale and foreign handles, cyclic moves and unavailable rectangles return `TreeError`. The reservation guards account for the arena sentinel, and publishing a rectangle preserves the handle's incarnation. The two-arena insertion sequence commits one node and its optional context on success. If either reservation fails, both logical record sets are preserved and the verified routine returns the original node and context. The public wrapper drops rejected values outside the verified transaction. A user destructor there can still unwind. The SlotMap proof checks the free list, generation parity, and live-key observations under arbitrary sequences of edits. The source checker pins SlotMap 1.1.1 and verifies arithmetic and key predicates extracted from that source. [Owned tree API](../src/layout_tree/id.rs) · [Structural guards and insertion](../src/layout_tree/structural_guard.rs) · [SlotMap](slotmap.rs) · [Source checker](slotmap_native.py)
 
 Preparation, structural planning, tracked reconciliation and placement suspend work on explicit stacks. The preparation loop uses the remaining preorder suffix in each frame and resumes suspended parents through a verified LIFO stack. Inline and spilled records use the same stack proof. Spill growth clamps geometric requests to the byte-addressable capacity and writes only after reserving space. The public attachment check verifies that it returns the child's direct parent only when the chain reaches the active root. An 8,192-node chain exercises full and structural incremental solves on a 256 KiB stack. [Preparation driver](../src/prepare_nodes.rs) · [Work stack](../src/work_stack.rs) · [Storage contracts](../src/vec_memory.rs) · [Tree walks](../src/tree_walk.rs) · [Deep-tree regression](../tests/owned_api.rs)
 
@@ -182,6 +189,8 @@ The public adapter tests compare against fresh output storage through reparentin
 The differential fuzz suites compare absolute rectangle bits, including the sign of zero. A separate mixed-region sequence combines changes to Stack, Wrap, Block and width Grid subtrees for 300 frames across three pixel-scale settings. [Edit tests](../tests/incremental_fuzz.rs)
 
 The retained numeric Wrap regression keeps every Final word fixed while changing main-axis spacing enough to move a line boundary. It compares both rectangle streams with full placement. Recomputing Wrap line state now marks the group even when the exposed Share word stays equal. [Numeric update and regression](../src/incremental.rs) · [Queue driver](../src/incremental/numeric.rs)
+
+Three mutations of the wrapped-text cache passed the former hit-safety proof. Removing the write in `remember` or shifting `first` directly into `third` now violates `after_miss`. Clearing another owner’s bucket in `invalidate_node` violates its lookup-preservation postcondition. The [native tests](../src/layout_tree/text_measure_cache.rs) exercise these transitions with colliding IDs and distinct zero signs.
 
 As a check on the proof contracts, Verus rejected three isolated changes to the executable drivers. Forcing every queue frame to rebuild violated the idle and tape success contract. Replacing successful placement with a full-solve call violated the publication trace. Reporting every checked comparison as false violated the exact agreement contract. [Frame driver](../src/incremental/publication.rs) · [Comparison](../src/view_check.rs)
 

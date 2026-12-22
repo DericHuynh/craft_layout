@@ -13,6 +13,15 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
+    pub(crate) fn snapshot(&self, element: u64) -> crate::testing::BindingUpdate {
+        crate::testing::BindingUpdate {
+            element,
+            property: self.property,
+            runs: self.runs.get(),
+            sources: self.sources.borrow().clone(),
+        }
+    }
+
     pub(crate) fn capture(&self, cx: &Ctx<'_>) {
         self.runs.set(self.runs.get() + 1);
         self.sources.replace(cx.running_sources());
@@ -55,8 +64,10 @@ pub(crate) fn report(g: &Graph<'_>, w: f32, h: f32, svg: &str, frame: &Frame, wo
         let Some(b) = g.bounds(el) else { continue };
         let mut details = String::new();
         g.describe_nodes(&mut details, [el]);
-        let t = g.resolved_text(el);
-        writeln!(details, "   inherited text size {} line height {} weight {} color {:?}", t.size, t.line_height, t.weight, t.color).unwrap();
+        if let Some(node) = g.data(el) {
+            let t = node.text_style();
+            writeln!(details, "   inherited text size {} line height {} weight {} color {:?}", t.size, t.line_height, t.weight, t.color).unwrap();
+        }
         let mut sources = String::new();
         if let Some(entries) = g.tools.bindings.as_ref().and_then(|m| m.get(&el)) {
             details.push_str("\nDirect dependencies (family.slot)\n");

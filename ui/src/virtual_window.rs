@@ -2,7 +2,7 @@
 //! place when rows above it change height, verified with Verus
 //! (`ui/proofs/repaint.rs` includes this file).
 //!
-//! Row heights are integers (fixed-point pixels, `UNIT` per pixel) and
+//! Row heights are integers in the same fixed-point units as the list and
 //! `tops[i]` is where row `i` starts: `tops[0] == 0`, non-decreasing, and
 //! `tops[n]` the total height.
 //!
@@ -18,9 +18,6 @@
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-
-/// Fixed-point units per pixel.
-pub const UNIT: i64 = 64;
 
 #[cfg(verus_keep_ghost)]
 verus! {

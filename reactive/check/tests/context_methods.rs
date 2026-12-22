@@ -1,5 +1,5 @@
-//! `CONTEXT_METHODS` is every public method of craft_reactive and craft_ui
-//! whose closure parameter receives a context, and `transaction`.
+//! `CONTEXT_METHODS` is every public method of craft_planes and craft_ui
+//! whose closure parameter receives a context, including `&Self` in `Cx` impls.
 
 use std::path::Path;
 
@@ -11,14 +11,21 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// Whether a parameter list takes a closure given a context.
-fn takes_context(params: &str) -> bool {
-    let contexts = ["Cx<", "Ctx", "Ui<", "Ui)", "Ui,", "Sub<", "Scoped<", "Row<"];
+fn takes_context(params: &str, before: &str) -> bool {
     ["Fn(", "FnMut(", "FnOnce("].iter().any(|f| params.match_indices(f).any(|(i, _)| {
         let rest = params[i + f.len()..].trim_start();
         let Some(rest) = rest.strip_prefix('&') else { return false };
         let rest = rest.trim_start();
         let rest = rest.strip_prefix("mut ").unwrap_or(rest).trim_start();
-        contexts.iter().any(|c| rest.starts_with(c))
+        let ty = rest.split(['<', ',', ')', ' ']).next().unwrap_or_default();
+        if ty == "Self" {
+            // e.g. Cx::transaction and Cx::on_cleanup spell the context
+            // as Self. Keep unrelated callbacks like Harness::trace_updates out.
+            let Some((_, block)) = before.rsplit_once("\nimpl") else { return false };
+            let declaration = block.split('{').next().unwrap_or_default();
+            return declaration.contains(" Cx<");
+        }
+        matches!(ty, "Cx" | "Ctx" | "Ui" | "Sub" | "Row")
     }))
 }
 
@@ -51,9 +58,9 @@ fn taken(signature: &str) -> String {
 fn the_list_matches_the_sources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
-    rust_files(&root.join("reactive/src"), &mut files);
+    rust_files(&root.join("reactive/planes/src"), &mut files);
     rust_files(&root.join("ui/src"), &mut files);
-    let mut names = std::collections::BTreeSet::from(["transaction".to_string()]);
+    let mut names = std::collections::BTreeSet::new();
     for file in files {
         let src = std::fs::read_to_string(&file).unwrap();
         for (i, _) in src.match_indices("pub fn ").chain(src.match_indices("pub(crate) fn ")).chain(src.match_indices("pub(super) fn ")) {
@@ -63,7 +70,7 @@ fn the_list_matches_the_sources() {
             // The signature up to the body or the `;`, less its return
             // type: what the method takes (generics, parameters, `where`).
             let end = rest.find(['{', ';']).unwrap_or(rest.len());
-            if takes_context(&taken(&rest[..end])) { names.insert(name); }
+            if takes_context(&taken(&rest[..end]), &src[..i]) { names.insert(name); }
         }
     }
     let listed: std::collections::BTreeSet<String> = cargo_craft::CONTEXT_METHODS.iter().map(|s| s.to_string()).collect();

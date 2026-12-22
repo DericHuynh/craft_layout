@@ -42,7 +42,20 @@ pub(super) enum Track {
     /// How far it can scroll on each axis.
     Range,
     /// Which of its style conditions hold, a bit each.
-    Conditions(Rc<[crate::condition::Condition]>),
+    Conditions(Rc<[crate::condition::Condition]>, crate::condition::ConditionReads),
+}
+
+impl Track {
+    pub(super) fn conditions(tests: Rc<[crate::condition::Condition]>) -> Self {
+        let reads = crate::condition::ConditionReads::of(&tests);
+        Self::Conditions(tests, reads)
+    }
+
+    /// A local rule reads the element's state or the host window.
+    /// Neither requires a geometry pass.
+    fn local(&self) -> bool {
+        matches!(self, Self::Conditions(_, reads) if !reads.graph)
+    }
 }
 
 /// An output's value.
@@ -425,8 +438,8 @@ fn measure(el: El, track: &Track) -> Out {
             Some(b)
         }).flatten().unwrap_or_default()),
         Track::Range => Out::Range(graph::with(|g| g.scroll_max(el)).unwrap_or_default()),
-        Track::Conditions(tests) => {
-            let own = graph::with(|g| g.state_word(el)).unwrap_or(0);
+        Track::Conditions(tests, reads) => {
+            let own = if reads.state { graph::with(|g| g.state_word(el)).unwrap_or(0) } else { 0 };
             Out::Conditions(tests.iter().enumerate().fold(0u64, |bits, (i, c)| if c.holds(el, own) { bits | 1 << i } else { bits }))
         }
     }
@@ -448,7 +461,7 @@ fn new_key() -> u32 { NEXT.with(|n| { let k = n.get(); n.set(k + 1); k }) }
 
 /// A rule of output `key`, through `pick`, `fallback` while no element is
 /// tracked under it: the layout as it is when read. A local condition
-/// reads its element's state member; any other output brings the layout
+/// reads the element state or window. Other outputs bring the layout
 /// up to date and reads the members of what it measures (its chain, its
 /// subtree, what its condition's terms noted), touched by `round` from
 /// what the store listed.
@@ -458,17 +471,21 @@ fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) 
     cx.derive(move |cx| {
         let Some((el, track)) = cx.get(tracked, &key).cloned() else { return fallback.clone() };
         let slot = el.slot_index() as u32;
-        let out = if local(&track) {
-            let _ = cx.get(states, &slot);
-            let _ = cx[all_states];
+        if let Track::Conditions(_, reads) = &track {
+            if reads.state {
+                let _ = cx.get(states, &slot);
+                let _ = cx[all_states];
+            }
+            if reads.window { super::env::track(cx, super::env::Env::Window); }
+        }
+        let out = if track.local() {
             super::context::layout_stratum(|| measure(el, &track))
         } else {
             ensure_layout();
             match track {
                 Track::Bounds(_) => read_chain(cx, &l, el),
                 Track::Range => { read_chain(cx, &l, el); let _ = cx.get(l.subtree, &slot); }
-                // Its own state word, and whatever its terms read.
-                Track::Conditions(_) => { let _ = cx.get(states, &slot); let _ = cx[all_states]; }
+                Track::Conditions(..) => {}
             }
             let (out, reads) = recording(|| super::context::layout_stratum(|| measure(el, &track)));
             read_all(cx, &l, reads);
@@ -478,8 +495,18 @@ fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) 
     })
 }
 
-/// Whether `track` follows its element's state word alone.
-fn local(track: &Track) -> bool { matches!(track, Track::Conditions(tests) if tests.iter().all(|c| c.local())) }
+impl<'b> Ui<'b> {
+    /// Whether the window is narrower than `width` in logical pixels.
+    /// Receives the initial width immediately. Only crossing the breakpoint
+    /// wakes observers, and measuring a child is unnecessary.
+    pub fn window_below(&mut self, width: impl Into<f64>) -> Derived<'b, bool> {
+        let width = width.into() as f32;
+        self.derive(move |cx| {
+            super::env::track(cx, super::env::Env::Window);
+            graph::window_size().x < width
+        })
+    }
+}
 
 /// A bounds cell, its element given when it is mounted (`Element::bounds`).
 pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Bounds> {
@@ -594,11 +621,12 @@ pub(super) fn key_of<T>(cell: Derived<'_, T>) -> u32 {
 /// ends.
 pub(super) fn track(cx: &mut Ui<'_>, key: u32, el: El, track: Track) {
     let Layout { tracked, .. } = layout();
-    // A geometry reader (anything but a local condition, which reads its
-    // element's state word alone): the round hook lays out for it, and the
-    // store lists what moves (`Touched`). A range, a condition on layout
-    // facts and caret places read subtrees.
-    if !local(&track) { watch(cx, !matches!(track, Track::Bounds(_))); }
+    if let Track::Conditions(_, reads) = &track && reads.has {
+        graph::with(|graph| graph.watch_has(el));
+    }
+    // Only readers of the tree need the layout hook and the store's
+    // list of movements. Ranges and layout-based conditions read subtrees.
+    if !track.local() { watch(cx, !matches!(track, Track::Bounds(_))); }
     cx.insert(tracked, key, (el, track));
     cx.on_cleanup(move |cx| { cx.remove(tracked, &key); });
 }

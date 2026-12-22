@@ -315,7 +315,7 @@ fn min_max_and_clamp_sizes() {
 /// same way.
 #[test]
 fn a_container_query_that_feeds_back_does_not_hang_a_frame() {
-    let mut app = Harness::rx(600.0, 200.0, |_| {
+    let app = Harness::rx(600.0, 200.0, |_| {
         row().child(column().w_fit().container(Pane::Sidebar)
             .child(column().id(Ids::A).h(px(10.0)).w(px(50.0)).when(Pane::Sidebar.width_below(100.0), |s| s.w(px(150.0)))))
             .into()

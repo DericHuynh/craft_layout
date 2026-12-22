@@ -139,13 +139,11 @@ impl Target for StyleAt {
 pub(super) type Table<'b> = craft_planes::RowTable<Brand<'b>>;
 pub(super) type SiteOf<'b, T, D> = craft_planes::Site<T, D, Brand<'b>>;
 
-/// A styled element: its site, which of its conditions hold (an output of
-/// the layout family), and whether it was made with the style the rule
-/// first gives (nothing to send then).
+/// A styled element and its site. The rule captures its conditions.
+/// Skip the first delivery when the element already has that style.
 pub(super) struct StyleTarget {
     pub(super) el: El,
     pub(super) site: Rc<StyleSite>,
-    pub(super) holding: Option<Derived<'static, u64>>,
     pub(super) made_with: bool,
 }
 

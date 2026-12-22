@@ -6,6 +6,7 @@
 //! bound to it, a hypothetical layout), so the rule's value is dropped and
 //! the rule runs again on the calling thread.
 
+#[cfg(feature = "std")]
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -86,6 +87,7 @@ pub const OWN_BLOCK: usize = 256;
 /// (`slot(i)`), one run a thread, where it [`owns`](Split::owns); else in
 /// order, runs of at least `least`, up to four a thread. The items in run
 /// order, and each run's range of them.
+#[cfg(feature = "std")]
 pub(crate) fn runs_of(split: &dyn Split, n: usize, least: usize, slot: impl Fn(usize) -> u32) -> (Vec<u32>, Vec<core::ops::Range<usize>>) {
     if split.owns() {
         let threads = split.threads().max(1);

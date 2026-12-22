@@ -188,6 +188,31 @@ impl Finding {
         Finding { rule, message, context: String::new(), key: node.element_id.map(|id| alloc::format!("{id}")), bounds: Some(node.bounds) }
     }
 
+    /// A human-readable report with the offending control and an actionable
+    /// remedy. The stable audit message and SARIF representation stay intact.
+    pub fn diagnostic(&self) -> String {
+        let mut report = alloc::format!("{self}");
+        if let Some(key) = &self.key {
+            report.push_str(&alloc::format!(" ({key})"));
+        } else if let Some(b) = self.bounds {
+            report.push_str(&alloc::format!(" at ({:.0}, {:.0})", b.x, b.y));
+        }
+        report.push_str(". ");
+        report.push_str(match self.rule {
+            Rule::ButtonName => "Give the button a message or use IconButton::new(action) or Button::custom(name, content).",
+            Rule::Label | Rule::ToggleName => "Use Field::labelled(name).control(widget) or .accessibility_label(name).",
+            Rule::DialogName => "Give the dialog a .title(message).",
+            Rule::FocusRole => "Use a control with built-in keyboard handling such as Button::custom(name, content).",
+            Rule::KeyboardFocus => "Make the control focusable or declare why it declines focus with .not_focusable(why).",
+            Rule::LinkName | Rule::CommandName | Rule::ProgressBarName => "Provide a visible label or an accessible name.",
+            Rule::LandmarkUnique => "Give each landmark a distinct accessible name.",
+            Rule::ImageAlt => "Describe the image or mark decorative images as presentation.",
+            Rule::FocusOrder => "Arrange controls in reading order.",
+            Rule::ColorContrast => "Increase the contrast between text and its background.",
+        });
+        report
+    }
+
     /// Where in the app it was found: "Controls", "dark/Controls".
     pub fn at(mut self, context: impl Into<String>) -> Finding {
         self.context = context.into();
@@ -251,12 +276,32 @@ pub fn tree(nodes: &[A11yNode]) -> Vec<Finding> {
     let stops: Vec<&A11yNode> = nodes.iter().filter(|n| tab_stop(n)).collect();
     for pair in stops.windows(2) {
         let rtl = pair[0].rtl && pair[1].rtl;
-        if !reads_after(shown(pair[0], pair[1], nodes), shown(pair[1], pair[0], nodes), rtl) {
+        if !reads_after(shown(pair[0], pair[1], nodes), shown(pair[1], pair[0], nodes), rtl)
+            && !vertical_range_order(pair[0], pair[1], nodes)
+        {
             let message = alloc::format!("Tab goes from {} to {}, which reads before it", describe(pair[0]), describe(pair[1]));
             out.push(Finding::of(Rule::FocusOrder, message, pair[1]));
         }
     }
     out
+}
+
+/// The APG multi-thumb slider pattern keeps Tab order stable as thumbs move.
+/// On a vertical track, increasing values run upward. Identify adjacent
+/// thumbs by their shared group and reciprocal value limits (each position
+/// is precisely the other's constraint). Other sliders still use page order.
+fn vertical_range_order(low: &A11yNode, high: &A11yNode, nodes: &[A11yNode]) -> bool {
+    use super::Orientation::Vertical;
+    if low.role != Role::Slider || high.role != Role::Slider
+        || low.orientation != Some(Vertical) || high.orientation != Some(Vertical)
+        || low.parent != high.parent || low.bounds.y <= high.bounds.y
+    {
+        return false;
+    }
+    let (Some(group), Some([a, _, ceiling]), Some([b, floor, _])) = (low.parent, low.value, high.value)
+        else { return false };
+    a < b && a == floor && b == ceiling
+        && nodes.iter().any(|node| node.id == group && node.role == Role::Group)
 }
 
 /// The texts below WCAG 2 AA contrast.
@@ -369,4 +414,12 @@ pub fn to_sarif(findings: &[Finding], artifact: &str) -> String {
     }
     o.push_str("]}]}");
     o
+}
+
+
+impl crate::app::Harness {
+    /// Audit the current frame and explain how to fix each finding.
+    pub fn accessibility_diagnostics(&self) -> Vec<String> {
+        self.audit().iter().map(Finding::diagnostic).collect()
+    }
 }

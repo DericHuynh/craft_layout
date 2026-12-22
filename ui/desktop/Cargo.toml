@@ -7,6 +7,10 @@ description = "Run a craft_ui app in a desktop window, drawn with Vello on wgpu;
 
 [workspace]
 
+[features]
+gallery-auto = ["craft_ui_gallery/auto-reload"]
+gallery-rules = ["craft_ui_gallery/rule-reload"]
+
 [dependencies]
 craft_ui = { path = "..", default-features = false, features = ["std", "font-inter", "accesskit"] }
 craft_ui_gpu = { path = "../gpu" }

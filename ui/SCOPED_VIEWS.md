@@ -5,7 +5,101 @@ the handles or operations its caller needs, and return an element or view.
 There is no separate object tree or component lifecycle that reruns the
 whole function when a cell changes.
 
+See [the gallery migration guide](docs/gallery-dx.md) for a shell built with shared controls, and [testing components](TESTING.md) for interaction contracts and test matrices.
+
 See [async work in a component](ASYNC.md) for keyed resources, cancellation, atomic mutations and streams.
+
+The [print quote example](examples/first_use_app.rs) combines a structured
+model with keyboard tests on phone and desktop. Run it headlessly with
+`cargo test --example first_use_app`. In an application outside this crate,
+enable `craft_ui = { path = "../ui", features = ["tailwind"] }` to use
+builders such as `.p_4()` and `.gap_2()`. Adjust the path to your checkout.
+The example target gets this feature from the development dependencies.
+
+For a standalone desktop example, try the [House Lights box office](examples/house_lights).
+It combines computed cart fields, live totals, and a searchable guest list.
+The [hot reload guide](HOT_RELOAD.md) shows which edits take effect while
+the window is open.
+
+## Find a control by its role
+
+Import builders from `craft_ui::rx::components` and shared traits from
+`craft_ui::prelude::*`. The [control guide](src/rx/components/mod.rs)
+maps common builders to their accessible roles and `TestApp` queries.
+Use the same message for the control and the query across translations.
+
+A `ButtonGroup` with `.selected(page)` offers a single choice. Even though
+each option uses a `Button` builder, it acts as a radio. This example can
+go in a Rust integration test.
+
+```rust
+use craft_ui::{prelude::*, rx::components::{Button, ButtonGroup}};
+
+#[messages]
+enum Msg {
+    #[text("Orders")] Orders,
+    #[text("Production")] Production,
+}
+
+#[ui_test]
+fn change_page(app: &mut TestApp) {
+    app.mount(|cx| {
+        let page = cx.input(0usize);
+        ButtonGroup::new()
+            .selected(page)
+            .option(0, Button::new(Msg::Orders))
+            .option(1, Button::new(Msg::Production))
+            .into()
+    });
+    app.radio(Msg::Production).click().expect_state(State::Checked, true);
+    app.radio(Msg::Orders).expect_state(State::Checked, false);
+}
+```
+
+For multiple choices, `.selected_all(values)` keeps each option a toggle
+button. Use `app.button(name)`. For a `Select`, open the trigger with
+`app.combobox(name).click()`, then choose a row with
+`app.control(Role::Option, item).click()`. Adding `.search()` to a
+`TextInput` changes its lookup from `app.text_input(name)` to
+`app.searchbox(name)`. Use `.expect_value(...)` for a field and
+`.expect_text(...)` for rendered text.
+
+Attach Enter to the input inside a field. A form can share its submit
+handler with a button. The same test can exercise both paths with
+`app.text_input(Msg::Guest).press(Key::Enter)` and `app.button(Msg::Reserve).click()`.
+
+```rust
+Field::new(Msg::Guest, TextInput::new(draft).on_submit(move |cx| reserve(cx)))
+    .required()
+```
+
+Run `cargo test --test test_controls` from `ui` for the
+[interaction examples](tests/test_controls.rs). The [studio queue](examples/studio_queue.rs)
+uses these same controls across order entry, filtering and production.
+
+## Keep details in sync with a filtered table
+
+The [studio queue](examples/studio_queue.rs) keeps a selected order ID even
+when a search temporarily hides that order. Both the table and its details
+use the same query. The details reappear when the filter clears.
+
+```rust
+let shown = cx.filter(orders, move |cx, order| order.stage == cx[stage]);
+let picked = cx.derive(move |cx| shown.get(cx, &cx[selected]?).cloned());
+let table = Table::new(shown)
+    .selection(selected)
+    .behavior(Behavior::Replace)
+    .disallow_empty();
+```
+
+`shown.get(cx, &id)` borrows a visible value. Use `shown.contains_key(cx, &id)`
+when visibility alone matters. Changing a row's sort position leaves that
+membership check alone. Both lookups reuse the query's maintained index.
+
+Use `.selected(key)` when a table's single selection should follow its
+keyboard cursor to a nearby row as results change. Use `.selection(key)`
+for an independent selection. Import `Behavior` from `craft_ui::rx::collection`
+for the replace-on-click behavior above.
 
 ## Structured models and two-way bindings
 
@@ -43,6 +137,7 @@ Pass a handle such as `state.search.query` to a control. Read or write the value
 | One independent shared value | `let query = cx.input(String::new())` |
 | Field handles for a record | `let state = cx.model(Workspace::default())` |
 | Share many handles across closures by reference | `let state = cx.model_ref(Workspace::default())` |
+| Accept a model or nested model in a `#[view]` | `fn search_form(search: Bind<Search>)` |
 | Name those handles in a function signature | `&'b ModelHandle<'b, Workspace>` |
 | Name nested handles | `&'b ModelHandle<'b, Search, Workspace>` |
 | Bind a keyed record | `cx.cells_of(records, &id)` or `cx.cells(row.item)` for an entry |
@@ -58,6 +153,164 @@ let input = TextInput::new(search.query);
 ```
 
 Models are named-field structs without generic parameters and must own their data or use static references. Keep window-scoped resources such as focus handles outside the model. A scoped `cx.keyed()` can hold these resources for the same IDs. The [IDE workspace](ide/src/main.rs) uses this arrangement for document buffers and split panes.
+
+### Nested models, defaults and computed properties
+
+Inside an inline module annotated with `#[models]`, a field whose type is
+the name of another model defined in that module gets nested field handles.
+Use `#[model]` explicitly for aliases and types from other modules. Use
+`ModelDefault` in place of Rust's `Default` derive when some fields need
+initial values. The remaining fields use their regular defaults.
+
+```rust
+use craft_ui::{prelude::*, rx::components::Checkbox};
+
+#[models]
+mod state {
+    use super::*;
+
+    #[derive(Model, ModelDefault)]
+    pub struct Panel {
+        #[initial(272.0)]
+        pub width: f32,
+        pub hidden: bool,
+    }
+
+    #[computed]
+    impl Panel {
+        pub fn width_text(&self) -> Text {
+            Text::data(self.width.to_string())
+        }
+    }
+
+    #[derive(Model, Default)]
+    pub struct App {
+        pub panel: Panel,
+        pub open: bool,
+    }
+}
+
+#[view]
+fn panel(nav: Bind<state::Panel>) {
+    column()
+        .child(text(nav.width_text()))
+        .child(Checkbox::new(nav.hidden.inverted()))
+}
+
+#[view]
+fn app(cx: &mut Ui) {
+    let state = cx.model(state::App { open: true, ..Default::default() });
+    show(state.open.read()).then(move |_| panel(state.panel))
+}
+```
+
+The same `panel` function accepts a root `Panel`. In a `#[view]`
+signature `Bind<T>` infers the root model and borrows the handles for the
+scope of the result. Rust checks that the source outlives this scope. Use
+`ModelHandle<'b, T, Root>` outside views when naming the root explicitly.
+
+`#[computed]` goes on a separate inherent impl of pure `&self` methods
+returning owned values. On a plain `Panel`, `width_text()` returns a
+`Text`. On a mounted panel, the method returns a rule suitable for
+`text(...)`, `.title_with(...)`, or `cx.derive(...)`. Direct field reads
+subscribe to individual fields. Calls to other computed methods in the
+same impl share that tracking, including nested calls and short-circuit
+branches. For example, `self.copies * self.unit_price()` follows the price
+fields actually read by `unit_price`. Passing the whole model or calling an
+ordinary Rust method on it subscribes to the whole value. Keep field reads
+outside macros that use custom input syntax.
+
+| Adapt a field | Use |
+|---|---|
+| Read as a property rule | `show(state.open.read())` |
+| Read with a conversion | `state.query.project(String::is_empty)` |
+| Combine flags with short-circuit reads | `button.disabled(state.saving.or(state.read_only))` |
+| Require both flags | `show(state.ready.and(state.open))` |
+| Edit an inverted flag | `Checkbox::new(state.hidden.inverted())` |
+| Convert in both directions | `state.opacity.map_both(\|v\| v * 100., \|v\| v / 100.)` |
+| Offer an optional selection, refusing a clear | `state.selection.optional()` |
+
+`map_both` and `inverted` use the existing split-binding machinery.
+`.observed(...)` on the resulting binding reports the value in display
+units. For a non-copyable lens or entry, borrow its handle first. See
+[the integration tests](tests/model_dx.rs) for remounts, observer timing
+and dependency checks.
+
+### Share navigation state across controls
+
+The [gallery shell](gallery/src/app.rs) binds the sidebar and both navigation
+triggers to the same field. A drawer dismissal writes that field too. Keep
+the preferred desktop width in its own field so collapsing to a 56 px rail
+leaves the width intact.
+
+```rust
+use craft_ui::{prelude::*, rx::components::{Sidebar, SidebarGroup, SidebarTrigger}};
+
+#[derive(Clone, PartialEq, Model)]
+struct Navigation {
+    rail: bool,
+    width: f32,
+}
+
+#[view]
+fn workspace<'b>(cx: &mut Ui<'b>, pages: SidebarGroup<'b>) {
+    let nav = cx.model(Navigation { rail: false, width: 256.0 });
+    row().size_full()
+        .child(Sidebar::new()
+            .rail(nav.rail)
+            .resizable(nav.width)
+            .overlay_below(700.0)
+            .group(pages))
+        .child(SidebarTrigger::new(nav.rail))
+}
+```
+
+Use `.resizable(256.0)` for local width or pass
+`nav.width.observed(move |_, &width| …)` to record user changes. The
+resize handle accepts arrows, Shift with an arrow for one pixel, and Home
+and End for the limits. A read-only collapse rule still uses
+`.collapsed(move |cx| …)` with `.on_dismiss(…)` for the app's dismissal policy.
+
+Use `#[view] fn menu(nav: Bind<Navigation>)` for a conditional child.
+For a helper with an explicit `ModelHandle<'_, Navigation>` parameter,
+`nav.within()` shortens the borrow to the child scope with the same backing fields.
+
+### Compose a responsive shell
+
+`AppShell` puts navigation, scrolling content and an optional inspector
+between a header and footer. Give it an existing `Toasts` queue with
+`.toaster(queue)` to keep notifications outside the scrolling pane.
+
+```rust
+use craft_ui::{prelude::*, rx::components::{AppShell, Header, ScrollArea, Split}};
+
+#[view]
+fn files(cx: &mut Ui) {
+    let panes = cx.input(Vec::<f32>::new());
+    AppShell::new()
+        .header(Header::new().title(Text::untranslated("Workspace")).mobile_only())
+        .content(Split::horizontal()
+            .sizes(panes)
+            .panel(column().width(272.).constrain(120.0..=320.0)
+                .child(label(Text::untranslated("Files"))))
+            .panel(ScrollArea::new(column().max_width(1120.)
+                .child(label(Text::untranslated("Select a file"))))))
+}
+```
+
+Use `.below(700, |s| s.width(56.))` to change a style on the same
+mounted control. The built-in ranges use logical window pixels.
+`.mobile(...)` applies below 700, `.tablet(...)` from 700 to below 1024,
+and `.desktop(...)` from 1024 onward. To change which views mount instead,
+pass the boolean from `cx.window_below(700)` to a visibility rule.
+
+In a row or column, `.fixed(48.)` sets a fixed main-axis size and
+`.fill_remaining()` receives one share of the leftover space. Use
+`.weight(2.)` for two shares. A `Split` uses its own divider model.
+The pane's initial pixel size and bounds transfer to that model so
+the child can fill the pane as it resizes. Wrap a child explicitly in
+`ResizablePanel::new(child)` to keep its own size inside the pane.
+See [layout tests](tests/layout_dx.rs) for resizing and focus examples.
 
 ### Secondary bindings
 

@@ -229,12 +229,6 @@ impl Elements {
     }
 
     #[inline]
-    pub(crate) fn last_child(&self, el: El) -> Option<El> {
-        self.slot(el)?;
-        self.el(self.space.last_child(el.index))
-    }
-
-    #[inline]
     pub(crate) fn next_sibling(&self, el: El) -> Option<El> {
         self.slot(el)?;
         self.el(self.space.next_sibling(el.index))
@@ -739,15 +733,6 @@ impl<'a> ElView<'a> {
     }
     pub(crate) fn first_child(&self) -> Option<ElView<'a>> {
         self.view(self.tree.first_child(self.el))
-    }
-    pub(crate) fn last_child(&self) -> Option<ElView<'a>> {
-        self.view(self.tree.last_child(self.el))
-    }
-    pub(crate) fn next_sibling(&self) -> Option<ElView<'a>> {
-        self.view(self.tree.next_sibling(self.el))
-    }
-    pub(crate) fn prev_sibling(&self) -> Option<ElView<'a>> {
-        self.view(self.tree.prev_sibling(self.el))
     }
     pub(crate) fn children(&self) -> impl Iterator<Item = ElView<'a>> + use<'a> {
         let tree = self.tree;

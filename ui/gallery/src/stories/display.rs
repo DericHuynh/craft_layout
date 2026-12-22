@@ -438,7 +438,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // Dragged to reorder: the plans in the order `ranks` keeps.
     let drag = cx.input(false);
     let ranks = cx.input(alloc::vec![1u32, 2, 3, 4]);
-    let ordered = cx.sort_by(plans, move |cx, p: &Plan| cx[ranks].iter().position(|id| *id == p.id));
+    let ordered = cx.sort_by(shown, move |cx, p: &Plan| cx[ranks].iter().position(|id| *id == p.id));
     // A column of controls: a note field and a button in each cell.
     let controls = cx.input(0u8);
     let keep = cx.input(false);

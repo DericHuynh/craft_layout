@@ -16,6 +16,7 @@ pub open spec fn position<I>(links: Seq<(I, bool)>, stop: Option<I>, cursor: Opt
 
 // The adapter supplies a finite sibling chain of distinct IDs. Its last link is
 // either the end of the siblings, or the first child of the next wrapping line.
+#[verifier::prophetic]
 pub open spec fn chain<I, F: Fn(I) -> Option<(Option<I>, bool)>>(
     links: Seq<(I, bool)>, stop: Option<I>, read: F,
 ) -> bool {

@@ -1,7 +1,7 @@
 //! The UI clock and its timers: a backend drives the clock (the headless
 //! harness advances it virtually, so async examples and tests are
 //! deterministic), and [`sleep`] completes when it passes a deadline. The
-//! tasks that await it are craft_reactive's (`rx::Ui::task`).
+//! tasks that await it are craft_planes's (`rx::Ui::task`).
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

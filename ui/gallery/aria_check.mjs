@@ -4,19 +4,15 @@
 // mirror of the same frame. Build the gallery first (`./build.sh`), then
 // `node aria_check.mjs` (Playwright and Chromium installed).
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { openHeadlessGallery } from './headless_fixture.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const port = 8797;
-const server = spawn('node', [fileURLToPath(new URL('serve.mjs', import.meta.url)), String(port)], { stdio: 'ignore' });
-await new Promise((r) => setTimeout(r, 800));
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const settle = (page) => page.evaluate(() => Promise.race([craftSettled(), new Promise((r) => setTimeout(r, 2000))]));
 let failed = 0;
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
-  await page.goto(`http://localhost:${port}/?renderer=2d`);
+  await openHeadlessGallery(page, process.argv[2]);
   await page.waitForFunction(() => typeof window.craftSettled === 'function' && window.craft, null, { timeout: 30000 });
   await settle(page);
   const pages = await page.$$eval('[data-testid^="Page::"], [data-testid^="Story::"]', (els) => els.map((e) => e.getAttribute('data-testid')));
@@ -40,6 +36,5 @@ try {
   }
 } finally {
   await browser.close();
-  server.kill();
 }
 process.exit(failed ? 1 : 0);

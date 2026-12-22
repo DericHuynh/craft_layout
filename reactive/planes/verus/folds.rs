@@ -4,11 +4,11 @@
 //! first: later writes leave it). The sink then takes off what each noted
 //! entry gave before and adds what it gives now.
 //!
-//! Proved: the total after applying the noted entries' differences is the
-//! sum of the entries now, whatever was written how many times, given the
-//! notes' invariant (every entry that differs from the last run is noted,
-//! with its value then; none twice). Counts (`count`, `any`, `all`) are the
-//! same sum over 0 and 1.
+//! The model uses a logical flag for each slot in the note plane. It
+//! derives the first-value and uniqueness invariants from the edits.
+//! Slots contain accepted contributions after stable stages. Both sides
+//! are processed even when equal. The arithmetic here is widened to i128.
+//! See map_folds.rs for checked i64 arithmetic and packed notification work.
 use vstd::prelude::*;
 
 verus! {
@@ -45,17 +45,19 @@ pub proof fn lemma_bounds(v: Seq<Option<i64>>)
     if v.len() > 0 { lemma_bounds(v.drop_last()); }
 }
 
+type Change = (u32, Option<i64>);
+
 /// The sink's run: `noted` lists the entries changed since the last run
 /// (distinct), each with its value then (`before`); every other entry is as
 /// it was. Starting from the last total, the differences give the total of
 /// the entries now.
-pub fn fold_deltas(before: &Vec<Option<i64>>, now: &Vec<Option<i64>>, noted: &Vec<usize>, last: i128) -> (r: i128)
+pub fn fold_deltas(before: &Vec<Option<i64>>, now: &Vec<Option<i64>>, noted: &Vec<Change>, last: i128) -> (r: i128)
     requires
-        before.len() == now.len(), before.len() < 1_000_000,
+        before.len() == now.len(), before.len() <= u32::MAX,
         last == total(before@),
-        forall|q: int| 0 <= q < noted.len() ==> noted[q] < before.len(),
-        forall|p: int, q: int| 0 <= p < q < noted.len() ==> noted[p] != noted[q],
-        forall|s: int| 0 <= s < before.len() && before[s] != now[s] ==> exists|q: int| 0 <= q < noted.len() && noted[q] == s,
+        forall|q: int| 0 <= q < noted.len() ==> noted[q].0 < before.len() && noted[q].1 == before[noted[q].0 as int],
+        forall|p: int, q: int| 0 <= p < q < noted.len() ==> noted[p].0 != noted[q].0,
+        forall|s: int| 0 <= s < before.len() && before[s] != now[s] ==> exists|q: int| 0 <= q < noted.len() && noted[q].0 == s,
     ensures r == total(now@),
 {
     let mut acc = last;
@@ -64,15 +66,16 @@ pub fn fold_deltas(before: &Vec<Option<i64>>, now: &Vec<Option<i64>>, noted: &Ve
     while q < noted.len()
         invariant
             before.len() == now.len(), cur.len() == before.len(), q <= noted.len(),
-            acc == total(cur), before.len() < 1_000_000,
-            forall|j: int| 0 <= j < noted.len() ==> noted[j] < before.len(),
-            forall|p: int, j: int| 0 <= p < j < noted.len() ==> noted[p] != noted[j],
+            acc == total(cur), before.len() <= u32::MAX,
+            forall|j: int| 0 <= j < noted.len() ==> noted[j].0 < before.len() && noted[j].1 == before[noted[j].0 as int],
+            forall|p: int, j: int| 0 <= p < j < noted.len() ==> noted[p].0 != noted[j].0,
             // Applied: the noted entries so far are now's; the rest before's.
-            forall|s: int| 0 <= s < cur.len() && (forall|j: int| 0 <= j < q ==> noted[j] != s) ==> cur[s] == before[s],
-            forall|j: int| 0 <= j < q ==> cur[noted[j] as int] == now[noted[j] as int],
+            forall|s: int| 0 <= s < cur.len() && (forall|j: int| 0 <= j < q ==> noted[j].0 != s) ==> cur[s] == before[s],
+            forall|j: int| 0 <= j < q ==> cur[noted[j].0 as int] == now[noted[j].0 as int],
         decreases noted.len() - q
     {
-        let s = noted[q];
+        let (slot, old) = noted[q];
+        let s = slot as usize;
         // Not applied yet (distinct notes): it holds its value before.
         assert(cur[s as int] == before[s as int]);
         proof {
@@ -80,25 +83,18 @@ pub fn fold_deltas(before: &Vec<Option<i64>>, now: &Vec<Option<i64>>, noted: &Ve
             lemma_bounds(cur);
             lemma_bounds(cur.update(s as int, now@[s as int]));
         }
-        let old_v: i128 = match before[s] { Some(v) => v as i128, None => 0 };
-        let new_v: i128 = match now[s] { Some(v) => v as i128, None => 0 };
-        let ghost next = cur.update(s as int, now@[s as int]);
-        proof {
-            if cur[s as int] == now[s as int] {
-                assert(next =~= cur);
-            }
-        }
-        if cur_is_before(&before, &now, s) {
-            acc = acc - old_v + new_v;
-        }
-        proof { cur = next; }
+        // Direct chains visit both accepted sides, even when equal.
+        // The old contribution is the first value actually saved in deltas.
+        if let Some(x) = old { acc -= x as i128; }
+        if let Some(y) = now[s] { acc += y as i128; }
+        proof { cur = cur.update(s as int, now@[s as int]); }
         q += 1;
     }
     assert(cur =~= now@) by {
         assert forall|s: int| 0 <= s < cur.len() implies cur[s] == now@[s] by {
-            if exists|j: int| 0 <= j < noted.len() && noted[j] == s {
-                let j = choose|j: int| 0 <= j < noted.len() && noted[j] == s;
-                assert(cur[noted[j] as int] == now[noted[j] as int]);
+            if exists|j: int| 0 <= j < noted.len() && noted[j].0 == s {
+                let j = choose|j: int| 0 <= j < noted.len() && noted[j].0 == s;
+                assert(cur[noted[j].0 as int] == now[noted[j].0 as int]);
             } else {
                 assert(cur[s] == before[s]);
             }
@@ -107,16 +103,79 @@ pub fn fold_deltas(before: &Vec<Option<i64>>, now: &Vec<Option<i64>>, noted: &Ve
     acc
 }
 
-/// Whether entry `s` differs between the two (the difference to apply).
-fn cur_is_before(before: &Vec<Option<i64>>, now: &Vec<Option<i64>>, s: usize) -> (r: bool)
-    requires s < before.len(), s < now.len(),
-    ensures r == (before[s as int] != now[s as int]),
+spec fn edited(v: Seq<Option<i64>>, edits: Seq<Change>) -> Seq<Option<i64>>
+    decreases edits.len()
 {
-    match (before[s], now[s]) {
-        (Some(a), Some(b)) => a != b,
-        (None, None) => false,
-        _ => true,
+    if edits.len() == 0 { v } else {
+        let (s,x) = edits.last();
+        edited(v,edits.drop_last()).update(s as int,x)
     }
+}
+
+/// FoldCol::note saves the pre-write value on the first write only.
+/// Any number of subsequent overwrites or delete/reinsert cycles are
+/// covered by that one note. The final run consumes the saved values.
+fn publish(before: &Vec<Option<i64>>, now: &mut Vec<Option<i64>>,
+           edits: &Vec<Change>, last:i128) -> (r:i128)
+    requires before.len() <= u32::MAX, old(now)@ == before@, last == total(before@),
+        forall|i:int| 0 <= i < edits.len() ==> #[trigger] edits[i].0 < before.len(),
+    ensures final(now)@ == edited(before@,edits@), r == total(edited(before@,edits@)),
+{
+    let mut marked = Vec::new();
+    while marked.len() < before.len()
+        invariant marked.len() <= before.len(),
+            forall|i:int| 0 <= i < marked.len() ==> !#[trigger] marked[i],
+        decreases before.len() - marked.len()
+    {
+        marked.push(false);
+    }
+    let mut noted: Vec<Change> = Vec::new();
+    let mut k = 0;
+    while k < edits.len()
+        invariant
+            k <= edits.len(), now.len() == before.len() <= u32::MAX,
+            now@ == edited(before@,edits@.take(k as int)), marked.len() == before.len(),
+            forall|i:int| 0 <= i < edits.len() ==> #[trigger] edits[i].0 < before.len(),
+            forall|j:int| 0 <= j < noted.len() ==> noted[j].0 < before.len()
+                && noted[j].1 == before[noted[j].0 as int],
+            forall|p:int,j:int| 0 <= p < j < noted.len() ==> noted[p].0 != noted[j].0,
+            forall|i:int| 0 <= i < marked.len() && !#[trigger] marked[i] ==> now[i] == before[i],
+            forall|i:int| 0 <= i < marked.len() ==> (#[trigger] marked[i] <==>
+                exists|j:int| 0 <= j < noted.len() && noted[j].0 == i),
+        decreases edits.len() - k
+    {
+        let (slot,x) = edits[k];
+        let s = slot as usize;
+        if !marked[s] {
+            let ghost prev = noted@;
+            noted.push((slot,now[s]));
+            marked.set(s,true);
+            assert forall|i:int| 0 <= i < marked.len() implies (#[trigger] marked[i] <==>
+                exists|j:int| 0 <= j < noted.len() && noted[j].0 == i) by {
+                if exists|j:int| 0 <= j < prev.len() && prev[j].0 == i {
+                    let j = choose|j:int| 0 <= j < prev.len() && prev[j].0 == i;
+                    assert(noted[j].0 == i);
+                }
+                if exists|j:int| 0 <= j < noted.len() && noted[j].0 == i {
+                    let j = choose|j:int| 0 <= j < noted.len() && noted[j].0 == i;
+                    if j < prev.len() { assert(prev[j].0 == i); }
+                }
+                assert(noted[prev.len() as int].0 == slot);
+            }
+        }
+        now.set(s,x);
+        proof {
+            assert(edits@.take(k+1).drop_last() =~= edits@.take(k as int));
+            assert(edits@.take(k+1).last() == (slot,x));
+        }
+        k += 1;
+    }
+    assert(edits@.take(k as int) =~= edits@);
+    assert forall|i:int| 0 <= i < before.len() && before[i] != now[i] implies
+        exists|j:int| 0 <= j < noted.len() && noted[j].0 == i by {
+        assert(marked[i]);
+    }
+    fold_deltas(before,now,&noted,last)
 }
 
 } // verus!

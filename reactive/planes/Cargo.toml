@@ -3,10 +3,9 @@ name = "craft_planes"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Prototype: craft_reactive's model on families, bit planes and typed columns (no node per cell)"
+description = "Reactive graph with typed columns, bit planes and incremental collection folds"
 publish = false
 
-# Its own workspace, beside craft_reactive's.
 [workspace]
 
 [dependencies]
@@ -20,7 +19,27 @@ dioxus-core = { version = "0.7.10", optional = true }
 # `settle`'s threads: a pool kept between levels.
 rayon-core = { version = "1.13", optional = true }
 
+# Native development only. Devtools re-exports the matching Subsecond runtime.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+dioxus-devtools = { version = "=0.7.10", optional = true }
+dioxus-cli-config = { version = "=0.7.10", optional = true }
+# Classify just the edited Rust sources at the native patch boundary.
+syn = { version = "2", features = ["full", "visit"], optional = true }
+proc-macro2 = { version = "1", features = ["span-locations"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+quote = {version = "1", optional = true }
+rustix = { version = "1", features = ["event", "fs"], optional = true }
+libloading = { version = "0.8.9", optional = true }
+sha2 = { version = "0.11", optional = true }
+tempfile = { version = "3", optional = true }
+
 [features]
+# Source-only edit plans. No native library loader or dx client.
+auto-reload = ["std", "dep:syn", "syn/visit-mut", "dep:quote", "dep:proc-macro2", "craft_macros/auto-reload"]
+hot-reload = ["dep:rustix", "dep:libloading", "dep:sha2", "dep:tempfile", "std", "dep:dioxus-devtools", "dep:dioxus-cli-config", "dep:syn", "dep:proc-macro2"]
+# Opt-in dependency reports, change checkpoints and creation sites (no std required).
+diagnostics = []
 # `SharedCx`: a context behind a lock, `Send + Sync`.
 std = ["dep:rayon-core"]
 dioxus = ["std", "dep:dioxus-core"]
@@ -35,7 +54,6 @@ audit = []
 oracle = ["std", "audit"]
 
 [dev-dependencies]
-craft_reactive = { path = ".." }
 # `examples/dioxus_compare.rs`, `examples/dioxus_memory.rs`: Dioxus' own
 # signals and memos, side by side.
 dioxus-signals = "0.7.10"
@@ -60,6 +78,18 @@ required-features = ["std"]
 
 [[test]]
 name = "scatter"
+required-features = ["std"]
+
+[[example]]
+name = "chains"
+required-features = ["std"]
+
+[[example]]
+name = "dag"
+required-features = ["std"]
+
+[[example]]
+name = "effects"
 required-features = ["std"]
 
 [[example]]

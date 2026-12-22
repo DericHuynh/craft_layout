@@ -1277,6 +1277,17 @@ mod sheet {
     use super::*;
 
     #[test]
+    fn the_top_sheet_opens_above_the_workspace_and_restores_focus() {
+        play(Story::Sheet, vec![
+            s("click:Top", "Choose the top edge").check(C::selected("Top")),
+            s("click:@Show cart", "Open the cart from the top")
+                .check(C::aria("dialog \"Your cart\"")).check(C::near("@Your cart", Side::Top)),
+            s("key:Escape", "Dismiss the cart and return to its trigger")
+                .check(C::hides("@Your cart")).check(C::focused("@Show cart")),
+        ]);
+    }
+
+    #[test]
     fn an_outward_swipe_dismisses_a_sheet_and_restores_its_trigger() {
         play(Story::Sheet, vec![
             s("click:@Show cart", "Open the sheet with its trigger").check(C::aria("dialog \"Your cart\"")),
@@ -1291,7 +1302,10 @@ mod sheet {
     fn a_controlled_sheet_without_a_trigger_reports_a_swipe_before_the_app_closes_it() {
         play(Story::Sheet, vec![
             s("click:Controlled without trigger", "Mount a standalone sheet already open")
-                .check(C::aria("dialog \"Your cart\"")),
+                .check(C::aria("dialog \"Your cart\"")).check(C::flagged("focus-order", false))
+                .check(C::focused("@Apply requested close")),
+            s("key:Tab", "Tab wraps from the action to the header").check(C::focused("@Close")),
+            s("key:Tab", "Tab follows reading order into the body").check(C::focused("@Apply requested close")),
             s("touch-drag:@Your cart:220,0", "The swipe sends a close request to the app")
                 .check(C::aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 1")),
             s("click:@Apply requested close", "The app closes the sheet")

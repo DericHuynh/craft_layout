@@ -72,10 +72,10 @@ fn focus() {
     }
     // A modal that opened takes focus: its first focusable element (a Tab
     // stop, unless it has none), else itself.
-    if let Some((modal, visible)) = graph::with(|graph| graph.focus.modal_focus.take()).flatten() {
+    if let Some((modal, visible, initial)) = graph::with(|graph| graph.focus.modal_focus.take()).flatten() {
         let target = graph::with(|graph| {
             if graph.focus.focused.is_some_and(|f| graph.focus_exposed(f) && graph.scope_contains(modal, f)) { None }
-            else if graph.focus_exposed(modal) { Some(graph.entry_focus(modal).unwrap_or(modal)) } else { None }
+            else if graph.focus_exposed(modal) { Some(graph.initial_focus(modal, initial).unwrap_or(modal)) } else { None }
         }).flatten();
         if let Some(target) = target { crate::events::focus_with(Some(target), visible); }
     }
@@ -88,6 +88,8 @@ fn reactive(polls_left: &mut usize) -> bool {
     // A new window theme: static styles that read tokens resolve again.
     crate::graph::with(|graph| graph.restyle_themed());
     crate::rx::tick();
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    graph::with(|graph| graph.refresh_code());
     let delivered = crate::rx::poll(polls_left) | pulled;
     // And a subtree theme a rule changed in this pass.
     crate::graph::with(|graph| graph.restyle_themed());

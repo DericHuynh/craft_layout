@@ -96,7 +96,13 @@ pub(super) fn framed_bounds(rect: &XyRect, frame: (i32, i32)) -> Bounds {
         return Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), width, height);
     }
     let scale = FRAME_SCALE.with(core::cell::Cell::get);
-    let at = |v: Lu, f: i32| ((device_f64(v, scale) - f64::from(f)) / f64::from(scale)) as f32;
+    let at = |v: Lu, f: i32| {
+        // Use the same whole-pixel tolerance as corner_of and split_px.
+        // A snapped edge can round-trip through layout units just below
+        // zero. Flooring that residual adds a pixel to the clip alone.
+        let rest = device_f64(v, scale) - f64::from(f);
+        if rest.abs() < 1.0 / 1024.0 { 0.0 } else { (rest / f64::from(scale)) as f32 }
+    };
     Bounds::new(at(rect.x[0], frame.0), at(rect.y[0], frame.1), width, height)
 }
 

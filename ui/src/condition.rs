@@ -57,22 +57,37 @@ pub(crate) enum Expr {
     Not(Rc<Expr>),
 }
 
-impl Expr {
-    /// Its terms, each once.
-    pub(crate) fn terms(&self, out: &mut Vec<Kind>) {
-        match self {
-            Expr::Term(kind) => out.push(*kind),
-            Expr::And(pair) | Expr::Or(pair) => { pair.0.terms(out); pair.1.terms(out); }
-            Expr::Not(inner) => inner.terms(out),
-        }
-    }
-}
-
 impl Condition {
     fn term(kind: Kind) -> Condition { Condition(Expr::Term(kind)) }
+}
 
-    /// Its terms.
-    pub(crate) fn terms(&self) -> Vec<Kind> { let mut out = Vec::new(); self.0.terms(&mut out); out }
+/// The inputs to a set of conditions. Compute these once at mount (once
+/// per template for lists), without collecting the leaves of every term.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct ConditionReads {
+    pub state: bool,
+    pub has: bool,
+    pub window: bool,
+    pub graph: bool,
+}
+
+impl ConditionReads {
+    pub(crate) fn of(tests: &[Condition]) -> Self {
+        let mut reads = Self::default();
+        for test in tests { reads.include(&test.0); }
+        reads
+    }
+
+    fn include(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Term(Kind::Own(_)) => self.state = true,
+            Expr::Term(Kind::Has(_)) => { self.has = true; self.state = true; }
+            Expr::Term(Kind::WindowBelow(_)) => self.window = true,
+            Expr::Term(_) => self.graph = true,
+            Expr::And(pair) | Expr::Or(pair) => { self.include(&pair.0); self.include(&pair.1); }
+            Expr::Not(inner) => self.include(inner),
+        }
+    }
 }
 
 impl<R: Into<Condition>> core::ops::BitAnd<R> for Condition {
@@ -121,6 +136,8 @@ pub(crate) enum Kind {
     Has(u32),
     /// A preference is on.
     Pref(NameId),
+    /// A breakpoint in window coordinates, independent of the parent container.
+    WindowBelow(f32),
     /// A layout fact holds (`Fact`).
     Fact(Fact),
     /// The nearest container (named, or any) is narrower, or at least as
@@ -193,16 +210,10 @@ impl State {
 }
 
 impl Condition {
-    /// Whether it reads only its own element's state: it can change only
-    /// when that element's state does.
-    pub(crate) fn own_only(&self) -> bool {
-        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_)))
-    }
-
-    /// Whether it reads only its own element's state word (its states and
-    /// its `has` bits): it can change only when that word does.
-    pub(crate) fn local(&self) -> bool {
-        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::Has(_)))
+    /// While the window is narrower than `width` in logical pixels.
+    /// Combine with `!` for the inclusive upper range.
+    pub fn window_below(width: f32) -> Condition {
+        Condition::term(Kind::WindowBelow(width))
     }
 
     /// A preference is on (`env::set(env::Pref(key), on)`).
@@ -254,6 +265,7 @@ impl Kind {
             Kind::Has(bit) => (own >> 32) as u32 & bit != 0,
             Kind::Group(name, bit) => { note(Read::Chain(slot(el))); state_of(graph::with(|graph| graph.group_of(el, name)).flatten()) as u32 & bit != 0 }
             Kind::Peer(name, bit) => { note(Read::Peers(slot(el))); state_of(graph::with(|graph| graph.peer_of(el, name)).flatten()) as u32 & bit != 0 }
+            Kind::WindowBelow(width) => graph::window_size().x < width,
             Kind::Fact(fact) => {
                 note(Read::Chain(slot(el)));
                 note(Read::Subtree(slot(el)));
@@ -289,6 +301,7 @@ impl Kind {
             Kind::Group(name, bit) => alloc::format!("group {} {}", crate::name::name_text(name), state_name(bit)),
             Kind::Peer(name, bit) => alloc::format!("peer {} {}", crate::name::name_text(name), state_name(bit)),
             Kind::Pref(name) => alloc::format!("pref {}", crate::name::name_text(name)),
+            Kind::WindowBelow(width) => alloc::format!("window width < {width}"),
             Kind::Fact(fact) => alloc::format!("fact {fact:?}"),
             Kind::Container { name, horizontal, below, px } => alloc::format!(
                 "container {} {} {} {px}",

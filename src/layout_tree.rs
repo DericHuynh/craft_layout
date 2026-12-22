@@ -821,7 +821,7 @@ impl<T> LayoutTree<T> {
     }
 
     fn insert_context(&mut self, value: T) -> Result<DefaultKey, TreeError> {
-        insert_optional_entry(&mut self.contexts, value)
+        insert_optional_entry(&mut self.contexts, value).map_err(|(error, _)| error)
     }
 
     fn add_node_inner(&mut self, parent: &NodeId, params: LayoutParams, context: Option<T>) -> Result<ChildId, TreeError> {
@@ -829,7 +829,8 @@ impl<T> LayoutTree<T> {
         let parent = parent.key();
         let id = self.next_incarnation;
         let next = next_incarnation(self.nodes.len(), id).ok_or(TreeError::Capacity)?;
-        let (i, _) = insert_record(&mut self.nodes, &mut self.contexts, LayoutNode::new(params, id), context)?;
+        let (i, _) = insert_record(&mut self.nodes, &mut self.contexts, LayoutNode::new(params, id), context)
+            .map_err(|(error, _, _)| error)?;
         self.next_incarnation = next;
         #[cfg(feature = "batch-pilot")]
         let batch_was_clean = self.batch.first().is_some_and(batch::State::can_record_tail);

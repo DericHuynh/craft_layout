@@ -121,3 +121,45 @@ fn a_root_grown_by_a_child_gives_its_fills_their_room() {
     assert_eq!(incremental, [tree.size_of(row), tree.size_of(inner)]);
     assert_eq!(incremental[1][0], 2 * PX);
 }
+
+#[test]
+fn nested_visibility_batches_keep_mixed_fill_shares_equal_to_a_fresh_solve() {
+    let window = [520 * PX, 720 * PX];
+    let (mut tree, root) = Tree::new(Stack { frame: Frame { size: [Size::Fill; 2], ..Frame::DEFAULT }, ..Stack::DEFAULT });
+    let group = |hidden| Stack { frame: Frame { hidden, ..Frame::DEFAULT }, ..Stack::DEFAULT };
+    let row = |hidden| Stack { axis: 0, gap: 5 * PX, ..group(hidden) };
+    let sidebar = tree.add(root, None, group(false)).unwrap();
+    let mut rows = Vec::new();
+    for _ in 0..24 {
+        let entry = tree.add(sidebar, None, row(false)).unwrap();
+        rows.push(entry);
+        for size in [Size::Px(30 * PX), Size::Fill, Size::Px(10 * PX), Size::Fill] {
+            let frame = Frame { size: [size, Size::Px(24 * PX)], ..Frame::DEFAULT };
+            tree.add(entry, None, Leaf { frame, content: None }).unwrap();
+        }
+    }
+    let snapshot = |tree: &Tree| {
+        let mut rects = Vec::new();
+        tree.walk(|node, rect| rects.push((node.slot(), rect)));
+        rects
+    };
+    tree.solve(window);
+    let shown = snapshot(&tree);
+    for hidden in [true, false, true, false] {
+        // Several roots overlap, and the same root changes twice before
+        // the solve. The final visible children must receive equal shares.
+        assert!(tree.set(sidebar, group(hidden)));
+        for &entry in &rows {
+            assert!(tree.set(entry, row(hidden)));
+            assert!(tree.set(entry, row(!hidden)));
+            assert!(tree.set(entry, row(hidden)));
+        }
+        let mut changed = Vec::new();
+        tree.solve_changes(window, &mut changed);
+        assert!(changed.windows(2).all(|pair| pair[0] < pair[1]));
+        let actual = snapshot(&tree);
+        if !hidden { assert_eq!(actual, shown); }
+        tree.solve_from_scratch(window);
+        assert_eq!(actual, snapshot(&tree));
+    }
+}

@@ -200,3 +200,16 @@ fn a_disabled_combobox_takes_no_input() {
     let _ = Unmatched::default();
 }
 
+#[test]
+fn typing_after_escape_highlights_the_match_even_when_results_are_unchanged() {
+    let mut app = app(|c| c);
+    app.click(Ids::Box);
+    app.type_text("b");
+    assert_eq!(highlighted(&app).as_deref(), Some("Banana"));
+    app.press(Key::Escape);
+    app.type_text("a");
+    assert_eq!(options(&app), ["Banana"]);
+    assert_eq!(highlighted(&app).as_deref(), Some("Banana"));
+    app.press(Key::Enter);
+    assert_eq!(app.text(Ids::State), "Some(Banana)");
+}

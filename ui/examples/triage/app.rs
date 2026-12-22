@@ -1,12 +1,12 @@
 //! Triage: an issue tracker, written as an app is written, that uses every
-//! feature of craft_ui and craft_reactive where an app would. Where
+//! feature of craft_ui and craft_planes where an app would. Where
 //! `tour.rs` lists features, this shows them in their place: each
 //! component is the one a tracker would reach for there.
 //!
 //! The app alone, shared by `main.rs` (which drives it headless through a
 //! working session: `cargo run --example triage` from `ui/`) and by the
-//! browser build (`wasm-demo`, `APP=triage ./build.sh`). It is `no_std`
-//! with `alloc`, as craft_ui is, so it builds for both.
+//! WebGPU browser build (`wasm-demo`, `APP=triage ./build.sh`). The shared
+//! app code only requires `alloc`. The browser renderer uses `std`.
 //!
 //! | Part | What it is | Features |
 //! |---|---|---|

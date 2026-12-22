@@ -2,7 +2,7 @@
 //! feature of phase F (gradients of each kind, per-side border colors,
 //! outer and inset shadows, outlines with offsets, transforms, clips and a
 //! translucent group), drawn by the GPU renderer and by the 2D canvas
-//! renderer (`web/craft-canvas.js` in headless Chromium, driven over CDP).
+//! renderer (`web/craft-headless.js` in headless Chromium, driven over CDP).
 //! The two must agree, within antialiasing and blur differences.
 //!
 //! Needs a GPU adapter and `chromium` on the path; it says so and passes
@@ -65,16 +65,16 @@ fn scene() {
         )
 }
 
-/// The frame drawn by `craft-canvas.js` in Chromium: RGBA rows.
+/// The frame drawn by `craft-headless.js` in Chromium: RGBA rows.
 fn canvas_pixels(words: &[u32]) -> Option<Vec<u8>> {
     // A tiny server for the page, the renderer and the frame.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
     let port = listener.local_addr().ok()?.port();
-    let renderer = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../web/craft-canvas.js")).ok()?;
+    let renderer = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../web/craft-headless.js")).ok()?;
     let frame: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let page = format!(
         "<!doctype html><canvas id=c width={W} height={H}></canvas><script type=module>\
-         import {{ drawFrame }} from './craft-canvas.js';\
+         import {{ drawFrame }} from './craft-headless.js';\
          const words = new Uint32Array(await (await fetch('/frame.bin')).arrayBuffer());\
          const c = document.getElementById('c').getContext('2d');\
          drawFrame(words, c, {{ width: {W}, height: {H}, dpr: 1, glyphPath: () => new Path2D(), iconPath: () => new Path2D() }});\
@@ -87,7 +87,7 @@ fn canvas_pixels(words: &[u32]) -> Option<Vec<u8>> {
             let n = stream.read(&mut request).unwrap_or(0);
             let path = String::from_utf8_lossy(&request[..n]).split_whitespace().nth(1).unwrap_or("/").to_string();
             let (kind, body): (&str, &[u8]) = match path.as_str() {
-                "/craft-canvas.js" => ("text/javascript", &renderer),
+                "/craft-headless.js" => ("text/javascript", &renderer),
                 "/frame.bin" => ("application/octet-stream", &frame),
                 _ => ("text/html", page.as_bytes()),
             };

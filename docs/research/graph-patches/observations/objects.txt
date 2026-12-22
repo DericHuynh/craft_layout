@@ -1,0 +1,6 @@
+original and final cache including all 4 edits: 256 cached objects 722755840 bytes
+libcraft_ui_gallery-patch-1797904798430.so CLI elapsed s 41.64 time until .so last write s 37.2 remaining s 4.44 objects still present from this edit 0 size 0
+libcraft_ui_gallery-patch-1797904845562.so CLI elapsed s 43.728 time until .so last write s 39.956 remaining s 3.772 objects still present from this edit 0 size 0
+libcraft_ui_gallery-patch-1797904894210.so CLI elapsed s 38.09 time until .so last write s 35.219 remaining s 2.871 objects still present from this edit 0 size 0
+libcraft_ui_gallery-patch-1797904937270.so CLI elapsed s 38.645 time until .so last write s 35.495 remaining s 3.15 objects still present from this edit 23 size 7197952
+  first-last final object written s 27.495 27.927

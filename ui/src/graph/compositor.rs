@@ -13,11 +13,11 @@
 //! the renderer keeps it in a texture of its own and each frame composites
 //! the root and the layers, in order, within `Frame::composite`.
 //!
-//! A layer's space is the canvas's with the scroll offsets of composited
-//! containers around it (and a scroll layer's own) at zero and no clips
-//! around it: the same segments, placed without those shifts. Its damage,
-//! occlusion and passes come from the same walks as the canvas's, scoped to
-//! it (`frame::WalkScope`).
+//! Scroll layers start at their container's layout frame. Their screen
+//! translation (including ancestor layers and scroll) is applied when
+//! compositing. The layout origin still determines descendant offsets.
+//! Damage, occlusion and passes use the canvas walks scoped to the layer
+//! (`frame::WalkScope`).
 //!
 //! Composited scrolling is exact: a frame equals the flat frame pixel for
 //! pixel, because a container composites only when that holds (see
@@ -265,6 +265,9 @@ impl Layer {
     fn footprint(&self) -> IRect {
         match &self.kind {
             LayerKind::Scroll(_) => self.clip,
+            // Overlap layers have no style transform. Their offset moves
+            // the retained backing from its anchor to its layout position.
+            LayerKind::Effect(effect) if effect.overlap => damage::intersection(&self.to_canvas(&effect.bounds), &self.clip),
             LayerKind::Effect(effect) => damage::intersection(&damage::union(&effect.bounds, &self.to_canvas(&effect.bounds)), &self.clip),
         }
     }
@@ -319,6 +322,8 @@ struct Shown {
     clip: IRect,
     alpha: f32,
     transform: Option<LayerTransform>,
+    // A solid has no tile damage to signal a color or bounds change.
+    solid: Option<(Rgba, IRect)>,
     /// Where it showed on the canvas.
     at: IRect,
 }

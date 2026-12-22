@@ -21,8 +21,8 @@ use craft_ui::prelude::{Bounds, Key};
 use craft_ui::web::WebApp;
 use craft_ui_gallery::{Story, app as gallery};
 
-/// The gallery at `width`, its clock at `now`.
-struct Page { app: WebApp, now: f64, width: f32 }
+/// The gallery and its simulated clock.
+struct Page { app: WebApp, now: f64 }
 
 impl Page {
     fn new(width: f32, dark: bool) -> Page {
@@ -30,7 +30,7 @@ impl Page {
         app.frame(0.0);
         // The gallery opens dark.
         if !dark { app.harness().click("#Ids::Theme"); }
-        Page { app, now: 0.0, width }
+        Page { app, now: 0.0 }
     }
 
     /// Lets `ms` pass, with a frame after.
@@ -165,11 +165,28 @@ fn arg_of(n: &A11yNode, nodes: &[A11yNode]) -> Option<String> {
 /// or, for an option pill, clicks its words.
 fn exercised(story: Story, n: &A11yNode, nodes: &[A11yNode]) -> bool {
     let arg = arg_of(n, nodes).map(|a| format!("#{a}"));
-    craft_ui_gallery::explorer::of(story).iter().filter(|t| t.is_case()).any(|t| {
-        // A pill is used when its words are clicked; any other control,
-        // when its id is named (`"click:#Arg::Combo"`, `"drag:#Arg::Value"`).
-        if n.role == Role::Tab { !n.name.is_empty() && t.source.contains(&format!("\"click:{}\"", n.name)) }
-        else { arg.as_ref().is_some_and(|a| names(t.source, a)) }
+    let linked = craft_ui_gallery::explorer::of(story);
+    let cases = linked.iter().copied().filter(|t| t.is_case());
+    if n.role != Role::Tab {
+        return arg.is_some_and(|arg| cases.clone().any(|t| names(t.source, &arg)));
+    }
+    if n.name.is_empty() { return false; }
+    let clicks = [format!("click:{}", n.name), format!("click:@{}", n.name)];
+    let literals = clicks.each_ref().map(|click| format!("{click:?}"));
+    let mentions = |t: &craft_ui_gallery::tests::Test| literals.iter().any(|target| t.source.contains(target));
+    if cases.clone().any(mentions) { return true; }
+
+    // A supplementary module can open this story explicitly. A shared
+    // helper can also supply a step missing from the test function's
+    // source. In either case require a successful replay and an actual
+    // click on the exact target. A check or a comment cannot satisfy it.
+    let play = format!("play(Story::{story:?},");
+    let supplementary = craft_ui_gallery::tests::all().iter().filter(|t| {
+        t.is_case() && t.source.contains(&play) && mentions(t)
+    });
+    supplementary.chain(cases).any(|case| {
+        let replay = case.run();
+        replay.passed() && replay.actions().any(|(step, _)| clicks.contains(&step.name))
     })
 }
 

@@ -4,6 +4,10 @@
 //! that disagrees lowers the higher to the lower, until none does. A cell
 //! commits when it is not in flight and no cell of its label is.
 //!
+//! Exactness matters for liveness too. Merging every cell into one group
+//! would satisfy pair agreement but block unrelated answers. The spec
+//! below uses arbitrary graph cuts, independent of the labels and loop.
+//!
 //! Verified as shipped (`verus/shipped.rs`): two cells that meet get the
 //! same decision (answers read together reveal together: an effect over
 //! both never sees a mix), and so, step by step, do cells joined by a
@@ -16,6 +20,72 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+/// Enumerate the overlap relation exactly once per unordered pair. The
+/// callback in commit_ready tests downstream set intersection. Its contract
+/// has to hold only at valid distinct indices, in increasing index order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(pairs =>
+    requires forall|i: usize, j: usize| i < j < n ==> #[trigger] overlap.requires((i, j)),
+    ensures
+        pairs@.no_duplicates(),
+        forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < pairs[k].1 < n,
+        forall|i: usize, j: usize| i < j < n ==>
+            overlap.ensures((i, j), #[trigger] pairs@.contains((i, j))),
+))]
+pub(crate) fn meetings<F: Fn(usize, usize) -> bool>(n: usize, overlap: F) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n, pairs@.no_duplicates(),
+            forall|a: usize, b: usize| a < b < n ==> #[trigger] overlap.requires((a, b)),
+            forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < pairs[k].1 < n && pairs[k].0 < i,
+            forall|a: usize, b: usize| a < i && a < b < n ==>
+                overlap.ensures((a, b), #[trigger] pairs@.contains((a, b))),
+        decreases n - i,
+    ))]
+    while i < n {
+        let mut j = i + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < j <= n, pairs@.no_duplicates(),
+                forall|a: usize, b: usize| a < b < n ==> #[trigger] overlap.requires((a, b)),
+                forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < pairs[k].1 < n
+                    && (pairs[k].0 < i || (pairs[k].0 == i && pairs[k].1 < j)),
+                forall|a: usize, b: usize| a < b < n && (a < i || (a == i && b < j)) ==>
+                    overlap.ensures((a, b), #[trigger] pairs@.contains((a, b))),
+            decreases n - j,
+        ))]
+        while j < n {
+            #[cfg(verus_keep_ghost)]
+            proof_decl! { let ghost before = pairs@; }
+            let hit = overlap(i, j);
+            if hit { pairs.push((i, j)); }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if hit { lemma_push_membership(before, (i, j)); }
+                assert(!before.contains((i, j))) by {
+                    if before.contains((i, j)) {
+                        let k = choose|k: int| 0 <= k < before.len() && before[k] == (i, j);
+                        assert(before[k].0 < i || before[k].1 < j);
+                    }
+                }
+                assert forall|a: usize, b: usize| a < b < n && (a < i || (a == i && b <= j)) implies
+                    overlap.ensures((a, b), #[trigger] pairs@.contains((a, b))) by {
+                    if (a, b) == (i, j) {
+                        assert(pairs@.contains((i, j)) == hit);
+                    } else {
+                        assert(pairs@.contains((a, b)) == before.contains((a, b)));
+                    }
+                }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    pairs
+}
+
 /// Whether each of `n` cells commits, `pairs` the cells that meet,
 /// `flight` those with a fetch in flight.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -23,6 +93,7 @@ use vstd::prelude::*;
     requires flight.len() == n, forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < n && pairs[k].1 < n,
     ensures
         r.len() == n,
+        forall|i: int| 0 <= i < n ==> (#[trigger] r[i] <==> !blocked(pairs@, flight@, i)),
         forall|k: int| 0 <= k < pairs.len() ==> #[trigger] r[pairs[k].0 as int] == r[pairs[k].1 as int],
         forall|i: int| 0 <= i < n && #[trigger] r[i] ==> !flight[i],
         forall|k: int| 0 <= k < pairs.len() && #[trigger] flight[pairs[k].0 as int] ==> !r[pairs[k].1 as int],
@@ -57,6 +128,9 @@ pub(crate) fn commits(n: usize, pairs: &Vec<(usize, usize)>, flight: &Vec<bool>)
     }
     #[cfg(verus_keep_ghost)]
     proof! {
+        assert forall|i: int| 0 <= i < n implies (#[trigger] r[i] <==> !blocked(pairs@, flight@, i)) by {
+            lemma_busy_exact(label@, pairs@, flight@, i);
+        }
         assert forall|k: int| 0 <= k < pairs.len() implies #[trigger] r[pairs[k].0 as int] == r[pairs[k].1 as int] by {
             lemma_reveal_together(label@, pairs@, flight@, pairs[k].0 as int, pairs[k].1 as int);
         }
@@ -75,23 +149,28 @@ pub(crate) fn commits(n: usize, pairs: &Vec<(usize, usize)>, flight: &Vec<bool>)
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(label =>
     requires forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < n && pairs[k].1 < n,
-    ensures label.len() == n, settled(label@, pairs@),
+    ensures label.len() == n, settled(label@, pairs@), local(label@, pairs@),
+        forall|a: int, b: int| 0 <= a < n && 0 <= b < n ==>
+            (#[trigger] connected(pairs@, a, b) <==> label[a] == label[b]),
 ))]
 fn group(n: usize, pairs: &Vec<(usize, usize)>) -> Vec<usize> {
     let mut label: Vec<usize> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant label.len() == i, i <= n,
+            forall|j: int| 0 <= j < i ==> #[trigger] label[j] == j,
         decreases n - i,
     ))]
     while i < n {
         label.push(i);
         i += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(local(label@, pairs@)); }
     let mut changed = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            label.len() == n,
+            label.len() == n, local(label@, pairs@),
             forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < n && pairs[k].1 < n,
             !changed ==> settled(label@, pairs@),
         decreases weight(label@) + if changed { 1int } else { 0 },
@@ -105,7 +184,7 @@ fn group(n: usize, pairs: &Vec<(usize, usize)>) -> Vec<usize> {
         let mut k = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                label.len() == n, k <= pairs.len(),
+                label.len() == n, local(label@, pairs@), k <= pairs.len(),
                 forall|q: int| 0 <= q < pairs.len() ==> #[trigger] pairs[q].0 < n && pairs[q].1 < n,
                 !changed ==> weight(label@) == start,
                 changed ==> weight(label@) < start,
@@ -116,13 +195,19 @@ fn group(n: usize, pairs: &Vec<(usize, usize)>) -> Vec<usize> {
             let (a, b) = pairs[k];
             if label[a] < label[b] {
                 #[cfg(verus_keep_ghost)]
-                proof! { lemma_weight_lower(label@, b as int, label[a as int]); }
+                proof! {
+                    lemma_weight_lower(label@, b as int, label[a as int]);
+                    lemma_copy_neighbor(label@, pairs@, k as int, a as int, b as int);
+                }
                 let v = label[a];
                 label[b] = v;
                 changed = true;
             } else if label[b] < label[a] {
                 #[cfg(verus_keep_ghost)]
-                proof! { lemma_weight_lower(label@, a as int, label[b as int]); }
+                proof! {
+                    lemma_weight_lower(label@, a as int, label[b as int]);
+                    lemma_copy_neighbor(label@, pairs@, k as int, b as int, a as int);
+                }
                 let v = label[b];
                 label[a] = v;
                 changed = true;
@@ -132,11 +217,44 @@ fn group(n: usize, pairs: &Vec<(usize, usize)>) -> Vec<usize> {
         #[cfg(verus_keep_ghost)]
         proof! { lemma_weight_nonneg(label@); }
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall|a: int, b: int| 0 <= a < n && 0 <= b < n implies
+            (#[trigger] connected(pairs@, a, b) <==> label[a] == label[b]) by {
+            lemma_component(label@, pairs@, a, b);
+        }
+    }
     label
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
+
+proof fn lemma_push_membership<T>(s: Seq<T>, v: T)
+    ensures
+        s.no_duplicates() && !s.contains(v) ==> s.push(v).no_duplicates(),
+        forall|x: T| #[trigger] s.push(v).contains(x) == (x == v || s.contains(x)),
+{
+    let appended = s.push(v);
+    if s.no_duplicates() && !s.contains(v) {
+        assert forall|j: int, k: int| 0 <= j < appended.len() && 0 <= k < appended.len() && j != k
+            implies appended[j] != appended[k] by {
+            if j == s.len() { assert(s.contains(s[k])); }
+            if k == s.len() { assert(s.contains(s[j])); }
+        }
+    }
+    assert forall|x: T| #[trigger] appended.contains(x) == (x == v || s.contains(x)) by {
+        if appended.contains(x) {
+            let j = choose|j: int| 0 <= j < appended.len() && appended[j] == x;
+            if j < s.len() { assert(s[j] == x); }
+        }
+        if s.contains(x) {
+            let j = choose|j: int| 0 <= j < s.len() && s[j] == x;
+            assert(appended[j] == x);
+        }
+        assert(appended[s.len() as int] == v);
+    }
+}
 
 /// Cells `a` and `b` meet: the pairs given.
 pub open spec fn meets(pairs: Seq<(usize, usize)>, a: int, b: int) -> bool {
@@ -151,6 +269,84 @@ pub open spec fn settled(label: Seq<usize>, pairs: Seq<(usize, usize)>) -> bool 
 /// A cell's group is busy: some cell with its label is in flight.
 pub open spec fn busy(label: Seq<usize>, flight: Seq<bool>, a: int) -> bool {
     exists|f: int| 0 <= f < label.len() && flight[f] && label[f] == label[a]
+}
+
+/// No edge crosses the boundary of this set. Vertices are mathematical
+/// integers. Isolated vertices count as their own connected components.
+pub open spec fn closed(pairs: Seq<(usize, usize)>, side: ISet<int>) -> bool {
+    forall|k: int| 0 <= k < pairs.len() ==>
+        side.contains(#[trigger] pairs[k].0 as int) == side.contains(pairs[k].1 as int)
+}
+
+/// Undirected connectivity via cuts. verus/holds.rs proves this is equivalent
+/// to existence of a finite walk along the input edges in either direction.
+pub open spec fn connected(pairs: Seq<(usize, usize)>, a: int, b: int) -> bool {
+    forall|side: ISet<int>| #[trigger] closed(pairs, side) ==> side.contains(a) == side.contains(b)
+}
+
+pub open spec fn blocked(pairs: Seq<(usize, usize)>, flight: Seq<bool>, a: int) -> bool {
+    exists|b: int| 0 <= b < flight.len() && flight[b] && connected(pairs, a, b)
+}
+
+/// Every provisional label names a vertex in the same component. Even
+/// before convergence, no assignment can merge disconnected components.
+pub open spec fn local(label: Seq<usize>, pairs: Seq<(usize, usize)>) -> bool {
+    forall|i: int| 0 <= i < label.len() ==> connected(pairs, i, #[trigger] label[i] as int)
+}
+
+proof fn lemma_copy_neighbor(label: Seq<usize>, pairs: Seq<(usize, usize)>, k: int, src: int, dst: int)
+    requires
+        local(label, pairs), 0 <= k < pairs.len(),
+        0 <= src < label.len(), 0 <= dst < label.len(),
+        (pairs[k].0 == src && pairs[k].1 == dst) || (pairs[k].1 == src && pairs[k].0 == dst),
+    ensures local(label.update(dst, label[src]), pairs),
+{
+    assert(connected(pairs, src, label[src] as int));
+    assert forall|side: ISet<int>| #[trigger] closed(pairs, side) implies
+        side.contains(dst) == side.contains(label[src] as int) by {
+        assert(side.contains(dst) == side.contains(src));
+    }
+    let next = label.update(dst, label[src]);
+    assert forall|i: int| 0 <= i < next.len() implies connected(pairs, i, #[trigger] next[i] as int) by {
+        if i != dst { assert(next[i] == label[i]); }
+    }
+}
+
+proof fn lemma_component(label: Seq<usize>, pairs: Seq<(usize, usize)>, a: int, b: int)
+    requires
+        settled(label, pairs), local(label, pairs),
+        0 <= a < label.len(), 0 <= b < label.len(),
+        forall|k: int| 0 <= k < pairs.len() ==> #[trigger] pairs[k].0 < label.len() && pairs[k].1 < label.len(),
+    ensures connected(pairs, a, b) <==> label[a] == label[b],
+{
+    if label[a] == label[b] {
+        assert(connected(pairs, a, label[a] as int));
+        assert(connected(pairs, b, label[b] as int));
+        assert forall|side: ISet<int>| #[trigger] closed(pairs, side) implies
+            side.contains(a) == side.contains(b) by { }
+    } else {
+        // The settled class itself witnesses a separating cut.
+        let side = ISet::new(|i: int| 0 <= i < label.len() && label[i] == label[a]);
+        assert(closed(pairs, side));
+        assert(side.contains(a) && !side.contains(b));
+    }
+}
+
+proof fn lemma_busy_exact(label: Seq<usize>, pairs: Seq<(usize, usize)>, flight: Seq<bool>, i: int)
+    requires
+        label.len() == flight.len(), 0 <= i < label.len(),
+        forall|a: int, b: int| 0 <= a < label.len() && 0 <= b < label.len() ==>
+            (#[trigger] connected(pairs, a, b) <==> label[a] == label[b]),
+    ensures busy(label, flight, i) == blocked(pairs, flight, i),
+{
+    if busy(label, flight, i) {
+        let f = choose|f: int| 0 <= f < label.len() && flight[f] && label[f] == label[i];
+        assert(connected(pairs, i, f));
+    }
+    if blocked(pairs, flight, i) {
+        let f = choose|f: int| 0 <= f < flight.len() && flight[f] && connected(pairs, i, f);
+        assert(label[i] == label[f]);
+    }
 }
 
 /// The sum of the labels (each lowering takes it down).

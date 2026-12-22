@@ -1,0 +1,42 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+pass,variant,build_ms,library_bytes
+0,done,139.648,412408
+1,open,69.162,412408
+2,done,71.881,412408
+3,open,80.802,412408
+4,done,83.534,412408
+5,open,66.407,412408
+6,done,76.122,412408
+7,open,72.713,412408
+8,done,101.799,412408
+9,open,89.053,412408
+10,done,88.937,412408
+11,open,95.397,412408
+12,done,80.911,412408
+13,open,65.807,412408
+14,done,63.883,412408
+15,open,58.982,412408
+16,done,63.153,412408
+17,open,72.762,412408
+18,done,67.198,412408
+19,open,69.344,412408
+20,done,135.786,412408
+21,open,107.572,412408
+22,done,74.124,412408
+23,open,72.064,412408
+24,done,78.037,412408
+25,open,86.331,412408
+26,done,87.600,412408
+27,open,66.777,412408
+28,done,64.802,412408
+29,open,78.181,412408
+30,done,72.379,412408
+warm n=30 median_ms=73.443 p95_ms=107.572
+C ABI and scalar oracle passed in all 31 fresh processes

@@ -2,7 +2,7 @@
 use super::*;
 use alloc::{rc::Rc, sync::Arc};
 use core::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     future::Future,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -80,19 +80,69 @@ impl Drop for CancelGuard {
     }
 }
 
-type Writes<'a, C> = Vec<Box<dyn FnOnce(&mut C) + 'a>>;
+// A transaction already shares its journal or snapshot with the callback.
+// Only allocate a thread-safe cancellation signal if a worker needs one.
+pub(crate) struct Pending<T> {
+    pub(crate) value: T,
+    token: OnceCell<Cancellation>,
+}
+
+impl<T> Pending<T> {
+    pub(crate) fn cancellation(&self) -> Cancellation {
+        self.token.get_or_init(Cancellation::default).clone()
+    }
+}
+
+pub(crate) struct PendingGuard<T, D: FnOnce(&T)>(Option<(Rc<Pending<T>>, D)>);
+
+impl<T, D: FnOnce(&T)> PendingGuard<T, D> {
+    pub(crate) fn new(value: T, discard: D) -> (Self, Rc<Pending<T>>) {
+        let state = Rc::new(Pending {
+            value,
+            token: OnceCell::new(),
+        });
+        (Self(Some((state.clone(), discard))), state)
+    }
+
+    fn guard(state: &Rc<Pending<T>>) -> Option<CancelGuard> {
+        // A mutation or draft can outlive the job, even as its result.
+        // Its first *later* token must observe the same terminal state.
+        (state.token.get().is_some() || Rc::strong_count(state) > 1)
+            .then(|| CancelGuard(Some(state.cancellation())))
+    }
+
+    pub(crate) fn finish(mut self) -> Rc<Pending<T>> {
+        let (state, _) = self.0.take().unwrap();
+        if let Some(guard) = Self::guard(&state) {
+            guard.finish();
+        }
+        state
+    }
+}
+
+impl<T, D: FnOnce(&T)> Drop for PendingGuard<T, D> {
+    fn drop(&mut self) {
+        if let Some((state, discard)) = self.0.take() {
+            // Signal workers before dropping pending write captures.
+            drop(Self::guard(&state));
+            discard(&state.value);
+        }
+    }
+}
+
+mod writes;
+use writes::Writes;
 
 /// Ordered, deferred writes. Captures can live for the owning scope.
 /// No context reference is kept. A successful action applies the writes
 /// to current state, so two concurrent increments compose.
 pub struct Mutation<'a, C> {
-    writes: Rc<RefCell<Writes<'a, C>>>,
-    cancellation: Cancellation,
+    writes: Rc<Pending<RefCell<Option<Writes<'a, C>>>>>,
 }
 impl<'a, C> Mutation<'a, C> {
     /// Pass to a worker that must stop if the action is abandoned.
     pub fn cancellation(&self) -> Cancellation {
-        self.cancellation.clone()
+        self.writes.cancellation()
     }
 
     /// Apply a batch to a model or collection when this action succeeds.
@@ -101,7 +151,9 @@ impl<'a, C> Mutation<'a, C> {
     }
 
     pub(crate) fn enqueue(&self, apply: impl FnOnce(&mut C) + 'a) {
-        self.writes.borrow_mut().push(Box::new(apply));
+        if let Some(batch) = self.writes.value.borrow_mut().as_mut() {
+            batch.push(apply);
+        }
     }
 }
 
@@ -210,21 +262,21 @@ where
         start: impl FnOnce(&mut Self, Mutation<'a, Self>) -> F,
         done: impl FnOnce(&mut Self, Result<T, E>) + 'a,
     ) -> Action<B> {
-        let writes = Rc::new(RefCell::new(Vec::new()));
-        let guard = CancelGuard::new();
-        let tx = Mutation {
-            writes: writes.clone(),
-            cancellation: guard.token(),
-        };
+        let (guard, writes) = PendingGuard::new(RefCell::new(Some(Writes::new())), |writes| {
+            drop(writes.take());
+        });
+        let tx = Mutation { writes };
         self.stage_action(
             |cx| start(cx, tx),
             move |cx, result| {
-                guard.finish();
+                let writes = guard.finish();
+                // Take even on error: a retained Mutation must neither keep
+                // discarded captures alive nor accept writes after completion.
+                let batch = writes.value.take().unwrap();
                 if result.is_ok() {
-                    let batch = core::mem::take(&mut *writes.borrow_mut());
-                    for apply in batch {
-                        apply(cx);
-                    }
+                    batch.apply(cx);
+                } else {
+                    drop(batch);
                 }
                 done(cx, result);
             },

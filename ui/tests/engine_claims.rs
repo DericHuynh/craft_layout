@@ -67,7 +67,7 @@ fn a_paint_only_change_damages_only_its_element() {
     {
         let red = HostCell::new(false);
         let red_in = red.clone();
-        let mut app = Harness::rx(400.0, 300.0, move |cx| {
+        let mut app = Harness::rx(400.0, 300.0, move |_| {
                 let view: View<'_> = column()
             .child(column().id(Ids::A).w_16().h_8().style_with(move |cx, s| if red_in.get(cx) { s.bg(rgb(0xff0000)) } else { s.bg(rgb(0x0000ff)) }))
             .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00)))
@@ -92,7 +92,7 @@ fn a_layout_change_damages_what_moves() {
     {
         let tall = HostCell::new(false);
         let tall_in = tall.clone();
-        let mut app = Harness::rx(400.0, 300.0, move |cx| {
+        let mut app = Harness::rx(400.0, 300.0, move |_| {
                 let view: View<'_> = column()
             .child(column().id(Ids::A).w_16().bg(rgb(0x0000ff)).style_with(move |cx, s| if tall_in.get(cx) { s.h_16() } else { s.h_8() }))
             .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00)))
@@ -418,7 +418,7 @@ fn a_with_theme_applies_to_its_subtree_only() {
     {
         let dark = HostCell::new(true);
         let dark_in = dark.clone();
-        let mut app = Harness::rx(300.0, 200.0, move |cx| {
+        let mut app = Harness::rx(300.0, 200.0, move |_| {
             let view: View<'_> = column()
         .child(column().id(Ids::Outside).size_8().bg(colors().background))
         // A subtree whose theme follows a cell: a branch per theme.

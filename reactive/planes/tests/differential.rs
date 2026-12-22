@@ -1,7 +1,6 @@
-//! The prototype against craft_reactive: the same random graphs (inputs,
-//! derived cells with dynamic dependencies, effects, a collection with a
-//! mapped sum and key reads, a family) and the same random writes give the
-//! same values, and every effect the same deliveries.
+//! Compare the incremental graph against a full evaluation at every flush.
+//! Programs exercise dynamic dependencies, effect delivery order, keyed
+//! reads and ordered sinks, batches of writes, and reactive family members.
 
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -70,71 +69,65 @@ fn value(rule: &Rule, read: &dyn Fn(usize) -> u64) -> u64 {
     rule.extra.iter().fold(base, |acc, &c| acc.wrapping_mul(3).wrapping_add(read(c))) % 1000
 }
 
-fn run_craft(p: &Program) -> Vec<Seen> {
-    use craft_reactive::{root, Chain, Derived, Input};
-    #[derive(Clone, Copy)]
-    enum H<'s> { I(&'s Input<'s, u64>), D(&'s Derived<'s, u64>) }
-    let log = Rc::new(RefCell::new(vec![(0u64, 0u64); p.effects.len()]));
-    let order = Rc::new(RefCell::new(Vec::<usize>::new()));
-    root(|cx| {
-        let mut cells: Vec<H> = p.inputs.iter().map(|&v| H::I(cx.input(v))).collect();
+/// Independent scalar oracle. Rules refer only to earlier cells, so one
+/// forward pass recomputes the DAG. A BTreeMap defines the key order for
+/// every collection operation, including ties in sorted views.
+fn recompute(p: &Program) -> Vec<Seen> {
+    use std::collections::BTreeMap;
+
+    let mut inputs = p.inputs.clone();
+    let mut items: BTreeMap<_, _> = p.keys.iter().copied().collect();
+    let mut effects = vec![(0u64, 0u64); p.effects.len()];
+    let mut observations = Vec::new();
+    let mut depth = 0;
+    // The initial flush precedes the first operation. Each batch has
+    // one observation at its end, even when the writes cancel.
+    for op in std::iter::once(None).chain(p.ops.iter().map(Some)) {
+        match op {
+            None => {}
+            Some(&Op::Write(i, v)) => inputs[i] = v,
+            Some(&Op::Insert(k, v)) => { items.insert(k, v); }
+            Some(&Op::Bump(k)) => { if let Some(v) = items.get_mut(&k) { *v += 1; } }
+            Some(&Op::Remove(k)) => { items.remove(&k); }
+            Some(Op::Begin) => depth += 1,
+            Some(Op::End) => depth -= 1,
+        }
+        if depth != 0 { continue; }
+
+        let mut cells = inputs.clone();
         for rule in &p.rules {
-            let rule = rule.clone();
-            let seen = cells.clone();
-            let d = cx.derive(move |cx| value(&rule, &|c| match seen[c] { H::I(h) => cx[h], H::D(h) => cx[h] }));
-            cells.push(H::D(d));
+            let next = value(rule, &|i| cells[i]);
+            cells.push(next);
         }
-        for (k, &c) in p.effects.iter().enumerate() {
-            let h = cells[c];
-            let (log, order) = (log.clone(), order.clone());
-            // Two closure types, alternating: two families made interleaved,
-            // delivered in creation order all the same.
-            if k % 2 == 0 {
-                cx.effect(move |cx| match h { H::I(h) => cx[h], H::D(h) => cx[h] }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; order.borrow_mut().push(k); });
-            } else {
-                cx.effect(move |cx| match h { H::I(h) => cx[h] + 0, H::D(h) => cx[h] + 0 }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; order.borrow_mut().push(k); });
+        let mut order = Vec::new();
+        for (k, &i) in p.effects.iter().enumerate() {
+            let (count, previous) = effects[k];
+            if count == 0 || cells[i] != previous {
+                effects[k] = (count + 1, cells[i]);
+                order.push(k);
             }
         }
-        let factor = match cells[0] { H::I(h) => h, _ => unreachable!() };
-        let items = cx.keyed::<u32, u64>();
-        for &(k, v) in &p.keys { cx.insert(items, k, v); }
-        let sum = items.incremental().map(move |cx, &k, &v| v * cx[factor] + k as u64).sum(cx);
-        let even = items.incremental().filter(move |cx, _, &v| (v + cx[factor]) % 2 == 0).count(cx);
-        let max = items.incremental().map(move |cx, _, &v| v % (cx[factor] + 2)).max(cx);
-        let low = items.incremental().sort_by_key(move |cx, &k, &v| (v + cx[factor]) % 5 + k as u64 % 2).take(3).collect(cx);
-        let any = items.incremental().any(cx, move |cx, _, &v| v == cx[factor]);
-        let last = items.incremental().filter(|_, &k, _| k % 3 != 0).last(cx);
-        let reads: Vec<_> = p.reads.iter().map(|&k| cx.derive(move |cx| cx.get(items, &k).copied())).collect();
-        let shared = match cells[1] { H::I(h) => h, _ => unreachable!() };
-        let family = cx.family(move |cx, &k: &u32| cx[shared] * 10 + k as u64);
-        cx.flush();
-        macro_rules! observe { ($cx:expr, $cells:expr) => {{
-            $cx.flush();
-            Seen {
-                cells: $cells.iter().map(|h| match *h { H::I(h) => $cx[h], H::D(h) => $cx[h] }).collect(),
-                sum: $cx[sum],
-                sinks: ($cx[even], $cx[max], $cx[low].clone(), $cx[any], $cx[last]),
-                reads: reads.iter().map(|&r| $cx[r]).collect(),
-                family: p.family_keys.iter().map(|k| *$cx.at(family, k)).collect(),
-                effects: log.borrow().clone(),
-                order: core::mem::take(&mut *order.borrow_mut()),
-            }
-        }}}
-        let mut seen = vec![observe!(cx, &cells)];
-        let mut depth = 0;
-        for op in &p.ops {
-            match *op {
-                Op::Write(i, v) => { if let H::I(h) = cells[i] { cx[h] = v; } }
-                Op::Insert(k, v) => { cx.insert(items, k, v); }
-                Op::Bump(k) => { if let Some(v) = cx.get_mut(items, &k) { *v += 1; } }
-                Op::Remove(k) => { cx.remove(items, &k); }
-                Op::Begin => { depth += 1; }
-                Op::End => { depth -= 1; }
-            }
-            if depth == 0 { seen.push(observe!(cx, &cells)); }
-        }
-        seen
-    })
+        let factor = inputs[0];
+        let sum = items.iter().map(|(&k, &v)| v * factor + u64::from(k)).sum();
+        let even = items.values().filter(|&&v| (v + factor) % 2 == 0).count();
+        let max = items.iter().map(|(&k, &v)| (k, v % (factor + 2)))
+            .max_by_key(|&(k, v)| (v, k));
+        let mut low: Vec<_> = items.iter().map(|(&k, &v)| (k, v)).collect();
+        low.sort_by_key(|&(k, v)| ((v + factor) % 5 + u64::from(k % 2), k));
+        low.truncate(3);
+        let any = items.values().any(|&v| v == factor);
+        let last = items.iter().rev().find(|&(&k, _)| k % 3 != 0).map(|(&k, &v)| (k, v));
+        observations.push(Seen {
+            cells,
+            sum,
+            sinks: (even, max, low, any, last),
+            reads: p.reads.iter().map(|k| items.get(k).copied()).collect(),
+            family: p.family_keys.iter().map(|&k| inputs[1] * 10 + u64::from(k)).collect(),
+            effects: effects.clone(),
+            order,
+        });
+    }
+    observations
 }
 
 fn run_planes(p: &Program) -> Vec<Seen> {
@@ -205,14 +198,15 @@ fn run_planes(p: &Program) -> Vec<Seen> {
 }
 
 #[test]
-fn the_prototype_agrees_with_craft_reactive() {
+fn incremental_graph_agrees_with_full_recomputation() {
     let seeds = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3000u64);
     for seed in 0..seeds {
         let p = program(seed);
         if std::env::var("TRACE").is_ok() { eprintln!("seed {seed}"); }
-        let (theirs, ours) = (run_craft(&p), run_planes(&p));
-        for (step, (a, b)) in theirs.iter().zip(&ours).enumerate() {
-            assert_eq!(b, a, "seed {seed}, observation {step}: ours (left) against craft_reactive (right)");
+        let (expected, actual) = (recompute(&p), run_planes(&p));
+        assert_eq!(actual.len(), expected.len(), "seed {seed}, observation count");
+        for (step, (a, b)) in expected.iter().zip(&actual).enumerate() {
+            assert_eq!(b, a, "seed {seed}, observation {step}: incremental (left) against fresh (right)");
         }
     }
 }
@@ -225,14 +219,14 @@ fn show() {
     println!("inputs {:?}", p.inputs);
     for (k, r) in p.rules.iter().enumerate() { println!("cell {}: sel {} a {} b {} extra {:?}", p.inputs.len() + k, r.sel, r.a, r.b, r.extra); }
     println!("effects on {:?}\nkeys {:?}", p.effects, p.keys);
-    let (a, b) = (run_craft(&p), run_planes(&p));
+    let (a, b) = (recompute(&p), run_planes(&p));
     let mut at = 0;
-    println!("obs 0: craft {:?}\n       ours  {:?}", a[0].effects, b[0].effects);
+    println!("obs 0: fresh {:?}\n       planes {:?}", a[0].effects, b[0].effects);
     let mut depth = 0;
     for op in &p.ops {
         let name = match op { Op::Write(i, v) => format!("write {i}={v}"), Op::Insert(k, v) => format!("insert {k}={v}"), Op::Bump(k) => format!("bump {k}"), Op::Remove(k) => format!("remove {k}"), Op::Begin => "begin".into(), Op::End => "end".into() };
         match op { Op::Begin => depth += 1, Op::End => depth -= 1, _ => {} }
-        if depth == 0 { at += 1; println!("{name}\nobs {at}: craft {:?} {:?} sum {}\n        ours  {:?} {:?} sum {}", a[at].cells, a[at].effects, a[at].sum, b[at].cells, b[at].effects, b[at].sum); } else { println!("{name}"); }
+        if depth == 0 { at += 1; println!("{name}\nobs {at}: fresh {:?} {:?} sum {}\n        planes {:?} {:?} sum {}", a[at].cells, a[at].effects, a[at].sum, b[at].cells, b[at].effects, b[at].sum); } else { println!("{name}"); }
     }
 }
 

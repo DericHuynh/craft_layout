@@ -517,7 +517,7 @@ fn overlays_going_at_a_phone_size_leave_exact_frames() {
     }
     let at = app.harness().bounds("#Ids::OpenDelete").y;
     app.harness().scroll(craft_ui::app::Target::Point(w * 0.5, h * 0.5), at - 300.0);
-    let mut step = |app: &mut WebApp, gpu: &mut Gpu, now: &mut f64, what: &str, n: usize| {
+    let step = |app: &mut WebApp, gpu: &mut Gpu, now: &mut f64, what: &str, n: usize| {
         for i in 0..n {
             *now += 16.0;
             if let Some((frame, background)) = app.frame_passes(*now) {

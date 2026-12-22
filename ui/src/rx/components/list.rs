@@ -37,11 +37,19 @@ pub struct List<'b, T: 'static> {
     icon: Option<Box<dyn Fn(&T) -> Option<crate::components::IconName> + 'b>>,
     subtitle: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     follow_search: bool,
+    preview: Option<crate::rx::drag::PreviewContent<'b, T>>,
     reorder: Option<Box<dyn Fn(&mut Ui<'b>, &crate::rx::drag::Reorder<T>) + 'b>>,
     placeholder: Text,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
+}
+
+impl<'b, T: 'static> crate::rx::DragPreview<'b> for List<'b, T> {
+    type Item = T;
+    fn preview_slot(&mut self) -> &mut Option<crate::rx::drag::PreviewContent<'b, T>> {
+        &mut self.preview
+    }
 }
 
 impl<T: 'static> Styled for List<'_, T> {
@@ -58,7 +66,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
 impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// A list over `selected` whose items `label` names.
     pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        List { caps: Default::default(), sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, many: None, icon: None, subtitle: None, follow_search: false, reorder: None, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
+        List { caps: Default::default(), sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, many: None, icon: None, subtitle: None, follow_search: false, reorder: None, preview: None, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Its items, in one section.
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self {
@@ -110,7 +118,7 @@ capabilities!([T: Clone + PartialEq + 'static] List<T>, caps => Focusable, Scrol
 
 impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for List<'b, T> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let List { caps, sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, reorder, placeholder, name, id, style } = self;
+        let List { caps, sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, reorder, preview, placeholder, name, id, style } = self;
         let root = {
             // A listbox over the items' places among all of them: an item
             // is its place's, so items need not be ordered, and a row keeps
@@ -179,6 +187,13 @@ impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for List<'b, T
             }
             if follow_search { listbox = listbox.follow_search(); }
             if let Some(f) = reorder {
+                if let Some(render) = preview {
+                    use crate::rx::DragPreview;
+                    listbox = listbox.drag_preview(move |cx, indices| {
+                        let keys: Vec<T> = indices.iter().filter_map(|&i| item(crate::rx::outer(cx), i)).collect();
+                        render(cx, &keys)
+                    });
+                }
                 // Places back to items.
                 let f: &'b dyn Fn(&mut Ui<'b>, &crate::rx::drag::Reorder<T>) = &**cx.alloc(f);
                 listbox = listbox.on_reorder(move |cx, e| {

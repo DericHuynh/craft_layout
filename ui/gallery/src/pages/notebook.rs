@@ -207,10 +207,10 @@ impl<'b> Component<'b> for NotebookView<'b> {
         rx::div()
             .gap_6()
             .child(heading(M::Title, M::Subtitle))
-            .child(card()
-                .child(card_title(M::AppTitle, rx::div()))
-                .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-                    .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(self.toolbar()))
+            .child(card().p_0().gap_0()
+                .child(rx::div().px_4().py_3().child(card_title(M::AppTitle, self.new_note())))
+                .child(rx::div().border_t_1().border_color(Sides::ALL, colors().border)
+                    .child(rx::div().px_3().py_2().border_b_1().border_color(Sides::ALL, colors().border).child(self.toolbar()))
                     .child(rx::row().flex_wrap().items_stretch()
                         .child(self.sidebar().flex_basis(px(220.0)).grow(1.0))
                         .child(self.editor().flex_basis(px(320.0)).grow(3.0)))
@@ -225,6 +225,18 @@ impl<'b> Component<'b> for NotebookView<'b> {
 }
 
 impl<'b> NotebookView<'b> {
+    fn new_note(self) -> rx::components::Button<'b> {
+        let Self { nb, notes, .. } = self;
+        rx::components::Button::new(M::NewNote).icon(IconName::Plus).primary().with_size(Size::Small)
+            .id(Nb::NewNote).on_click(move |cx| {
+                let id = cx[nb.next];
+                cx[nb.next] += 1;
+                cx.insert(notes, id, Note { title: String::new(), body: String::new() });
+                cx[nb.selected] = id;
+                cx[nb.view.search].clear();
+            })
+    }
+
     #[view('b)]
     fn toolbar(self) {
         let Self { nb, whole, counts, .. } = self;
@@ -236,7 +248,7 @@ impl<'b> NotebookView<'b> {
             .child(Toggle::new(nb.editor.spellcheck).label(M::Spellcheck).id(Nb::Spellcheck))
             .child(Separator::vertical())
             .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).accessibility_label(M::TextSize).w(px(96.0)))
-            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| {
+            .child(rx::div().text_xs().tabular_nums().text_color(colors().muted_foreground).child(rx::text(move |cx| {
                 counts.bump(2);
                 let size = read!(cx, nb, whole, editor.size);
                 let wrap = read!(cx, nb, whole, editor.wrap);
@@ -249,7 +261,6 @@ impl<'b> NotebookView<'b> {
     #[view('b)]
     fn sidebar(self) {
         let Self { nb, notes, whole, counts } = self;
-        use rx::components::Button;
         use rx::components::TextInput;
         // The ids the search keeps. With no search it reads the ids alone, so
         // an edit to a note does not run it; a search reads what it matches.
@@ -267,31 +278,31 @@ impl<'b> NotebookView<'b> {
         let list = for_each(move |cx| shown(cx).into_iter().map(|id| (id, id))).pairs().row_element(move |row| {
             let id = row.cx[row.item];
             let note = row.cx.cells_of(notes, &id);
-            rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
-                .when(State::Hover, |s| s.bg(colors().accent))
-                .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
+            rx::row().id(Nb::Note(id as usize)).items_center().gap_2().px_3().py_2p5().rounded_md().cursor_pointer().text_sm()
+                .role(craft_ui::a11y::Role::Button).focusable()
+                .aria_current(craft_ui::a11y::CurrentKind::Item, move |cx| cx[nb.selected] == id)
+                .when(State::FocusVisible, |s| s.outline(2.0, colors().ring))
+                .when(State::Hover, |s| s.bg(colors().list_hover))
+                .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().list_active).font_semibold() } else { s })
                 .on(Click, move |cx, _| cx[nb.selected] = id)
+                .child(rx::icon(IconName::File).size_4().flex_shrink_0().style_with(move |cx, s| {
+                    s.text_color(if cx[nb.selected] == id { colors().primary } else { colors().muted_foreground })
+                }))
                 .child(rx::text(move |cx| {
                     counts.bump(0);
                     let title = if cx[whole] { cx[note].title.clone() } else { cx[note.title].clone() };
                     if title.is_empty() { Text::from(M::Untitled) } else { Text::data(title) }
-                }))
+                }).text_ellipsis().min_w_0().flex_1())
         });
-        rx::div().p_3().gap_2().border_r_1().border_color(Sides::ALL, colors().border)
+        rx::div().p_3().gap_3().min_w_0().border_r_1().border_color(Sides::ALL, colors().border)
             .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
-            .child(TextInput::new(nb.view.search).placeholder(M::Search).label(M::Search).id(Nb::Search))
-            .child(rx::div().gap_1().child(list)
+            .child(TextInput::new(nb.view.search).placeholder(M::Search).label(M::Search).id(Nb::Search)
+                .prefix(rx::icon(IconName::Search).size_4().text_color(colors().muted_foreground)))
+            .child(rx::div().gap_1().max_h(px(320.0)).overflow_y_scroll().child(list)
                 .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
                     let q = cx[nb.view.search].to_lowercase();
                     n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
                 })).then_element(|_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NoMatches)))))
-            .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
-                let id = cx[nb.next];
-                cx[nb.next] += 1;
-                cx.insert(notes, id, Note { title: String::new(), body: String::new() });
-                cx[nb.selected] = id;
-                cx[nb.view.search].clear();
-            })))
     }
 
     #[view('b)]
@@ -307,16 +318,20 @@ impl<'b> NotebookView<'b> {
                 let body = if cx[whole] { cx[note].body.clone() } else { cx[note.body].clone() };
                 if body.is_empty() { Text::from(M::Empty) } else { Text::data(body) }
             });
-            rx::div().gap_3()
-                .child(TextInput::new(note.title).placeholder(M::Untitled).label(M::NoteTitle).id(Nb::Title))
-                .child(TextInput::new(note.body).placeholder(M::Empty).label(M::NoteBody).id(Nb::Body))
+            let label = |name: M| rx::div().text_xs().font_medium().text_color(colors().muted_foreground).child(rx::label(name));
+            rx::div().gap_3().min_w_0()
+                .child(rx::div().gap_1p5().child(label(M::NoteTitle))
+                    .child(TextInput::new(note.title).placeholder(M::Untitled).label(M::NoteTitle).id(Nb::Title)))
+                .child(rx::div().gap_1p5().child(label(M::NoteBody))
+                    .child(TextInput::new(note.body).multiline(3).placeholder(M::Empty).label(M::NoteBody).id(Nb::Body)))
                 // One line scrolls sideways; wrapped, it fits the width.
-                .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
-                    .style_with(move |cx, s| {
-                        let s = s.text_size(px(cx[nb.editor.size]));
-                        if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
-                    })
-                    .child(preview))
+                .child(rx::div().gap_1p5().min_w_0().child(label(M::EditorPanel))
+                    .child(rx::div().id(Nb::Preview).min_w_0().p_4().rounded_lg().bg(colors().muted).scroll_x()
+                        .style_with(move |cx, s| {
+                            let s = s.text_size(px(cx[nb.editor.size])).leading_relaxed();
+                            if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
+                        })
+                        .child(preview)))
         });
         rx::div().p_4().gap_3().min_w_0().child(open)
     }
@@ -340,13 +355,13 @@ impl<'b> NotebookView<'b> {
         });
         let bar = rx::view(move |cx| {
             let state = cx.derive(sync);
-            StatusBar::new().id(Nb::Status)
+            StatusBar::new().id(Nb::Status).rounded_b_xl()
                 .left(words)
                 .child(rx::show(move |cx| cx[state].4).then_element(|_| rx::label(M::SpellOn)))
                 .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { Text::from(M::Offline) } else if s.0 > 0 { Text::from(M::Unsaved(s.0)) } else { Text::from(M::Saved(s.1)) } }))
                 .right(rx::text(move |cx| M::Checked(cx[state].2)))
         });
-        rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar)
+        rx::div().tabular_nums().child(bar)
     }
 
     #[view('b)]
@@ -372,13 +387,16 @@ fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     refresh(cx, tick);
     let mut grid = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
-        grid = grid.child(rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(120.0))
-            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(panel)))
-            .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Runs(counts.0[i].get())) }))).flex_1().flex_basis(px(120.0)));
+        let value = rx::div().id(Nb::Runs(i)).child(rx::text(move |cx| {
+            let _ = cx[tick];
+            Text::from(M::Runs(counts.0[i].get()))
+        }));
+        grid = grid.child(crate::ui::rx::metric(panel, value).px_4().py_3().rounded_lg().bg(colors().muted)
+            .min_w_0().flex_1().flex_basis(px(120.0)));
     }
     rx::div().gap_3()
         .child(grid)
-        .child(rx::row().child(Button::new(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
+        .child(rx::row().child(Button::new(M::Reset).icon(IconName::Refresh).outline().with_size(Size::Small).on_click(move |cx| {
             for c in &counts.0 { c.set(0); }
             cx[tick] += 1;
         })))

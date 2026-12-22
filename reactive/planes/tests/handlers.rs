@@ -1,8 +1,6 @@
 //! Scopes from outside their build: `enter`, handlers (`handler`, `call`,
-//! `has_handler`), `is_live`, and disposing one effect. Ported from
-//! craft_reactive's `scopes.rs` and `lifecycle.rs`. (Values are held by
-//! derived cells here: a disposed input keeps its value until its slot is
-//! reused.)
+//! `has_handler`), `is_live`, and disposing one effect. Derived cells hold
+//! these test values because disposed inputs retain values until slot reuse.
 
 use craft_planes::{root, Effect, Scope};
 use std::cell::Cell;

@@ -512,6 +512,43 @@ mod tests {
     }
 
     #[test]
+    fn sparse_tiles_sample_fresh_pixels_after_scroll_eviction_and_edits() {
+        // A one-pixel scanline through three tiles. Keep an independent
+        // full image and poison every pixel the cache no longer holds.
+        let mut full = vec![0; (3 * TILE) as usize];
+        let mut cache = vec![None; full.len()];
+        let mut tiles = Vec::new();
+        let steps = [
+            (0, 0, 0),
+            (TILE - 1, TILE - 2, TILE + 2),
+            (2 * TILE, 5, 12),
+            (2 * TILE, 3 * TILE - 3, 3 * TILE),
+            (0, TILE, TILE + 1),
+        ];
+        for (frame, (left, start, end)) in steps.into_iter().enumerate() {
+            full[start as usize..end as usize].fill(frame + 1);
+            let view = rect(left, 0, left + TILE, 1);
+            let mut damage = Vec::new();
+            if start < end {
+                damage.push(rect(start, 0, end, 1));
+            }
+            retile::<crate::memory::Heap>(&mut tiles, &mut damage, &view, &view, &view, &mut Vec::new());
+            for (index, pixel) in cache.iter_mut().enumerate() {
+                let x = index as i32;
+                let held = tiles.contains(&(x / TILE, 0));
+                if !held {
+                    *pixel = None;
+                } else if damage.iter().any(|r| r.x0 <= x && x < r.x1 && r.y0 <= 0 && 0 < r.y1) {
+                    *pixel = Some(full[index]);
+                }
+                if held || (view.x0..view.x1).contains(&x) {
+                    assert_eq!(*pixel, Some(full[index]), "frame {frame}, x={x}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn nothing_new_in_view_is_not_fresh() {
         let (mut tiles, mut dmg, mut evict) = (vec![(1, 1)], Vec::new(), Vec::new());
         let view = rect(TILE + 5, TILE + 5, TILE + 20, TILE + 20);

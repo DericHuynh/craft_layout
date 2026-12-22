@@ -52,16 +52,8 @@ impl Graph<'_> {
         self.create_inner(kind, parent, before, true)
     }
 
-    /// [`create`](Self::create), then its style at once: a text element is
-    /// shaped once, with its own style, not first with the default one.
-    pub(crate) fn create_styled(&mut self, kind: NodeKind, parent: El, before: Option<El>, style: Style) -> Option<El> {
-        let shared = self.styles.intern(style);
-        self.create_shared(kind, parent, before, shared)
-    }
-
-    /// [`create_styled`](Self::create_styled) with a style interned
-    /// already ([`intern_style`](Self::intern_style)): a template site's,
-    /// the same for each of its rows.
+    /// Create an element with an [interned style](Self::intern_style), shared
+    /// across a template site's rows. Text is shaped once with its own style.
     pub(crate) fn create_shared(&mut self, kind: NodeKind, parent: El, before: Option<El>, style: Arc<Style>) -> Option<El> {
         let restyles_text = style.text != crate::style::TextStyle::default();
         let el = self.create_inner(kind, parent, before, !restyles_text)?;
@@ -95,9 +87,6 @@ impl Graph<'_> {
         self.repaint_rules(parent);
         Some(el)
     }
-
-    /// The element tree's store, for the mirror (`scene`).
-    pub(crate) fn elements_mut(&mut self) -> &mut Elements { &mut self.tree }
 
     /// The element tree's store, for the mirror (`scene`).
     pub(crate) fn elements(&self) -> &Elements { &self.tree }

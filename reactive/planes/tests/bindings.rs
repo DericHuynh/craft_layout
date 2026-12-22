@@ -1,8 +1,7 @@
 //! Binding families against effects: a binding delivers what an effect
 //! with the same compute would apply, value for value, per target, through
 //! random writes, transactions, conditional reads, ended scopes and
-//! unbinding. Ported from craft_reactive's `tests/bindings.rs` (its held
-//! binding waits for merged holds, not built here).
+//! unbinding.
 use craft_planes::{root, Cx};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -133,7 +132,7 @@ fn bindings_deliver_after_the_effects() {
         let seen: Rc<RefCell<Vec<u64>>> = Rc::default();
         let (d, s) = (delivered.clone(), seen.clone());
         cx.effect(move |cx| cx[x], move |_, _| s.borrow_mut().push(d.get()));
-        // Its first value at the next flush (craft_reactive's when made).
+        // The first value arrives at the next flush.
         cx.flush();
         cx.transaction(|cx| cx[x] = 2);
         cx.transaction(|cx| cx[x] = 3);

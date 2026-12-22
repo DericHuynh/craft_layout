@@ -1,0 +1,43 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+before
+size=16 align=8 answer=23
+after
+size=16 align=8 answer=16
+--- before.mir	2026-12-22 02:26:53.624439093 +0000
++++ after.mir	2026-12-22 02:26:53.705206593 +0000
+@@ -7,14 +7,14 @@
+     let mut _0: {closure@capture.rs:2:5: 2:12};
+
+     bb0: {
+-        _0 = {closure@capture.rs:2:5: 2:12} { price: copy _1, fee: copy _2 };
++        _0 = {closure@capture.rs:2:5: 2:12} { fee: copy _2, price: copy _1 };
+         return;
+     }
+ }
+
+ fn quote::{closure#0}(_1: &{closure@capture.rs:2:5: 2:12}) -> u64 {
+-    debug price => ((*_1).0: u64);
+-    debug fee => ((*_1).1: u64);
++    debug fee => ((*_1).0: u64);
++    debug price => ((*_1).1: u64);
+     let mut _0: u64;
+     let mut _2: u64;
+     let mut _3: u64;
+--- before.ll	2026-12-22 02:26:53.625534995 +0000
++++ after.ll	2026-12-22 02:26:53.706279065 +0000
+@@ -199,8 +199,8 @@
+ ; Function Attrs: nonlazybind uwtable
+ define internal { i64, i64 } @_RNvCsi8bCj9WDj8s_7capture5quote(i64 %price, i64 %fee) unnamed_addr #1 !guid !21 {
+ start:
+-  %0 = insertvalue { i64, i64 } poison, i64 %price, 0
+-  %1 = insertvalue { i64, i64 } %0, i64 %fee, 1
++  %0 = insertvalue { i64, i64 } poison, i64 %fee, 0
++  %1 = insertvalue { i64, i64 } %0, i64 %price, 1
+   ret { i64, i64 } %1
+ }

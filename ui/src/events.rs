@@ -277,8 +277,10 @@ pub struct Handlers<'a> {
     /// Focus came inside it, or left it (it or a descendant has focus).
     pub(crate) focus_within: Vec<Box<dyn Fn(bool) + 'a>>,
     pub(crate) sheet_swipe: Option<Box<SheetSwipe<'a>>>,
+    /// A captured press was cancelled before mouse-up.
+    pub(crate) drag_cancel: Vec<Box<dyn Fn() + 'a>>,
     /// What it hands a drag that starts on it (`Element::drag_data`).
-    pub(crate) drag: Vec<Box<dyn Fn(&DragSlot) + 'a>>,
+    pub(crate) drag: Option<Handler<'a, SourceDrag>>,
     /// What it does with data dropped on it (`.on(Dropped, ..)`).
     pub(crate) drop: Vec<Box<dyn Fn(&DropEvent) + 'a>>,
     /// Its default action, for an Enter nothing inside it used
@@ -363,6 +365,15 @@ pub struct DragSlot(pub(crate) alloc::rc::Rc<core::cell::RefCell<Option<DragData
 impl DragSlot {
     /// Hands `data` to the drag.
     pub fn set(&self, data: DragData) { *self.0.borrow_mut() = Some(data); }
+}
+
+/// Sent to the captured source even when a child intercepts bubbled moves.
+/// The first move beyond the slop also requests the payload, exactly once.
+#[derive(Clone)]
+pub(crate) struct SourceDrag {
+    pub(crate) start: Option<DragSlot>,
+    pub(crate) from: (f32, f32),
+    pub(crate) point: (f32, f32),
 }
 
 /// Data dropped on an element, and where in the window.
@@ -687,17 +698,24 @@ fn move_to(x: f32, y: f32, modifiers: Modifiers, hover: bool) {
     settle();
     // Past the slop, a press on a drag source starts a drag: the source
     // hands over its data and is marked dragging.
-    let starting = graph::with(|graph| graph.pointer.drag.as_ref().filter(|d| d.data.is_none() && libm::hypotf(x - d.from.0, y - d.from.1) > DRAG_SLOP).map(|d| d.source)).flatten();
-    if let Some(source) = starting {
-        let slot = DragSlot::default();
-        if let Some(handlers) = handlers_unplaced(source) {
-            for handler in &handlers.drag { handler(&slot); }
+    let motion = graph::with(|graph| {
+        let d = graph.pointer.drag.as_ref()?;
+        let starting = d.data.is_none();
+        if starting && libm::hypotf(x - d.from.0, y - d.from.1) <= DRAG_SLOP { return None; }
+        Some((d.source, SourceDrag { start: starting.then(DragSlot::default), from: d.from, point: (x, y) }))
+    }).flatten();
+    if let Some((source, event)) = motion {
+        if let Some(handlers) = handlers_unplaced(source) && let Some(handler) = &handlers.drag {
+            handler(&event);
         }
-        let data = slot.0.borrow_mut().take();
-        graph::with(|graph| {
-            if let Some(drag) = &mut graph.pointer.drag { drag.data = data.clone(); }
-            if data.is_some() { graph.set_state_bit(source, graph::DRAGGING, true); }
-        });
+        if let Some(slot) = event.start && let Some(data) = slot.0.borrow_mut().take() {
+            graph::with(|graph| {
+                if let Some(drag) = &mut graph.pointer.drag && drag.source == source {
+                    drag.data = Some(data);
+                    graph.set_state_bit(source, graph::DRAGGING, true);
+                }
+            });
+        }
     }
     let Some((hit, pressed)) = graph::with(|graph| {
         graph.pointer.at = Some((x, y));
@@ -871,7 +889,7 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     });
     // A press on a drag source (or inside one) may become a drag.
     if button == MouseButton::Left {
-        let source = path.iter().rev().copied().find(|&el| handlers_unplaced(el).is_some_and(|h| !h.drag.is_empty()));
+        let source = path.iter().rev().copied().find(|&el| handlers_unplaced(el).is_some_and(|h| h.drag.is_some()));
         graph::with(|graph| graph.pointer.drag = source.map(|el| graph::Drag { source: el, from: (x, y), data: None }));
     }
     let stopped = Cell::new(false);
@@ -1287,6 +1305,13 @@ pub fn key_repeat(key: Key, modifiers: Modifiers) {
 pub fn key_down(key: Key, modifiers: Modifiers) {
     let repeat = REPEAT.with(Cell::get);
     settle();
+    // Consume Escape before an enclosing dialog or shortcut can see it.
+    if key == Key::Escape && current_press().is_some()
+        && (DRAGGED.with(Cell::get) || graph::peek(|g| g.pointer.drag.as_ref().is_some_and(|d| d.data.is_some())).unwrap_or(false))
+    {
+        pointer_cancel();
+        return;
+    }
     let path = graph::with(|graph| graph.focus.focused.map(|el| graph.path(el)).unwrap_or_else(|| vec![graph.body])).unwrap_or_default();
     let primary_is_command = crate::platform::platform().primary_is_command();
     if COMPOSING.with(Cell::get) {
@@ -1716,11 +1741,18 @@ pub fn pointer_cancel() {
 /// the touch over, the pointer left an element that ends its press then,
 /// or the host cancelled it.
 fn cancel_press() {
-    graph::with(|graph| {
+    let pressed = graph::with(|graph| {
         graph.cancel_pointer_interaction();
-        graph.pointer.pressed.clear();
-    });
+        core::mem::take(&mut graph.pointer.pressed)
+    }).unwrap_or_default();
     HELD.with(|held| held.set(false));
+    // Clear capture before invoking user code. A nested cancellation or the
+    // eventual physical release must never replay an end or commit a drop.
+    for el in pressed.into_iter().rev() {
+        if let Some(h) = handlers_unplaced(el) {
+            for cancel in &h.drag_cancel { cancel(); }
+        }
+    }
     crate::rx::drag::cancel_pointer_drag();
     settle();
 }

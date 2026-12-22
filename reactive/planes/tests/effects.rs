@@ -4,8 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// An effect's apply writes a cell another effect reads: both run in the
-/// same flush, the second (made after) seeing the write already, once, as
-/// craft_reactive's.
+/// same flush. The second sees the new value exactly once.
 #[test]
 fn an_effect_writes_a_cell_another_reads() {
     craft_planes::root(|cx| {

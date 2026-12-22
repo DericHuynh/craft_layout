@@ -15,7 +15,7 @@ use std::process::{Command, ExitCode, Stdio};
 const USAGE: &str = "cargo craft <check|build|test|clippy|..> [cargo args]
 
 Runs the cargo command and adds a `help: craft: ..` line to the borrow
-errors on craft_reactive / craft_ui contexts and handles.
+errors on craft_planes / craft_ui contexts and handles.
 
 For rust-analyzer, set
   \"rust-analyzer.check.overrideCommand\": [\"cargo\", \"craft\", \"check\", \"--workspace\", \"--all-targets\", \"--message-format=json\"]";

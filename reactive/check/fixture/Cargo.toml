@@ -8,5 +8,5 @@ publish = false
 [workspace]
 
 [dependencies]
-craft_reactive = { path = "../.." }
+craft_planes = { path = "../../planes" }
 craft_ui = { path = "../../../ui" }

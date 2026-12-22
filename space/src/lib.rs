@@ -95,8 +95,11 @@ impl CellOf<Link> for LinkCell {
     fn of(l: Link) -> Self { LinkCell([l.parent, l.first, l.last, l.next, l.prev].map(AtomicU32::new)) }
     #[inline(always)]
     fn get(&self) -> Link {
-        let [parent, first, last, next, prev] = [0, 1, 2, 3, 4].map(|i| self.0[i].load(Relaxed));
-        Link { parent, first, last, next, prev }
+        let [parent, first, last, next, prev] = &self.0;
+        Link {
+            parent: parent.load(Relaxed), first: first.load(Relaxed), last: last.load(Relaxed),
+            next: next.load(Relaxed), prev: prev.load(Relaxed),
+        }
     }
     #[inline(always)]
     fn set(&self, l: Link) {
@@ -411,8 +414,14 @@ impl Space {
     #[inline(always)]
     pub fn link(&self, s: u32) -> Link { self.links.get(s as usize) }
 
-    /// Slot `s`'s first child, next and previous sibling, each read alone
-    /// (`NONE` for none): for a walk that steps one link at a time.
+    /// Each step of a walk reads just the edge it follows. Loading an entire
+    /// Link here would require five atomic loads even for one edge.
+    #[inline(always)]
+    fn parent_raw(&self, s: u32) -> u32 { self.links.cell(s as usize).0[0].load(Relaxed) }
+    #[inline(always)]
+    fn last_raw(&self, s: u32) -> u32 { self.links.cell(s as usize).0[2].load(Relaxed) }
+
+    /// Slot `s`'s first child, next and previous sibling (`NONE` for none).
     #[inline(always)]
     pub fn first_raw(&self, s: u32) -> u32 { self.links.cell(s as usize).0[1].load(Relaxed) }
     #[inline(always)]
@@ -424,15 +433,15 @@ impl Space {
     fn some(link: u32) -> Option<u32> { (link != NONE).then_some(link) }
 
     #[inline(always)]
-    pub fn parent(&self, s: u32) -> Option<u32> { Self::some(self.link(s).parent) }
+    pub fn parent(&self, s: u32) -> Option<u32> { Self::some(self.parent_raw(s)) }
     #[inline(always)]
-    pub fn first_child(&self, s: u32) -> Option<u32> { Self::some(self.link(s).first) }
+    pub fn first_child(&self, s: u32) -> Option<u32> { Self::some(self.first_raw(s)) }
     #[inline(always)]
-    pub fn last_child(&self, s: u32) -> Option<u32> { Self::some(self.link(s).last) }
+    pub fn last_child(&self, s: u32) -> Option<u32> { Self::some(self.last_raw(s)) }
     #[inline(always)]
-    pub fn next_sibling(&self, s: u32) -> Option<u32> { Self::some(self.link(s).next) }
+    pub fn next_sibling(&self, s: u32) -> Option<u32> { Self::some(self.next_raw(s)) }
     #[inline(always)]
-    pub fn prev_sibling(&self, s: u32) -> Option<u32> { Self::some(self.link(s).prev) }
+    pub fn prev_sibling(&self, s: u32) -> Option<u32> { Self::some(self.prev_raw(s)) }
     #[inline(always)]
     pub fn depth(&self, s: u32) -> u32 { self.depths.get(s as usize) }
 
@@ -460,8 +469,8 @@ impl Space {
         debug_assert_eq!(self.link(child).parent, NONE, "slot {child} is detached");
         debug_assert!(before.is_none_or(|b| self.link(b).parent == parent), "`before` is a child of {parent}");
         let (prev, next) = match before {
-            Some(b) => (self.link(b).prev, b),
-            None => (self.link(parent).last, NONE),
+            Some(b) => (self.prev_raw(b), b),
+            None => (self.last_raw(parent), NONE),
         };
         self.update(child, |l| { l.parent = parent; l.prev = prev; l.next = next; });
         if prev == NONE { self.update(parent, |l| l.first = child) } else { self.update(prev, |l| l.next = child) }
@@ -714,6 +723,12 @@ mod tests {
                 // Links and depths.
                 for (&s, list) in &kids {
                     assert!(space.alive(s));
+                    let links = space.link(s);
+                    assert_eq!(space.parent(s), Space::some(links.parent));
+                    assert_eq!(space.first_child(s), Space::some(links.first));
+                    assert_eq!(space.last_child(s), Space::some(links.last));
+                    assert_eq!(space.next_sibling(s), Space::some(links.next));
+                    assert_eq!(space.prev_sibling(s), Space::some(links.prev));
                     assert_eq!(space.children(s).collect::<Vec<_>>(), *list, "seed {seed}: children of {s}");
                     let mut rev: Vec<u32> = space.children_rev(s).collect();
                     rev.reverse();

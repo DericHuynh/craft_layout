@@ -110,28 +110,31 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         |assign, n| if assign { M::Added(n) } else { M::Removed(n) },
     );
     rx::div()
-        .gap_4()
+        .gap_6()
         .child(heading(M::Title, M::Subtitle))
         .child(
             rx::row()
-                .gap_4()
+                .gap_5()
                 .flex_wrap()
-                .items_start()
+                .items_stretch()
                 .child(
                     card()
                         .flex_1()
-                        .flex_basis(px(320.0))
+                        .min_w_0()
+                        .flex_basis(px(340.0))
                         .child(card_title(
                             M::Teams,
-                            caption(rx::text(move |cx| M::Selected(cx[teams].len()))).live(),
-                        ))
+                            caption(rx::text(move |cx| M::Selected(cx[teams].len())))
+                                .font_medium().tabular_nums().live(),
+                        ).flex_wrap())
                         .child(picker)
                         .child(caption(rx::label(M::TeamsHint))),
                 )
                 .child(
                     card()
                         .flex_1()
-                        .flex_basis(px(320.0))
+                        .min_w_0()
+                        .flex_basis(px(340.0))
                         .child(card_title(M::Mentions, rx::div()))
                         .child(
                             TokenField::new(message)

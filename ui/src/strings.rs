@@ -1630,39 +1630,53 @@ pub enum KitMessage {
     #[text("Opacity")] Opacity,
     /// An HSV color's brightness channel.
     #[text("Brightness")] Brightness,
-    /// Color channel names.
+    /// The red channel of an RGB color.
     #[text("Red")] ColorRed,
+    /// The green channel of an RGB color.
     #[text("Green")] ColorGreen,
+    /// The blue channel of an RGB color.
     #[text("Blue")] ColorBlue,
     /// A color picker's hex code field.
     #[text("Hex code")] HexCode,
     /// Shown when a required color field has no color.
     #[text("Enter a color.")] ColorRequired,
-    /// A carousel's name, and a slide's.
+    /// The default name of a carousel.
     #[text("Carousel")] Carousel,
+    /// The default accessible name of a code editor.
     #[text("Code editor")] CodeEditor,
+    /// The caret’s line and column, both starting at one.
     #[text("Ln {0}, Col {1}")] LineColumn(usize, usize),
+    /// The number of characters selected on a single line.
     #[text("{0} selected")] SelectedChars(usize),
+    /// The number of lines and characters in a multiline selection.
     #[text("{0} lines, {1} characters selected")] SelectedLines(usize, usize),
+    /// The language label for a document without syntax highlighting.
     #[text("Plain text")] PlainText,
     /// A diff view's name, unless the app gives one.
     #[text("Changes")] Changes,
-    /// A diff view's columns: the line numbers, and the code.
+    /// The column of line numbers in the original file.
     #[text("Old line")] OldLine,
+    /// The column of line numbers in the revised file.
     #[text("New line")] NewLine,
+    /// The code column in a unified diff.
     #[text("Code")] DiffCode,
-    /// A side-by-side diff's columns, and a live diff's editor.
+    /// The original text column in a side-by-side diff.
     #[text("Before")] BeforeText,
+    /// The revised text column or the editable text in a live diff.
     #[text("After")] AfterText,
-    /// What a diff's changed line is, read after its code.
+    /// Spoken after the code on an added line.
     #[text("added")] AddedLine,
+    /// Spoken after the code on a deleted line.
     #[text("deleted")] DeletedLine,
+    /// Spoken after the code on a moved line.
     #[text("moved")] MovedLine,
     /// A diff's folded unchanged lines.
     #[text("Show {0} unchanged lines")] ShowUnchanged(usize),
     /// Which change a diff is at, and how many it has.
     #[text("Change {0} of {1}")] ChangeOf(usize, usize),
+    /// The total number of changes when none is selected.
     #[text("Changes: {0}")] ChangeCount(usize),
+    /// The diff summary for two identical texts.
     #[text("No changes")] NoChanges,
     /// A slide's name: its number and the count.
     #[text("Slide {0} of {1}")] SlideOf(usize, usize),
@@ -1680,14 +1694,23 @@ pub enum KitMessage {
     #[text("Previous")] Previous,
     /// A pagination or carousel control's step forward.
     #[text("Next")] Next,
+    /// The default name of a list of steps.
     #[text("Steps")] Steps,
+    /// A step the user has finished.
     #[text("Completed")] StepCompleted,
+    /// The step the user is on.
     #[text("Current")] StepCurrent,
+    /// A step the user has yet to complete.
     #[text("Not completed")] StepIncomplete,
+    /// The default name of the region that displays toasts.
     #[text("Notifications")] Notifications,
+    /// The button that adds one step to a number field.
     #[text("Increase")] Increase,
+    /// The button that subtracts one step from a number field.
     #[text("Decrease")] Decrease,
+    /// The accessible role description of an editable number field.
     #[text("Number field")] NumberField,
+    /// A validation error for a number outside the range or off the step.
     #[text("Enter a number in the allowed range and step.")] NumberRangeError,
     /// A page's number, as a pagination control shows it.
     #[text("Page {0}")] Page(usize),
@@ -1798,8 +1821,9 @@ pub enum KitMessage {
     #[text("Insert after {0}")] InsertAfter(String),
     /// What a drop target is, read with its name.
     #[text("drop indicator")] DropIndicator,
-    /// How to drag an item from the keyboard.
+    /// The touch gesture that opens a preview.
     #[text("Long press to open preview")] LongPressPreview,
+    /// How to start a drag with the Enter key.
     #[text("Press Enter to start dragging.")] DragHint,
     /// How to drag an item whose Enter runs its action.
     #[text("Press Alt + Enter to start dragging.")] DragHintAlt,
@@ -1807,7 +1831,9 @@ pub enum KitMessage {
     #[text("Press Enter to drop.")] DropHint,
     /// A gesture hint on a draggable item when the host uses touch.
     #[text("Double tap to start dragging.")] DragTouchHint,
+    /// How to start dragging one item with a long press.
     #[text("Long press to start dragging.")] DragLongPress,
+    /// How to drag a selection by long pressing, with the number of items.
     #[text("Long press to drag {0} selected items.")] DragLongPressMany(usize),
     /// The action to cancel a drag started by assistive technology.
     #[text("Dragging. Click to cancel drag.")] DragCancelHint,

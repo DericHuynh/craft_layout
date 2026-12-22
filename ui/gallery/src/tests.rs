@@ -79,6 +79,7 @@ pub fn named(patterns: &[&str]) -> impl Iterator<Item = &'static Test> {
 
 /// A check a test made (its `assert!`s): recorded, not a stop, while
 /// recording; a stop as `std`'s `assert!` is otherwise.
+#[cfg(feature = "component-tests")]
 pub(crate) fn held(said: &str, ok: bool, found: impl FnOnce() -> String) {
     if !trace::recording() && !ok { panic!("{said}: {}", found()) }
     trace::check(said, (!ok).then(found));
@@ -95,6 +96,7 @@ fn glob(pattern: &str, text: &str) -> bool {
 }
 
 /// What the tests use of `std`, for a page built without it.
+#[cfg(feature = "component-tests")]
 pub(crate) mod shim {
     pub use alloc::{collections, rc};
     pub use core::cell;

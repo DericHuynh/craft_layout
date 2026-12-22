@@ -732,7 +732,7 @@ verus! {
         }),
         no_unwind
     {
-        let before = Ghost(links::preorder::order(prior@, interval@, depth@));
+        let before: Ghost<Order<I>> = Ghost(links::preorder::order(prior@, interval@, depth@));
         proof { build_detached_forest(prior@, before@, parent, node); }
         Ghost(children_from_links(prior@, before@, node))
     }

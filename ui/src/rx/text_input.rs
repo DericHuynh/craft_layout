@@ -30,7 +30,10 @@ type ViewportHighlight<'b> = dyn Fn(&Ctx<'b>, &IndexedDocument, Range<usize>) ->
 mod token_field;
 pub use token_field::{Segment, TokenField};
 
-/// A text field bound to a writable cell of `String`.
+/// A text field with an initial string or a binding to editable text.
+/// Use `app.text_input(name)` for a regular field and `app.searchbox(name)`
+/// after enabling [`search`](Self::search). Both accept `.type_text(...)`.
+#[doc(alias = "TextField")]
 pub struct TextInput<'b> {
     value: super::components::Binding<'b, String>,
     options: Options<'b>,
@@ -218,10 +221,11 @@ impl<'b> TextInput<'b> {
         self.options.revealed = Some(crate::rx::components::Prop::Rule(Box::new(f)));
         self
     }
-    /// A search field (React Aria's `SearchField`): read as a search box;
-    /// Escape empties it (once empty, the key goes on to what is around
-    /// it), and so does its clear button, shown while it has text, which
-    /// Tab passes over and which gives focus back to the field.
+    /// Expose the field as [`Role::Searchbox`](crate::a11y::Role::Searchbox).
+    /// Escape clears the text. If the field is already empty, Escape
+    /// passes to the surrounding view. The clear button appears while
+    /// there is text, skips Tab navigation and returns focus to the field.
+    #[doc(alias = "SearchField")]
     pub fn search(mut self) -> Self { self.options.input_kind = crate::editing::InputKind::Search; self.options.search_field = true; self }
     pub(crate) fn searching_list(mut self, list: Input<'b, Option<crate::view::ElementRef>>, on_paste: impl Fn(&mut Ui<'b>) + 'b) -> Self {
         self.options.search_list = Some(list);
@@ -1098,6 +1102,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     } else {
         None
     };
+    let field_error = options.caps.field_error();
     let bad = cx.flag(options.invalid.take());
     let on_clear: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_clear.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_paste: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_paste.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -1514,7 +1519,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Bare text has no field look; with a prefix or a suffix the frame
     // goes around them, and the text takes the room between.
     let framed = |el: super::Element<'b>| crate::rx::components::sized::maybe(el.look(&look(TextInputPart::Field)), size, crate::rx::components::sized::field)
-        .style_with(move |cx, s| if bad.holds(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
+        .style_with(move |cx, s| if bad.holds(cx) || field_error.is_some_and(|error| cx[error].is_some()) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
         .style_with(move |cx, s| if !plain && read_only.holds(cx) && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
     if affixed { root = root.flex_1().min_w(px(0.0)); } else if !plain { root = framed(root); }
     if code {

@@ -11,6 +11,8 @@ pub(crate) mod palette;
 pub use palette::{lookup, try_tw, tw};
 pub(crate) mod areas;
 pub use areas::{AreaError, AreaRect, GridAreas, GridPlace};
+// Reference resolver for CRAFT_SCENE_STYLE=check and graph tests.
+#[cfg(any(feature = "std", test))]
 pub(crate) mod attribute;
 mod refinement;
 #[doc(hidden)]
@@ -152,6 +154,9 @@ pub enum Length {
     Auto,
     /// Logical pixels.
     Px(f32),
+    /// A bound in logical pixels applied only on the parent's main axis.
+    /// Used for minimums and maximums by [`Styled::constrain`].
+    MainPx(f32),
     /// A fraction of the parent.
     Frac(f32),
     /// The window's extent.
@@ -1309,7 +1314,7 @@ pub(crate) fn content_sized(params: &LayoutParams, axis: Axis) -> bool {
 fn size_of(length: Length, viewport: f32) -> Option<Size> {
     match length {
         Length::Auto => None,
-        Length::Px(value) => Some(Size::Pixels(crate::math::lu(value))),
+        Length::Px(value) | Length::MainPx(value) => Some(Size::Pixels(crate::math::lu(value))),
         Length::Frac(fraction) => Some(Size::Frac(crate::math::factor(fraction))),
         Length::Screen => Some(Size::Pixels(crate::math::lu(viewport))),
         Length::Fit => Some(Size::FitContent),
@@ -1579,8 +1584,12 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         });
         let min = if axis == Axis::X { style.min_w } else { style.min_h };
         let max = if axis == Axis::X { style.max_w } else { style.max_h };
-        params.rules.min[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
-        params.rules.max[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
+        let limit = |length| match length {
+            Length::MainPx(_) if !main => None,
+            length => size_of(length, context.viewport[axis]),
+        };
+        params.rules.min[axis] = min.and_then(limit);
+        params.rules.max[axis] = max.and_then(limit);
         // The whole of a parent sized by its content (`h_full` in a row of
         // no height). A smaller share is solved for (the parent is the
         // fixed part over what the shares leave, `css_mistakes` m02), but

@@ -309,3 +309,66 @@ fn narrow_dialog_closes_from_its_control_row() {
         .press(Key::Enter);
     assert!(app.is_focused(Role::Button.labeled("Open")));
 }
+
+#[test]
+fn dock_separator_has_a_roomy_grip_and_moves_in_single_pixels() {
+    use craft_ui::events::Modifiers;
+    let mut app = workspace();
+    let resize = Role::Separator.named(KitMessage::ResizeHandle);
+    let (x, y) = app.bounds(resize).center();
+    app.drag_by(Target::Point(x, y + 10.0), (0.0, -34.0));
+    assert_eq!(app.bounds(resize).center().1, y - 34.0);
+    app.focus(resize).press_with(Key::Down, Modifiers { shift: true, ..Default::default() });
+    assert_eq!(app.bounds(resize).center().1, y - 33.0);
+    for name in ["Move", "Split"] {
+        let b = app.bounds(Role::Button.labeled(name));
+        assert!(b.width >= 32.0 && b.height >= 32.0, "{name} {b:?}");
+    }
+}
+
+#[test]
+fn tab_preview_lifts_once_cancels_and_still_allows_a_later_drop() {
+    use craft_ui::render::PaintOp;
+    let mut app = workspace();
+    let from = app.bounds(Role::Button.labeled("Move")).center();
+    let to = app.bounds("Third panel").center();
+    let shadows = |h: &Harness| h.paint().ops.iter().filter(|op|
+        matches!(op, PaintOp::Quad { shadows, .. } if !shadows.is_empty())
+    ).count();
+    let before = shadows(&app);
+    let at_rest = app.texts().iter().filter(|s| *s == "One").count();
+    app.pointer_down(from).pointer_move((from.0 + 1.0, from.1), true);
+    assert_eq!(shadows(&app), before);
+    app.pointer_move(to, true);
+    assert_eq!(shadows(&app), before + 1);
+    assert_eq!(app.texts().iter().filter(|s| *s == "One").count(), at_rest + 1);
+    app.press(Key::Escape);
+    assert_eq!(shadows(&app), before);
+    app.pointer_up(to);
+    assert_eq!(app.bounds("One").y, app.bounds("Two").y);
+    app.pointer_down(from).pointer_move(to, true).pointer_up(to);
+    assert!(app.bounds("One").y > app.bounds("Two").y);
+    assert_eq!(shadows(&app), before);
+}
+
+#[test]
+fn dock_preview_receives_the_active_panel_id() {
+    let mut app = Harness::rx(720.0, 520.0, |cx| {
+        let mut layout = tabs();
+        layout.split(3, DockAxis::Vertical);
+        Dock::new(cx.input(layout), Text::untranslated("Workspace"),
+            Text::untranslated("Split"), Text::untranslated("Move"))
+            .panel(1, Text::untranslated("First"), |_| label(Text::untranslated("Pane")).into())
+            .panel(2, Text::untranslated("Second"), |_| label(Text::untranslated("Other")).into())
+            .panel(3, Text::untranslated("Third"), |_| label(Text::untranslated("Destination")).into())
+            .drag_preview(|_, ids| label(Text::data(format!("Panel #{}", ids[0]))).into())
+            .into()
+    });
+    app.click("Second");
+    let from = app.bounds(Role::Button.labeled("Move")).center();
+    let to = app.bounds("Destination").center();
+    app.pointer_down(from).pointer_move(to, true);
+    assert!(app.texts().iter().any(|s| s == "Panel #2"));
+    app.pointer_up(to);
+    assert!(!app.texts().iter().any(|s| s == "Panel #2"));
+}

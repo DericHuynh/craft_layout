@@ -133,8 +133,8 @@ pub fn key_down(code: u32, modifier_bits: u32) {
     }
 }
 
-/// Advance to `now`; the frame's length in words (0 when nothing changed),
-/// at [`frame_ptr`].
+/// Advance to `now` and encode a frame for headless Canvas 2D. Returns its
+/// length in words at [`frame_ptr`] (0 for no change).
 pub fn frame(now: f64) -> usize {
     with_host(|host| {
         let frame = host.app.as_mut().and_then(|app| app.frame(now)).map_or((0, 0), |words| (words.as_ptr() as usize, words.len()));
@@ -159,9 +159,9 @@ pub fn layers_ptr() -> *const u32 {
     with_host(|host| host.app.as_ref().map_or(core::ptr::null(), |app| app.layers().as_ptr()))
 }
 
-/// Turn compositing on or off for the 2D canvas host (`drawLayers` in
-/// `web/craft-canvas.js`), whose clips cut shapes inexactly
-/// (`crate::debug::set_clips_cut`); the next frame repaints everything.
+/// Toggle compositing for headless Canvas 2D (`web/craft-headless.js`,
+/// `drawLayers`). Adjust damage for clips that cut shapes inexactly
+/// (`crate::debug::set_clips_cut`) and repaint everything next frame.
 pub fn compositing(on: bool) {
     // The canvas host's 2D context antialiases a shape its clip cuts.
     crate::debug::set_clips_cut(on);
@@ -200,7 +200,7 @@ pub fn icon_ptr(id: u32) -> *const u8 {
 }
 
 /// An image's size as `width << 16 | height` (0 when there is none), for
-/// the canvas host.
+/// the headless Canvas 2D renderer.
 pub fn image_size(id: u32) -> u32 {
     crate::image::size(crate::image::ImageId(id)).map_or(0, |(w, h)| (w.min(0xffff) << 16) | h.min(0xffff))
 }
@@ -245,7 +245,17 @@ pub fn a11y_update(reset: u32) -> usize {
     })
 }
 
-/// Where the last [`a11y`] or [`a11y_update`]'s JSON starts.
+/// A mirror opting into [`WebApp::write_accessibility_patch`] can update
+/// the bounds of an existing node without re-reading all its semantics.
+pub fn a11y_patch(reset: u32) -> usize {
+    with_host(|host| {
+        let Some(app) = &mut host.app else { return 0 };
+        app.write_accessibility_patch(reset != 0, &mut host.a11y);
+        host.a11y.len()
+    })
+}
+
+/// Where the last [`a11y`], [`a11y_update`] or [`a11y_patch`]'s JSON starts.
 pub fn a11y_ptr() -> *const u8 {
     with_host(|host| host.a11y.as_ptr())
 }
@@ -604,11 +614,14 @@ pub fn input(text: &str) -> bool {
 /// Export an app to `web/craft-canvas.js` from a `cdylib` crate:
 /// `craft_ui::export_app!(app);` with `#[view] fn app(cx: &mut Ui)`.
 ///
-/// The exports are declared with `wasm-bindgen` (the `bindgen` feature), so
-/// the module is built with `wasm-bindgen --target web` and started through
-/// its glue: `const exports = await init(); run(canvas, exports)`. The
-/// functions keep their names and take and return only numbers; pointers
-/// are offsets into the module's memory, which the page reads.
+/// Interactive apps also export the WebGPU bindings with
+/// `pub use craft_ui_gpu::web::{craft_gpu_attach, craft_gpu_frame};`
+/// on Wasm. Build with the `bindgen` feature and `wasm-bindgen --target web`.
+/// Import the generated module as a namespace (`import * as bindings`)
+/// and pass it to `await runWebGPU(canvas, bindings)` from `web/craft-canvas.js`.
+///
+/// The macro's functions take and return only numbers. Pointers are offsets
+/// into the module's memory, which the page reads.
 #[cfg(feature = "bindgen")]
 #[macro_export]
 macro_rules! export_app {
@@ -754,6 +767,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_a11y_update(reset: u32) -> usize {
                 h::a11y_update(reset)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_a11y_patch(reset: u32) -> usize {
+                h::a11y_patch(reset)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_a11y_ptr() -> *const u8 {

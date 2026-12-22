@@ -56,6 +56,29 @@ pub(crate) fn band(i: usize, n: usize, width: f32, gap: f32) -> (f32, f32) {
     (step * i as f32 + (step - bar) / 2.0, bar)
 }
 
+/// Round only the far end. A negative observation grows downward.
+fn bar_path(c: &mut crate::paint::Canvas, x: f32, w: f32, base: f32, tip: f32, radius: f32) -> &mut crate::paint::Canvas {
+    let height = (base - tip).abs();
+    let r = radius.min(w * 0.5).min(height);
+    if r <= 0.0 { return c.rect(x, base.min(tip), w, height); }
+    let shoulder = if tip < base { tip + r } else { tip - r };
+    c.move_to(x, base).line_to(x, shoulder)
+        .quad_to(x, tip, x + r, tip).line_to(x + w - r, tip)
+        .quad_to(x + w, tip, x + w, shoulder).line_to(x + w, base).close()
+}
+
+/// The exposed ends of each positive and negative stack. Zero-length
+/// marks do not hide the preceding mark.
+fn stack_tips(layers: &[Vec<(f32, f32)>]) -> Vec<[usize; 2]> {
+    let mut tips = alloc::vec![[usize::MAX; 2]; layers.first().map_or(0, Vec::len)];
+    for (series, layer) in layers.iter().enumerate() {
+        for (tip, &(start, end)) in tips.iter_mut().zip(layer) {
+            if start != end { tip[usize::from(end < start)] = series; }
+        }
+    }
+    tips
+}
+
 /// How many labels to skip between those drawn, so labels about `label`
 /// wide fit `width` for `n` rows.
 pub(crate) fn label_every(n: usize, width: f32, label: f32) -> usize {
@@ -110,6 +133,7 @@ pub struct Chart<'b, T: 'static> {
     primary: Option<Text>,
     extra: Vec<Series<'b, T>>,
     stacked: bool,
+    bar_radius: f32,
     scale: ChartScale,
     window: Option<super::Binding<'b, ChartWindow>>,
     /// A candle's open, high, low and close.
@@ -144,7 +168,7 @@ impl<'b, L: crate::rx::ItemText + Clone + PartialEq + 'static> Chart<'b, (L, f32
 
 impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
-        Chart { caps: Default::default(), kind, primary: None, extra: Vec::new(), scale: ChartScale::Linear, stacked: false, window: None, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
+        Chart { caps: Default::default(), kind, primary: None, extra: Vec::new(), scale: ChartScale::Linear, stacked: false, bar_radius: 0.0, window: None, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
     }
     /// A bar per row.
     pub fn bar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Bar, rows, label, value) }
@@ -170,6 +194,9 @@ impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     pub fn radar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Radar, rows, label, value) }
     /// A pie with a hole, its radius this share of the pie's (a donut).
     pub fn inner_radius(mut self, ratio: f32) -> Self { if let Kind::Pie { inner } = &mut self.kind { *inner = ratio.clamp(0.0, 0.95); } self }
+    /// Round the ends of bars away from zero, in logical pixels. Defaults
+    /// to square corners. Stacked bars keep square joins between series.
+    pub fn bar_radius(mut self, radius: f32) -> Self { self.bar_radius = radius.max(0.0); self }
     /// Each row's color (else the theme's chart colors in turn; a line's is
     /// its first row's).
     pub fn color(mut self, f: impl Fn(&T) -> Color + 'b) -> Self { self.color = Some(Box::new(f)); self }
@@ -195,7 +222,7 @@ capabilities!([T: Clone + PartialEq + 'static] Chart<T>, caps => );
 
 impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, T> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Chart { caps, kind, rows, label, value, ohlc, color, ticks, name, id, style, primary, extra, scale, stacked, window } = self;
+        let Chart { caps, kind, rows, label, value, ohlc, color, ticks, name, id, style, primary, extra, scale, stacked, bar_radius, window } = self;
         let root = {
             let ohlc: Option<&'b dyn Fn(&T) -> [f32; 4]> = match ohlc { Some(f) => Some(&**cx.alloc(f)), None => None };
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
@@ -287,7 +314,9 @@ impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, 
             };
             let geometry = cx.derive(move |cx| {
                 if matches!(kind, Kind::Radar | Kind::Pie { .. }) { return None; }
-                Some(Plot::new(&values(cx), &cx[rows], extra, stacked, scale, kind, ticks, ohlc))
+                let plot = Plot::new(&values(cx), &cx[rows], extra, stacked, scale, kind, ticks, ohlc);
+                let tips = if stacked && kind == Kind::Bar && bar_radius > 0.0 { stack_tips(&plot.layers) } else { Vec::new() };
+                Some((plot, tips))
             });
             let canvas = explorer.track(div().size_full().bounds(frame), row_at)
                 .paint(move |cx, c, b| {
@@ -346,7 +375,7 @@ impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, 
                         }
                         _ => {
                             let (px, py, pw, ph) = plot(b);
-                            let Some(data) = &cx[geometry] else { return; };
+                            let Some((data, tips)) = &cx[geometry] else { return; };
                             let (lo, hi, marks) = &data.axis;
                             let y = |t: f32| py + ph - (t - lo) / (hi - lo) * ph;
                             let y_of = |v: f32| y(scale.project(v).clamp(*lo, *hi));
@@ -382,7 +411,8 @@ impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, 
                                         };
                                         let (a, b) = (y_of(start * k), y_of(end * k));
                                         let col = tone(if named { series::tone(series) } else { color_of(i, &list[i]) });
-                                        c.rect(px + x, a.min(b), w, (a - b).abs()).fill(if hover.is_some_and(|h| h != i) { col.with_alpha(0.6) } else { col });
+                                        let radius = if tips.is_empty() || tips[i][usize::from(end < start)] == series { bar_radius } else { 0.0 };
+                                        bar_path(c, px + x, w, a, b, radius).fill(if hover.is_some_and(|h| h != i) { col.with_alpha(0.6) } else { col });
                                     }
                                 },
                                 Kind::Line { area, dots } => for (series, layer) in data.layers.iter().enumerate() {
@@ -547,6 +577,48 @@ mod tests {
             assert!(x >= i as f32 * 100.0 && x + w <= (i + 1) as f32 * 100.0);
             assert_eq!(w, 70.0);
         }
+    }
+
+    #[test]
+    fn bar_radius_is_opt_in_and_zero_height_stays_flat() {
+        let chart = Chart::bar(|_| Vec::<u8>::new(), |_, _| Text::default(), |_| 0.0);
+        assert_eq!(chart.bar_radius, 0.0);
+        let chart = chart.bar_radius(-2.0);
+        assert_eq!(chart.bar_radius, 0.0);
+        let radius = chart.bar_radius(6.0).bar_radius;
+        assert_eq!(radius, 6.0);
+        for (tip, requested) in [(2.0, 0.0), (18.0, 0.0), (10.0, radius)] {
+            let mut actual = crate::paint::Canvas::default();
+            let mut expected = crate::paint::Canvas::default();
+            bar_path(&mut actual, 3.0, 8.0, 10.0, tip, requested);
+            expected.rect(3.0, tip.min(10.0), 8.0, (10.0 - tip).abs());
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn bar_radius_rounds_the_tip_and_clamps_to_width_and_height() {
+        for (tip, shoulder, r) in [(2.0, 5.0, 3.0), (18.0, 15.0, 3.0),
+                                   (9.0, 10.0, 1.0), (11.0, 10.0, 1.0)] {
+            let mut actual = crate::paint::Canvas::default();
+            let mut expected = crate::paint::Canvas::default();
+            bar_path(&mut actual, 2.0, 6.0, 10.0, tip, 8.0);
+            expected.move_to(2.0, 10.0).line_to(2.0, shoulder)
+                .quad_to(2.0, tip, 2.0 + r, tip).line_to(8.0 - r, tip)
+                .quad_to(8.0, tip, 8.0, shoulder).line_to(8.0, 10.0).close();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn rounded_stacks_keep_the_last_nonzero_tip_on_each_side() {
+        let layers = [
+            alloc::vec![(0.0, 4.0), (0.0, -2.0)],
+            alloc::vec![(0.0, -3.0), (0.0, 2.0)],
+            alloc::vec![(4.0, 9.0), (-2.0, -3.0)],
+            alloc::vec![(9.0, 9.0), (2.0, 2.0)],
+        ];
+        assert_eq!(stack_tips(&layers), [[2, 1], [1, 2]]);
     }
 
     /// GPUI's `a_label_count_spreads_labels_from_the_first_item_to_the_last`.

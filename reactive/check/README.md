@@ -1,55 +1,63 @@
 # cargo craft
 
-`cargo craft <check|build|test|clippy|..> [cargo args]` runs the cargo command
-and adds a `help: craft: ..` line to the borrow errors on craft_reactive and
-craft_ui contexts and handles. rustc words those errors in its own terms
-(`cannot borrow `*cx` as mutable more than once at a time`), and no library
-can reword them.
+`cargo craft <check|build|test|clippy|..> [cargo args]` runs Cargo and adds
+Craft-specific help to Rust borrow errors involving `craft_planes` and
+`craft_ui`. It preserves Cargo's exit status and supports both terminal
+and JSON diagnostics.
 
-```
+For example, borrowing two settings through the same context produces
+this error and hint.
+
+```text
 error[E0499]: cannot borrow `*cx` as mutable more than once at a time
- --> src/bin/two_fields.rs:8:18
+ --> src/bin/two_fields.rs:9:18
   |
-7 |     let a = &mut cx[settings.enabled];
+8 |     let a = &mut cx[settings.enabled];
   |                  -- first mutable borrow occurs here
-8 |     let b = &mut cx[settings.volume];
+9 |     let b = &mut cx[settings.volume];
   |                  ^^ second mutable borrow occurs here
-9 |     *a = *b > 0.0;
-  |     ------------- first borrow later used here
-  |
-  = help: craft: `cx[..]` borrows all of `cx`, so two fields can't be held mutably at once this way; for fields of one model use `let ..Mut { mut enabled, mut volume, .. } = cx.fields(settings);` ..
+...
+  = help: craft: `cx[..]` borrows all of `cx`, so two fields can't be held mutably at once this way. Use `let mut fields = cx.fields(settings);` and access `*fields.enabled` and `*fields.volume`
 ```
 
-| rustc error | the note |
+| Rust error | Suggested fix |
 |---|---|
-| E0499, two `cx[..]` held mutably | write one then the other, in `cx.transaction`; `cx.fields(model)` for fields of one model |
-| E0502, a `cx[..]` read or write still in use | copy the value out first |
-| E0596, a write in a rule | rules only read; write in an effect's apply or a handler |
-| E0594, `cx[derived] = ..` | derived values are computed; write their inputs, or use `cx.writable` |
-| E0521, a handle escaping its root or scope | keep the value, or make the handle outside |
+| E0499, two mutable borrows of `cx[..]` | Write sequentially in `cx.transaction`, or borrow one model's fields with `cx.fields(model)` |
+| E0502, overlapping reads and writes | Copy or clone the value before writing |
+| E0596, mutation inside a read-only rule | Write in an effect's apply callback or a handler |
+| E0594, assignment to `cx[derived]` | Write the inputs or use `cx.writable` |
+| E0521, handle escaping a `fresh` root or child scope | Keep the value or create the handle in the outer scope |
 
-An error gets a note only when the indexed name is a craft context: a closure
-parameter of a method that hands one (`src/methods.rs`), or a parameter typed
-`Cx`, `Ctx`, `Ui`, `Sub` or `Scoped`. A `Vec` indexed the same way gets none.
+`craft_planes::fresh` gives each root and child scope its own lifetime.
+`craft_planes::root` uses runtime checks. The lifetime diagnostics use
+`fresh` in both fixtures.
+
+The checker identifies a context from a closure's callee, a type annotation
+(`Cx`, `Ctx`, `Ui` or `Sub`), or the handle types reported by rustc.
+Standard iterator methods such as `map` need a context annotation or a
+parameter named `cx`.
 
 ## Install
 
-```
+```sh
 cargo install --path reactive/check
 ```
 
 ## rust-analyzer
 
-With `--message-format=json` it passes cargo's JSON through, the notes added,
-so the editor shows them:
+With `--message-format=json`, the checker adds the help to Cargo's JSON
+diagnostics so the editor can display it.
 
 ```json
-"rust-analyzer.check.overrideCommand": ["cargo", "craft", "check", "--workspace", "--all-targets", "--message-format=json"]
+{
+  "rust-analyzer.check.overrideCommand": ["cargo", "craft", "check", "--workspace", "--all-targets", "--message-format=json"]
+}
 ```
 
 ## Tests
 
-`cargo test` here: `tests/fixture.rs` checks every mistake in `fixture/` (one
-binary each, failing to compile on purpose) gets its note and the plain `Vec`
-errors none; `tests/context_methods.rs` keeps `src/methods.rs` equal to the
-methods in `reactive/src` and `ui/src` that hand a closure a context.
+Run `cargo test --manifest-path reactive/check/Cargo.toml` from the repository
+root. The fixture suite checks every intentionally failing binary, verifies
+the terminal and JSON hints, and checks ordinary `Vec` errors receive no
+Craft hint. The method inventory test checks `src/methods.rs` against
+`reactive/planes/src` and `ui/src`.

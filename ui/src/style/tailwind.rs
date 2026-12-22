@@ -21,64 +21,90 @@ use super::*;
 /// Tailwind's names for an element's own style.
 pub trait Tailwind: Styled {
 
+    /// Remove the element from layout. Use [`Self::invisible`] to reserve its space.
     #[inline(always)]
     fn hidden(self) -> Self { self.op(Op::Display(Display::Hidden)) }
+    /// Restore drawing after [`Self::invisible`]. The display mode stays unchanged.
     #[inline(always)]
     fn visible(self) -> Self { self.op(Op::Visible(true)) }
+    /// Hide the element while keeping its space in layout.
     #[inline(always)]
     fn invisible(self) -> Self { self.op(Op::Visible(false)) }
     /// Never narrower than the content's longest word, here and in what it
     /// contains (CSS `min-width: min-content`).
     #[inline(always)]
     fn min_w_content(self) -> Self { self.op(Op::MinW(Some(Length::MinContent))) }
+    /// Set a square aspect ratio.
     #[inline(always)]
     fn aspect_square(self) -> Self { self.op(Op::Aspect(Some(1.0))) }
+    /// Set the width to height ratio to 16∶9.
     #[inline(always)]
     fn aspect_video(self) -> Self { self.op(Op::Aspect(Some(16.0 / 9.0))) }
+    /// Clear the background fill.
     #[inline(always)]
     fn bg_none(self) -> Self { self.op(Op::Bg(None)) }
+    /// Draw the border with dashes.
     #[inline(always)]
     fn border_dashed(self) -> Self { self.op(Op::Dashed(true)) }
+    /// Clip content that extends outside the element on either axis.
     #[inline(always)]
     fn overflow_hidden(self) -> Self { self.op(Op::Clip(true)) }
+    /// Alias of [`Self::overflow_hidden`]. Clipping currently applies to both axes.
     #[inline(always)]
     fn overflow_x_hidden(self) -> Self { self.op(Op::Clip(true)) }
+    /// Alias of [`Self::overflow_hidden`]. Clipping currently applies to both axes.
     #[inline(always)]
     fn overflow_y_hidden(self) -> Self { self.op(Op::Clip(true)) }
 
+    /// Show a pointing hand over the element.
     #[inline(always)]
     fn cursor_pointer(self) -> Self { self.op(Op::Cursor(true)) }
+    /// Clear the pointing hand and let the host choose the default cursor.
     #[inline(always)]
     fn cursor_default(self) -> Self { self.op(Op::Cursor(false)) }
+    /// Tailwind's `cursor-text` currently behaves like [`Self::cursor_default`].
     #[inline(always)]
     fn cursor_text(self) -> Self { self.op(Op::Cursor(false)) }
+    /// Tailwind's `cursor-move` currently behaves like [`Self::cursor_default`].
     #[inline(always)]
     fn cursor_move(self) -> Self { self.op(Op::Cursor(false)) }
+    /// Tailwind's `cursor-not-allowed` currently behaves like [`Self::cursor_default`].
     #[inline(always)]
     fn cursor_not_allowed(self) -> Self { self.op(Op::Cursor(false)) }
+    /// Tailwind's `cursor-grab` currently behaves like [`Self::cursor_default`].
     #[inline(always)]
     fn cursor_grab(self) -> Self { self.op(Op::Cursor(false)) }
+    /// Tailwind's `cursor-col-resize` currently behaves like [`Self::cursor_default`].
     #[inline(always)]
     fn cursor_col_resize(self) -> Self { self.op(Op::Cursor(false)) }
+    /// Tailwind's `cursor-row-resize` currently behaves like [`Self::cursor_default`].
     #[inline(always)]
     fn cursor_row_resize(self) -> Self { self.op(Op::Cursor(false)) }
     /// Let pointer events pass through to what is underneath.
     #[inline(always)]
     fn pointer_events_none(self) -> Self { self.op(Op::PointerEvents(false)) }
+    /// Set the font size in logical pixels and use the font's line height.
     #[inline(always)]
     fn text_size(self, px: impl Into<Px>) -> Self { self.font_size(px) }
+    /// Set 12 px text with a 16 px line height.
     #[inline(always)]
     fn text_xs(self) -> Self { self.op(Op::TextSize(12.0, Some(16.0))) }
+    /// Set 14 px text with a 20 px line height.
     #[inline(always)]
     fn text_sm(self) -> Self { self.op(Op::TextSize(14.0, Some(20.0))) }
+    /// Set 16 px text with a 24 px line height.
     #[inline(always)]
     fn text_base(self) -> Self { self.op(Op::TextSize(16.0, Some(24.0))) }
+    /// Set 18 px text with a 28 px line height.
     #[inline(always)]
     fn text_lg(self) -> Self { self.op(Op::TextSize(18.0, Some(28.0))) }
+    /// Set 20 px text with a 28 px line height.
     #[inline(always)]
     fn text_xl(self) -> Self { self.op(Op::TextSize(20.0, Some(28.0))) }
+    /// Set 24 px text with a 32 px line height.
     #[inline(always)]
     fn text_2xl(self) -> Self { self.op(Op::TextSize(24.0, Some(32.0))) }
+    /// Set 30 px text with a 36 px line height.
     #[inline(always)]
     fn text_3xl(self) -> Self { self.op(Op::TextSize(30.0, Some(36.0))) }
     /// The theme's sans-serif families (Tailwind's `font-sans`).
@@ -118,20 +144,28 @@ pub trait Tailwind: Styled {
     /// Lowercase as small capitals (CSS `font-variant-caps: small-caps`).
     #[inline(always)]
     fn small_caps(self) -> Self { self.font_feature(crate::text::FontFeature::SmallCaps) }
+    /// Request italic text.
     #[inline(always)]
     fn italic(self) -> Self { self.op(Op::Italic(true)) }
+    /// Request upright text.
     #[inline(always)]
     fn not_italic(self) -> Self { self.op(Op::Italic(false)) }
+    /// Draw a line beneath the text.
     #[inline(always)]
     fn underline(self) -> Self { self.op(Op::Decoration(Decoration::Underline)) }
+    /// Strike through the text.
     #[inline(always)]
     fn line_through(self) -> Self { self.op(Op::Decoration(Decoration::LineThrough)) }
+    /// Remove the underline or strikethrough.
     #[inline(always)]
     fn text_decoration_none(self) -> Self { self.op(Op::Decoration(Decoration::None)) }
+    /// Align text to the left in left-to-right layouts and to the right in right-to-left layouts.
     #[inline(always)]
     fn text_left(self) -> Self { self.op(Op::TextAlign(TextAlign::Left)) }
+    /// Center each line of text horizontally.
     #[inline(always)]
     fn text_center(self) -> Self { self.op(Op::TextAlign(TextAlign::Center)) }
+    /// Align text to the right in left-to-right layouts and to the left in right-to-left layouts.
     #[inline(always)]
     fn text_right(self) -> Self { self.op(Op::TextAlign(TextAlign::Right)) }
     /// Lines as full as they go (the default; Tailwind's `text-wrap`).
@@ -145,6 +179,7 @@ pub trait Tailwind: Styled {
     /// One line, never wrapped (Tailwind's `text-nowrap`).
     #[inline(always)]
     fn text_no_wrap(self) -> Self { self.op(Op::NoWrap(true)) }
+    /// Mark clipped text with an ellipsis. Use [`Self::truncate`] to also force a single line.
     #[inline(always)]
     fn text_ellipsis(self) -> Self { self.op(Op::Ellipsis(true)) }
     /// A single line, cut with an ellipsis.
@@ -172,6 +207,7 @@ pub trait Tailwind: Styled {
     /// Debugging hooks of GPUI; no effect.
     #[inline(always)]
     fn debug(self) -> Self { self }
+    /// GPUI compatibility hook for debugging descendants. Leaves the style unchanged.
     #[inline(always)]
     fn debug_below(self) -> Self { self }
 
@@ -277,20 +313,28 @@ pub trait Tailwind: Styled {
     /// A 1px border, as GPUI's `border_y_1`.
     #[inline(always)]
     fn border_y(self, px: impl Into<Px>) -> Self { self.border(Sides::Y, px) }
+    /// Cast a 5% black shadow 1 px down with a 2 px blur.
     #[inline(always)]
     fn shadow_2xs(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(1.0, 2.0, 0.05)])) }
+    /// Cast a 5% black shadow 1 px down with a 2 px blur.
     #[inline(always)]
     fn shadow_xs(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(1.0, 2.0, 0.05)])) }
+    /// Cast a 10% black shadow 1 px down with a 3 px blur.
     #[inline(always)]
     fn shadow_sm(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(1.0, 3.0, 0.1)])) }
+    /// Cast a 10% black shadow 4 px down with a 6 px blur.
     #[inline(always)]
     fn shadow_md(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(4.0, 6.0, 0.1)])) }
+    /// Cast a 10% black shadow 10 px down with a 15 px blur.
     #[inline(always)]
     fn shadow_lg(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(10.0, 15.0, 0.1)])) }
+    /// Cast a 10% black shadow 20 px down with a 25 px blur.
     #[inline(always)]
     fn shadow_xl(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(20.0, 25.0, 0.1)])) }
+    /// Cast a 25% black shadow 25 px down with a 50 px blur.
     #[inline(always)]
     fn shadow_2xl(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(25.0, 50.0, 0.25)])) }
+    /// Remove all box shadows.
     #[inline(always)]
     fn shadow_none(self) -> Self { self.op(Op::Shadows(Vec::new())) }
     /// Scooped corners: `corner_shape(-1.0)`, a quarter circle cut from each
@@ -350,52 +394,76 @@ pub trait Tailwind: Styled {
     /// A color for the top border only (`border-t-color`).
     #[inline(always)]
     fn border_t_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(T, color.into())) }
+    /// Set the color of the right border only.
     #[inline(always)]
     fn border_r_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(R, color.into())) }
+    /// Set the color of the bottom border only.
     #[inline(always)]
     fn border_b_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(B, color.into())) }
+    /// Set the color of the left border only.
     #[inline(always)]
     fn border_l_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(L, color.into())) }
+    /// Request a font weight of 100 (thin).
     #[inline(always)]
     fn font_thin(self) -> Self { self.font_weight(FontWeight::THIN) }
+    /// Request a font weight of 300 (light).
     #[inline(always)]
     fn font_light(self) -> Self { self.font_weight(FontWeight::LIGHT) }
+    /// Request a font weight of 400 (normal).
     #[inline(always)]
     fn font_normal(self) -> Self { self.font_weight(FontWeight::NORMAL) }
+    /// Request a font weight of 500 (medium).
     #[inline(always)]
     fn font_medium(self) -> Self { self.font_weight(FontWeight::MEDIUM) }
+    /// Request a font weight of 600 (semibold).
     #[inline(always)]
     fn font_semibold(self) -> Self { self.font_weight(FontWeight::SEMIBOLD) }
+    /// Request a font weight of 700 (bold).
     #[inline(always)]
     fn font_bold(self) -> Self { self.font_weight(FontWeight::BOLD) }
+    /// Request a font weight of 800 (extrabold).
     #[inline(always)]
     fn font_extrabold(self) -> Self { self.font_weight(FontWeight::EXTRA_BOLD) }
+    /// Set 36 px text with a 40 px line height.
     #[inline(always)]
     fn text_4xl(self) -> Self { self.op(Op::TextSize(36.0, Some(40.0))) }
+    /// Set 48 px text with a 48 px line height.
     #[inline(always)]
     fn text_5xl(self) -> Self { self.op(Op::TextSize(48.0, Some(48.0))) }
+    /// Set 60 px text with a 60 px line height.
     #[inline(always)]
     fn text_6xl(self) -> Self { self.op(Op::TextSize(60.0, Some(60.0))) }
+    /// Display the text in uppercase.
     #[inline(always)]
     fn uppercase(self) -> Self { self.op(Op::Transform(Transform::Upper)) }
+    /// Display the text in lowercase.
     #[inline(always)]
     fn lowercase(self) -> Self { self.op(Op::Transform(Transform::Lower)) }
+    /// Uppercase the first character of each space-separated word.
     #[inline(always)]
     fn capitalize(self) -> Self { self.op(Op::Transform(Transform::Capitalize)) }
+    /// Set letter spacing to -0.025 em.
     #[inline(always)]
     fn tracking_tight(self) -> Self { self.op(Op::Tracking(-0.025)) }
+    /// Set letter spacing to 0.025 em.
     #[inline(always)]
     fn tracking_wide(self) -> Self { self.op(Op::Tracking(0.025)) }
+    /// Set letter spacing to 0.05 em.
     #[inline(always)]
     fn tracking_wider(self) -> Self { self.op(Op::Tracking(0.05)) }
+    /// Match the line height to the font size.
     #[inline(always)]
     fn leading_none(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.0))) }
+    /// Set the line height to 1.25 times the font size.
     #[inline(always)]
     fn leading_tight(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.25))) }
+    /// Set the line height to 1.375 times the font size.
     #[inline(always)]
     fn leading_snug(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.375))) }
+    /// Set the line height to 1.5 times the font size.
     #[inline(always)]
     fn leading_normal(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.5))) }
+    /// Set the line height to 1.625 times the font size.
     #[inline(always)]
     fn leading_relaxed(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.625))) }
     /// A ring right outside the border, as Tailwind's `ring-{width}`: an
@@ -409,10 +477,13 @@ pub trait Tailwind: Styled {
     /// The outline's width on the top only, like `border-t`.
     #[inline(always)]
     fn outline_t(self, width: f32) -> Self { self.op(Op::OutlineWidth(T, width)) }
+    /// Set the right outline width in logical pixels.
     #[inline(always)]
     fn outline_r(self, width: f32) -> Self { self.op(Op::OutlineWidth(R, width)) }
+    /// Set the bottom outline width in logical pixels.
     #[inline(always)]
     fn outline_b(self, width: f32) -> Self { self.op(Op::OutlineWidth(B, width)) }
+    /// Set the left outline width in logical pixels.
     #[inline(always)]
     fn outline_l(self, width: f32) -> Self { self.op(Op::OutlineWidth(L, width)) }
     /// Left and right.
@@ -424,6 +495,7 @@ pub trait Tailwind: Styled {
     /// No outline on any side.
     #[inline(always)]
     fn outline_none(self) -> Self { self.op(Op::OutlineWidth(ALL, 0.0)) }
+    /// Draw the outline with dashes.
     #[inline(always)]
     fn outline_dashed(self) -> Self { self.op(Op::OutlineDashed(true)) }
     /// The popover surface of GPUI-Kit: popover colors, border, radius and shadow.
@@ -3092,14 +3164,19 @@ pub trait TailwindSequence: SequenceStyle {
     #[inline(always)]
     fn contour_spacing(self) -> Self { self.op(Op::ContourSpacing(true)) }
 
+    /// Arrange children horizontally in the reading direction.
     #[inline(always)]
     fn flex_row(self) -> Self { self.op(Op::Direction(Direction::Row, false)) }
+    /// Arrange children horizontally in reverse reading order.
     #[inline(always)]
     fn flex_row_reverse(self) -> Self { self.op(Op::Direction(Direction::Row, true)) }
+    /// Stack children from top to bottom.
     #[inline(always)]
     fn flex_col(self) -> Self { self.op(Op::Direction(Direction::Column, false)) }
+    /// Stack children from bottom to top.
     #[inline(always)]
     fn flex_col_reverse(self) -> Self { self.op(Op::Direction(Direction::Column, true)) }
+    /// Wrap items onto a new line when they no longer fit.
     #[inline(always)]
     fn flex_wrap(self) -> Self { self.op(Op::Wrap(true)) }
     /// Wrapped lines of similar length (as `text-wrap: balance` for words):
@@ -3107,38 +3184,52 @@ pub trait TailwindSequence: SequenceStyle {
     /// three and one. Implies `flex_wrap`.
     #[inline(always)]
     fn flex_wrap_balance(self) -> Self { self.op(Op::Wrap(true)).op(Op::WrapLines(crate::style::WrapLines { balance: true, ..crate::style::WrapLines::DEFAULT })) }
+    /// Alias of [`Self::flex_wrap`]. Wrapped lines keep their original order.
     #[inline(always)]
     fn flex_wrap_reverse(self) -> Self { self.op(Op::Wrap(true)) }
     /// Keep the items on one line.
     #[inline(always)]
     fn flex_no_wrap(self) -> Self { self.op(Op::Wrap(false)) }
+    /// Pack items at the start of the main axis.
     #[inline(always)]
     fn justify_start(self) -> Self { self.op(Op::Justify(Justify::Start)) }
+    /// Pack items at the end of the main axis.
     #[inline(always)]
     fn justify_end(self) -> Self { self.op(Op::Justify(Justify::End)) }
+    /// Center the group of items along the main axis.
     #[inline(always)]
     fn justify_center(self) -> Self { self.op(Op::Justify(Justify::Center)) }
+    /// Distribute free space equally between adjacent items.
     #[inline(always)]
     fn justify_between(self) -> Self { self.op(Op::Justify(Justify::Between)) }
+    /// Distribute free space around each item, leaving half a gap at each end.
     #[inline(always)]
     fn justify_around(self) -> Self { self.op(Op::Justify(Justify::Around)) }
+    /// Distribute free space equally between items and at both ends.
     #[inline(always)]
     fn justify_evenly(self) -> Self { self.op(Op::Justify(Justify::Evenly)) }
     /// Line alignment of wrapped content; craft wraps from the start.
     #[inline(always)]
     fn content_normal(self) -> Self { self }
+    /// Tailwind's `content-center` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_center(self) -> Self { self }
+    /// Tailwind's `content-start` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_start(self) -> Self { self }
+    /// Tailwind's `content-end` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_end(self) -> Self { self }
+    /// Tailwind's `content-between` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_between(self) -> Self { self }
+    /// Tailwind's `content-around` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_around(self) -> Self { self }
+    /// Tailwind's `content-evenly` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_evenly(self) -> Self { self }
+    /// Tailwind's `content-stretch` has no effect. Craft stacks wrapped lines from the start.
     #[inline(always)]
     fn content_stretch(self) -> Self { self }
 }
@@ -3171,14 +3262,19 @@ impl<T: GridStyle> TailwindGrid for T {}
 /// Tailwind's names for a container's parameters (`gap_2`, `items_center`).
 pub trait TailwindContainer: ContainerStyle {
 
+    /// Align children to the start of the cross axis.
     #[inline(always)]
     fn items_start(self) -> Self { self.op(Op::Items(Align::Start)) }
+    /// Align children to the end of the cross axis.
     #[inline(always)]
     fn items_end(self) -> Self { self.op(Op::Items(Align::End)) }
+    /// Center each child on the cross axis.
     #[inline(always)]
     fn items_center(self) -> Self { self.op(Op::Items(Align::Center)) }
+    /// Currently uses [`Self::items_start`]. Text baselines can differ.
     #[inline(always)]
     fn items_baseline(self) -> Self { self.op(Op::Items(Align::Start)) }
+    /// Stretch children to fill their line or cell on the cross axis.
     #[inline(always)]
     fn items_stretch(self) -> Self { self.op(Op::Items(Align::Stretch)) }
     /// Sets the gap between columns.
@@ -5148,6 +5244,7 @@ pub trait TailwindInsets: Insets {
     /// and `-translate-y-1/2`.
     #[inline(always)]
     fn translate_center_x(self) -> Self { self.item_op(Op::CenterAnchor(0)) }
+    /// Move a positioned item back by half its height to center it on its vertical inset.
     #[inline(always)]
     fn translate_center_y(self) -> Self { self.item_op(Op::CenterAnchor(1)) }
     // @generated begin: from tests/style_table.rs, `STYLE_TABLE_WRITE=1 cargo test --test style_table`
@@ -6709,17 +6806,22 @@ pub trait TailwindGrows: Grows {
     /// Grow to fill the free space, as `flex: 1 1 0%`.
     #[inline(always)]
     fn flex_1(self) -> Self { self.item_op(Op::Grow(1.0)) }
+    /// Set the grow weight to one, leaving the shrink setting unchanged.
     #[inline(always)]
     fn flex_auto(self) -> Self { self.item_op(Op::Grow(1.0)) }
+    /// Keep the item at its preferred size unless it needs to shrink.
     #[inline(always)]
     fn flex_initial(self) -> Self { self.item_op(Op::Grow(0.0)).item_op(Op::Shrink(true)) }
     /// Neither grow nor shrink, as `flex: none`.
     #[inline(always)]
     fn flex_none(self) -> Self { self.item_op(Op::Grow(0.0)).item_op(Op::Shrink(false)) }
+    /// Give the item one share of the free space along the main axis.
     #[inline(always)]
     fn flex_grow(self) -> Self { self.item_op(Op::Grow(1.0)) }
+    /// Keep the item from growing into free space.
     #[inline(always)]
     fn flex_grow_0(self) -> Self { self.item_op(Op::Grow(0.0)) }
+    /// Set the grow weight to one, as in [`Self::flex_grow`].
     #[inline(always)]
     fn flex_grow_1(self) -> Self { self.item_op(Op::Grow(1.0)) }
     /// Grow with `weight` against the other growing siblings.
@@ -6733,6 +6835,7 @@ pub trait TailwindGrows: Grows {
     /// Never shrink below the item's size.
     #[inline(always)]
     fn flex_shrink_0(self) -> Self { self.item_op(Op::Shrink(false)) }
+    /// Allow this item to shrink when the line overflows, as in [`Self::flex_shrink`].
     #[inline(always)]
     fn flex_shrink_1(self) -> Self { self.item_op(Op::Shrink(true)) }
 }
@@ -6741,18 +6844,25 @@ impl<T: Grows> TailwindGrows for T {}
 
 /// Tailwind's names for an item's own alignment (`self_center`).
 pub trait TailwindAligns: Aligns {
+    /// Align this item to the start of the cross axis.
     #[inline(always)]
     fn self_start(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Start))) }
+    /// Align this item to the end of the cross axis.
     #[inline(always)]
     fn self_end(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::End))) }
+    /// Alias of [`Self::self_start`].
     #[inline(always)]
     fn self_flex_start(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Start))) }
+    /// Alias of [`Self::self_end`].
     #[inline(always)]
     fn self_flex_end(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::End))) }
+    /// Center this item on the cross axis.
     #[inline(always)]
     fn self_center(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Center))) }
+    /// Currently uses [`Self::self_start`]. Text baselines can differ.
     #[inline(always)]
     fn self_baseline(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Start))) }
+    /// Stretch this item across its line or cell.
     #[inline(always)]
     fn self_stretch(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Stretch))) }
 }
@@ -6761,6 +6871,7 @@ impl<T: Aligns> TailwindAligns for T {}
 
 /// Tailwind's names for a grid item's span.
 pub trait TailwindSpans: Spans {
+    /// Span all columns of the parent grid.
     #[inline(always)]
     fn col_span_full(self) -> Self { self.item_op(Op::ColSpan(u16::MAX / 2)) }
 

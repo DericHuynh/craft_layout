@@ -1,0 +1,21 @@
+[package]
+name = "house_lights"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "demo"
+
+[workspace]
+
+[features]
+desktop = ["dep:craft_ui_desktop"]
+auto-reload = ["craft_ui/auto-reload"]
+
+[dependencies]
+craft_ui = { path = "../..", features = ["tailwind"] }
+craft_ui_desktop = { path = "../../desktop", optional = true }
+
+[[bin]]
+name = "desktop"
+path = "src/bin/desktop.rs"
+required-features = ["desktop"]

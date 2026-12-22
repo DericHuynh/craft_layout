@@ -25,9 +25,6 @@ crate::local::window_local! {
 
 /// Runs `f` with the root, if there is one and it is not already running;
 /// then the handler calls queued while it ran.
-/// Whether the root context is free to take (`with_root` would run).
-pub(crate) fn root_free() -> bool { ROOT.with(|root| root.borrow().is_some()) }
-
 pub(crate) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> {
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
     // Dropped before `root` when a panic unwinds.
@@ -375,7 +372,7 @@ pub(crate) fn drop_root() {
 }
 
 /// The app's rules whose values differ from their recomputation
-/// ([`craft_reactive::Cx::__audit`]): each read something the graph does
+/// ([`craft_planes::Cx::__audit`]): each read something the graph does
 /// not track, or is not deterministic.
 #[doc(hidden)]
 pub fn __audit() -> Vec<craft_planes::Mismatch> {
@@ -385,7 +382,7 @@ pub fn __audit() -> Vec<craft_planes::Mismatch> {
     { Vec::new() }
 }
 
-/// The app graph's census ([`craft_reactive::Cx::__census`]): which code
+/// The app graph's census ([`craft_planes::Cx::__census`]): which code
 /// made its derived cells, for measuring (`tests/census.rs`).
 #[doc(hidden)]
 pub fn __census() -> Option<craft_planes::Census> { with_root(|cx| cx.__census()) }

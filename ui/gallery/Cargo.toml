@@ -12,28 +12,35 @@ description = "A gallery of craft_ui patterns: a dashboard, a task list, async d
 crate-type = ["cdylib", "rlib"]
 
 [features]
+auto-reload = ["craft_ui/auto-reload"]
+hot-reload = ["craft_ui/hot-reload"]
+# Native development, independently recompile the Tasks rules.
+rule-reload = ["hot-reload"]
 cli = ["craft_ui/std"]
 default = ["component-tests"]
 # craft_ui's component tests in the page, run and replayed by each
 # component's Tests card (1.4 MB of the module after wasm-opt).
 component-tests = []
-# Draw with WebGPU (Vello on wgpu) where the browser has it. A std build
-# through wasm-bindgen; without it the module is no_std with no imports and
-# draws with the 2D canvas.
+# Interactive builds use wgpu through wasm-bindgen. The smaller no_std
+# WebAssembly build is for headless tests and benchmarks.
 gpu = ["dep:craft_ui_gpu"]
 
 [dependencies]
 craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "font-arabic", "font-japanese", "bindgen", "tailwind", "syntax", "diff"] }
-craft_ui_gpu = { path = "../gpu", optional = true }
 # Float rounding without `std`.
 libm = "0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+craft_ui_gpu = { path = "../gpu", optional = true }
 # A general allocator: the page runs indefinitely.
 dlmalloc = { version = "0.2", features = ["global"] }
 
 [dev-dependencies]
 craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "font-arabic", "font-japanese", "std", "tailwind", "syntax", "diff"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Thread CPU clock for the optional resize benchmark trace.
+libc = "0.2"
 
 [profile.release]
 # Debug sections only: wasm-bindgen reads the target_features section.

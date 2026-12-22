@@ -16,7 +16,7 @@ use crate::rx::{Input, Sub, Text};
 use crate::style::{StyleRefinement, Styled};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
@@ -296,6 +296,13 @@ struct GridRows {
     auto_focus_root: bool,
 }
 
+impl<'b, K: 'static> crate::rx::DragPreview<'b> for Listbox<'b, K> {
+    type Item = K;
+    fn preview_slot(&mut self) -> &mut Option<crate::rx::drag::PreviewContent<'b, K>> {
+        self.dnd.get_or_insert_with(Default::default).preview_slot()
+    }
+}
+
 impl<K: 'static> Styled for Listbox<'_, K> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
@@ -395,6 +402,11 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     pub fn items(mut self, items: impl IntoIterator<Item = K>) -> Self {
         let items: Vec<K> = items.into_iter().collect();
         self.sections = Box::new(move |_| alloc::vec![ListSection::new(items.clone())]);
+        self
+    }
+    /// Name items directly from their keys, for both rendering and search.
+    pub fn label_by<T: Into<Text>>(mut self, label: impl Fn(&K) -> T + 'b) -> Self {
+        self.text = Box::new(move |_, key| label(key).into());
         self
     }
     /// Its items in sections, following cells. A section with no items
@@ -545,6 +557,13 @@ pub struct GridList<'b, K: 'static> {
     list: Listbox<'b, K>,
 }
 
+impl<'b, K: 'static> crate::rx::DragPreview<'b> for GridList<'b, K> {
+    type Item = K;
+    fn preview_slot(&mut self) -> &mut Option<crate::rx::drag::PreviewContent<'b, K>> {
+        self.list.dnd.get_or_insert_with(Default::default).preview_slot()
+    }
+}
+
 impl<K: Ord + Clone + core::fmt::Display + 'static> GridList<'_, K> {
     /// A grid list naming its items by their `Display`.
     pub fn new() -> Self { GridList::labeled(|_, k: &K| Text::data(alloc::format!("{k}"))) }
@@ -605,8 +624,16 @@ impl<'b, K: Ord + Clone + 'static> GridList<'b, K> {
     /// The selection, kept where the app says ([`Listbox::selection`]).
     pub fn selection<S: SelectionValue<K>>(self, value: impl IntoBinding<'b, S>) -> Self { SelectionControl::selection(self, value) }
     /// Its rows' drag and drop.
-    pub fn drag_and_drop(mut self, config: crate::rx::drag::DragAndDrop<'b, K>) -> Self { self.list.dnd = Some(config); self }
+    pub fn drag_and_drop(mut self, config: crate::rx::drag::DragAndDrop<'b, K>) -> Self { config.install(&mut self.list.dnd); self }
+    /// Name rows directly from their keys, for both rendering and search.
+    pub fn label_by<T: Into<Text>>(self, label: impl Fn(&K) -> T + 'b) -> Self {
+        Self { list: self.list.label_by(label) }
+    }
     forward! {
+        /// Bind a search field in the grid. Empty sections disappear while filtering.
+        search(query: impl IntoBinding<'b, String>);
+        /// Choose a custom search predicate.
+        matching(f: impl Fn(&Ctx<'b>, &K, &str) -> bool + 'b);
         /// Its rows, in one untitled section.
         items(items: Vec<K>);
         /// Its rows in sections (each a `rowgroup` named by its title).
@@ -727,11 +754,11 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     // part in keyboard navigation and Shift selection ranges.
     let source = cx.derive(move |cx| sections(cx));
     let shown = cx.derive(move |cx| {
-        let q = query.map(|q| cx[q].trim().to_string()).unwrap_or_default();
-        let folded = crate::intl::fold(&q);
+        let q = query.map_or("", |q| cx[q].trim());
+        let search = super::navigation::Search::new(cx, q);
         let keeps = |k: &K| q.is_empty() || match matching {
-            Some(f) => f(cx, k, &q),
-            None => crate::intl::fold(&text(cx, k).words()).contains(&folded),
+            Some(f) => f(cx, k, q),
+            None => search.matches_label(&text(cx, k)),
         };
         cx[source].iter()
             .map(|s| ListSection { title: s.title.clone(), items: s.items.iter().filter(|k| keeps(k)).cloned().collect() })

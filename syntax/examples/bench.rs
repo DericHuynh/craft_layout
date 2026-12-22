@@ -125,8 +125,7 @@ fn main() {
 
     #[cfg(feature = "ts-compare")]
     {
-        let mut p = tree_sitter::Parser::new();
-        p.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+        let mut p = craft_syntax::langs::tree_sitter_rust_parser().unwrap();
         let (d, tree) = best(3, || p.parse(&text, None).unwrap());
         println!("tree-sitter parse, 1 thread: {}  ({})", ms(d), mbs(text.len(), d));
         let mut tree = tree;

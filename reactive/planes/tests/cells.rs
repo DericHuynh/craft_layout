@@ -1,7 +1,5 @@
 //! Cells beyond input and derive: `writable`, `derive_in_place`, `which`;
 //! and `replace`, `take`, `is_observed`, a collection's `len` and `keys`.
-//! Ported from craft_reactive's `solid.rs`, `core.rs`, `fuzz_core.rs`,
-//! `scaling.rs`.
 
 use craft_planes::root;
 use std::cell::Cell;

@@ -1,13 +1,14 @@
-//! Rendering into an HTML `<canvas>`: the whole UI draws into one canvas,
-//! with no DOM elements. [`WebApp`] runs a UI for a host (the page's
-//! JavaScript): it takes input, advances time, and hands back each changed
-//! frame as a compact command buffer that `web/craft-canvas.js` replays on a
-//! 2D context. Glyphs are filled from the font's outlines, which the
-//! renderer requests once per glyph with [`WebApp::glyph_outline`], so the
-//! canvas draws exactly the shapes the layout measured.
+//! [`WebApp`] runs a UI for a browser host. `web/craft-canvas.js` handles
+//! input and the DOM. Interactive apps use WebGPU, with `craft_ui_gpu`
+//! drawing [`WebApp::frame_passes`] directly into a retained texture.
 //!
-//! Nothing here depends on a browser: the encoder and the driver are plain
-//! Rust, and `wasm-demo` exports them to JavaScript.
+//! Headless tools and tests can request a compact command buffer from
+//! [`WebApp::frame`]. `web/craft-headless.js` replays it on a Canvas 2D
+//! context using the same glyph outlines that layout measured
+//! ([`WebApp::glyph_outline`]).
+//!
+//! The encoder and driver are plain Rust. See `wasm-demo` for the
+//! JavaScript bindings and headless test pages.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -161,7 +162,7 @@ fn encode_passes(rects: &[crate::damage::IRect], passes: &[Scene], clear: Rgba, 
 
 /// Write a composited frame's layers to `out` (replacing its words), for a
 /// host that keeps the root's pixels in a canvas of its own and composites
-/// (`web/craft-canvas.js`, `drawLayers`). Integers are `i32` bits, colors
+/// (`web/craft-headless.js`, `drawLayers`). Integers are `i32` bits, colors
 /// RGBA8, rectangles `x0 y0 x1 y1`, frames as [`encode_frame`] writes them
 /// (length first; 0 for none):
 ///
@@ -553,18 +554,17 @@ impl WebApp {
         self.harness.advance(elapsed);
     }
 
-    /// Advance to `now` (milliseconds on any monotonic clock) and return the
-    /// frame commands when anything visible changed since the last frame:
-    /// the damage and the operations that repaint it.
+    /// Advance to `now` (milliseconds on any monotonic clock) and return
+    /// headless frame commands when anything visible changed. WebGPU uses
+    /// [`Self::frame_passes`] to draw directly.
     pub fn frame(&mut self, now: f64) -> Option<&[u32]> {
         self.harness.enter_window();
         self.advance_to(now);
         // Shifts travel as whole device pixels (`op::SHIFT`): the canvas
         // moves pixels exactly, as a composited layer does.
         let (frame, background) = graph::with(|graph| graph.paint_dirty.then(|| (graph.paint_frame(), graph.background))).flatten()?;
-        // The wire carries no pixel moves (`Frame::moves`): the 2D canvas
-        // draws shifts folded into coordinates, which a whole-pixel move
-        // does not keep exactly, so its host leaves them off.
+        // Copying existing pixels via `Frame::moves` is a separate operation.
+        // The headless wire has no copy command, so leave pixel moves off.
         #[cfg(feature = "std")]
         self.check(&frame);
         let _s = crate::stages::span("encode");
@@ -600,10 +600,8 @@ impl WebApp {
         &self.layers
     }
 
-    /// Repaint the whole canvas at the next frame.
-    /// Advance to `now` and return the incremental frame (damage and a pass
-    /// per damage rectangle) with the background, for a renderer that draws
-    /// passes itself (the WebGPU one), or `None` when nothing changed.
+    /// Advance to `now` and return the incremental frame and background for
+    /// WebGPU to draw directly, or `None` when nothing changed.
     pub fn frame_passes(&mut self, now: f64) -> Option<(crate::graph::Frame, crate::style::Rgba)> {
         self.harness.enter_window();
         self.advance_to(now);
@@ -635,6 +633,9 @@ impl WebApp {
                 (Ok(()), Some(before)) if graph.flash_active() => graph::check_flashes(before, &after, &resolved, &flashes, &|el, moved| graph.flashing_now(el, moved)).map_err(|e| format!("flashes: {e}")),
                 (result, _) => result,
             };
+            if let Some(before) = previous.as_mut() {
+                after.retain_sleepers(graph, before);
+            }
             *previous = Some(after);
             result
         });
@@ -705,6 +706,17 @@ impl WebApp {
         }
         let update = self.retained.update(self.harness.accessibility());
         if update.is_empty() { String::new() } else { update.to_json() }
+    }
+
+    /// Write an accessibility update for a mirror supporting compact
+    /// geometry. The optional `geometry` array holds runs of five numbers
+    /// `[id, x, y, width, height, ...]` for nodes whose only change was
+    /// their parent-relative bounds. A reset still sends the whole tree.
+    /// Shares its baseline with [`Self::accessibility_update`].
+    pub fn write_accessibility_patch(&mut self, reset: bool, out: &mut String) {
+        self.harness.enter_window();
+        if reset { self.retained.reset(); }
+        self.retained.write_patch(self.harness.accessibility(), out);
     }
 
     /// Assistive technology acted on node `id`: 0 activates it (a click at

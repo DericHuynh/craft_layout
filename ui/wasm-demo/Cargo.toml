@@ -10,12 +10,18 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
+default = ["gpu"]
+# The public pages use WebGPU. The headless fixtures omit the renderer.
+gpu = ["dep:craft_ui_gpu"]
 # Build the Triage example (`ui/examples/triage/app.rs`) instead of the
 # showcase: `APP=triage ./build.sh`.
 triage = []
 
 [dependencies]
 craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen", "tailwind"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+craft_ui_gpu = { path = "../gpu", optional = true }
 # A general allocator: the page runs indefinitely.
 dlmalloc = { version = "0.2", features = ["global"] }
 

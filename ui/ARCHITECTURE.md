@@ -22,7 +22,9 @@ each one a cache that recomputes only what changed:
 | hit testing | `src/hit.rs`, `HitSearch` in `src/graph/hit.rs` | element extents, in device pixels | `hit` verified in place; extents checked to bound hits |
 | paint | `src/graph/frame.rs` and `src/graph/frame/`, `src/plan.rs`, `src/prune.rs`, `src/walk.rs` | per-element segments, extents, ink; damage | `proofs/repaint.rs`; `check_frame` against a fresh full paint |
 | compositor | `src/graph/compositor.rs` and `src/graph/compositor/`, `src/layer_change.rs` | scroll and effect layers as tiles | `proofs/repaint.rs` (§12–13 of `COMPOSITOR.md`); `check_composite` |
-| output | `src/wire.rs`, `web/craft-canvas.js`, `gpu/`, `src/soft.rs` | the frame as commands | `wire::validate` verified; `tests/wire.mjs` |
+| interactive browser output | `web/craft-canvas.js`, `gpu/src/web.rs`, `gpu/` | WebGPU draws `WebApp::frame_passes` with compositing enabled on attach | `gpu/tests/composite.rs` checks GPU pixel equivalence |
+| headless Canvas 2D | `src/web/mod.rs`, `src/wire.rs`, `web/craft-headless.js` | encoded frame and layer commands for automated tests | `wire::validate` verified, `tests/wire.mjs` checks replay |
+| small displays | `src/soft.rs` | software rendering one scanline at a time | `tests/feedback_embedded.rs`, `tests/group_opacity.rs` |
 
 `proofs/pipeline.rs` chains these into one theorem (`engine_is_ideal`):
 craft's run equals re-evaluating, hit-testing and painting everything from
@@ -100,6 +102,29 @@ what a full search finds when extents bound hits). An input event runs as
 a ladder of transactions (dismiss, re-hit, press, focus, release, click,
 default action), each followed by a settle; pointer events go to the hit
 path, the pressed path while captured, keys to the focused path.
+
+### Drag previews
+
+`DragPreview` is in the prelude. List, Listbox, GridList, Table, Tree,
+Dock and elements using `.drag_data(...)` share a floating preview with
+a theme outline and shadow. The default shows the source label or a
+localized selection count. A custom view gets the actual items, panel
+id or payload. It is built once per pointer drag and moves in a portal.
+
+```rust
+use craft_ui::prelude::*;
+use craft_ui::rx::components::Listbox;
+
+let colors = Listbox::new().items(["Amber", "Blue"])
+    .on_reorder(|_, event| { /* persist event.apply(&order) */ })
+    .drag_preview(|_, items| label(Text::data(items.join(", "))).into());
+```
+
+The preview is inert and ignores hit testing. Keep buttons and labels
+on the source. Keyboard and assistive drags retain the accessible drop
+indicators and live announcements. For direct manipulation with
+`.on(Drag, ...)`, use `.on(DragCancel, ...)` to clear transient state when
+the host cancels capture or the user presses Escape.
 
 ## Windows (`src/window.rs`)
 
@@ -265,7 +290,7 @@ key is listed. There are two sources:
   (`cx.keyed::<K, V>()`), shown whole or through a `Selection`:
   `cx.filter(tasks, keep)`, `cx.sort_by(tasks, by)`, or
   `cx.select(tasks, |t| keep.then_some(rank))` for both. A row's item is the
-  entry itself (`craft_reactive::Entry`): `cx[item]` reads it, tracking that
+  entry itself (`craft_planes::Entry`): `cx[item]` reads it, tracking that
   key only, and `cx[item].done = true` writes the collection, through a
   filter or an order too. An edit reruns only what reads that entry. On a
   list of 1,000 it costs 1.3M instructions, against 8M for `each` over a
@@ -301,7 +326,7 @@ A router is a `switch` over a route cell.
   (`Route::Issue(id)`): the page gets the parameter and is rebuilt when it
   changes. A `show`/`when` around such a page would keep the first value.
 
-## Places for inputs (`reactive/src/lib.rs`: `Place`, `PlaceMut`, `Entry`, `Lens`)
+## Places for inputs (`reactive/planes/src/lib.rs`: `Place`, `PlaceMut`, `Entry`, `Lens`)
 
 Inputs bind to any place, not only to cells:
 

@@ -51,6 +51,8 @@ mod rects;
 pub mod stages;
 pub use rects::{Rects, Shift, shifted};
 
+// Wrap the concrete grammar calls before type erasure, including worker calls.
+use craft_planes::hot::call as grammar_call;
 
 /// Threads for pointwise work (`par_map`): 0, one per core.
 #[cfg(feature = "parallel")]
@@ -322,6 +324,8 @@ impl<T> Col<T> {
 /// space (see the crate).
 pub struct Scene<G: Grammar> {
     g: G,
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    grammar_version: u64,
     space: Arc<Space>,
     /// Each slot's rectangle from its parent's corner (a base and its
     /// run's shift), as the last layout left it.
@@ -424,6 +428,8 @@ impl<G: Grammar> Scene<G> {
 
     fn build(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Arc<Space>, rects: Rc<Rects>, owns: bool) -> Self {
         let mut scene = Scene {
+            #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+            grammar_version: craft_planes::hot::render_version(),
             g: grammar, space, rects, owns, styles: Col::default(), contents: Col::default(), resolved: Col::default(), root_value, window, scale: None,
             restyled: Listed::default(), rerooted: true, resolve_since: 0, nodes_changed: Listed::default(), moved: Listed::default(), styles_changed: Listed::default(), resolved_out: Listed::default(),
             stale: true, next: 1,
@@ -703,6 +709,23 @@ impl<G: Grammar> Scene<G> {
 
     /// Brings the resolved styles up to date.
     pub fn resolve(&mut self) {
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        {
+            // A standalone scene has no Planes flush to drain the queue.
+            // Shared scenes follow their host's revision for the whole pass.
+            if self.owns { craft_planes::hot::poll(); }
+            let version = craft_planes::hot::render_version();
+            if self.grammar_version != version {
+                // A new step can change any descendant even when the root
+                // compares equal. Layout also holds declarations, measurement
+                // callbacks and intrinsic sizes that can change independently.
+                // Retain the space and old rectangles for the normal diff.
+                self.rerooted = true;
+                self.stale = true;
+                self.layout.fresh = true;
+                self.grammar_version = version;
+            }
+        }
         let relinked = self.space.relinked().now() != self.resolve_since;
         if !self.rerooted && self.restyled.is_empty() && !relinked { return; }
         self.computed = resolve(self);
@@ -733,7 +756,7 @@ fn resolve<G: Grammar>(scene: &mut Scene<G>) -> usize {
     if !G::INHERITS {
         // One value, the root's, read for every element.
         let Some(style) = scene.styles.get(ROOT.0) else { return 0 };
-        let value = scene.g.step(&root_now, style);
+        let value = grammar_call(|| scene.g.step(&root_now, style));
         if scene.resolved.get(ROOT.0) != Some(&value) {
             scene.resolved.set(ROOT.0, Some(value));
             scene.styles_changed.push(ROOT.0);
@@ -773,7 +796,7 @@ fn resolve<G: Grammar>(scene: &mut Scene<G>) -> usize {
             // The new value of each, `None` where it is the same.
             let g = &scene.g;
             let values = crate::par_map(&work, |&(_, style, passed, old)| {
-                let value = g.step(passed, style);
+                let value = grammar_call(|| g.step(passed, style));
                 (old != Some(&value)).then_some(value)
             });
             work.iter().map(|w| w.0).zip(values).collect()
@@ -817,7 +840,7 @@ struct SceneView<'a, G: Grammar> {
 impl<G: Grammar> flat::View for SceneView<'_, G> {
     fn live(&self, el: El) -> bool { self.styles.get(el.0).is_some() }
     fn params(&self, el: El) -> Option<Lent<'_>> {
-        Some(self.g.params(self.styles.get(el.0)?, self.contents.get(el.0), inherited::<G>(self.resolved, el)?))
+        grammar_call(|| Some(self.g.params(self.styles.get(el.0)?, self.contents.get(el.0), inherited::<G>(self.resolved, el)?)))
     }
     fn parent(&self, el: El) -> Option<El> { self.space.parent(el.0).map(El) }
     fn first_child(&self, el: El) -> Option<El> { self.space.first_child(el.0).map(El) }
@@ -826,16 +849,16 @@ impl<G: Grammar> flat::View for SceneView<'_, G> {
     fn depth(&self, el: El) -> u32 { self.space.depth(el.0) }
     fn has_content(&self, el: El) -> bool { self.live(el) && self.contents.get(el.0).is_some() }
     fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
-        (|| Some(self.g.measure(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?, wrap)))().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+        grammar_call(|| Some(self.g.measure(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
     }
     fn measurer(&self, el: El) -> Option<(craft_flat::Measurer, u64)> {
-        self.g.measurer(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?)
+        grammar_call(|| self.g.measurer(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?))
     }
     fn measure_next(&self, el: El, wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
-        self.g.measure_next(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?, wrap)
+        grammar_call(|| self.g.measure_next(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?, wrap))
     }
     fn wraps(&self, el: El) -> bool {
-        (|| Some(self.g.wraps(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?)))().unwrap_or(true)
+        grammar_call(|| Some(self.g.wraps(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?))).unwrap_or(true)
     }
     fn facts(&self, el: El) -> flat::Facts<'_> {
         let children = flat::View::children(self, el).take(2).count();
@@ -844,17 +867,17 @@ impl<G: Grammar> flat::View for SceneView<'_, G> {
             return flat::Facts { shared: None, params: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
         };
         let content = self.contents.get(el.0);
-        let params = self.g.params(style, content, resolved);
+        let params = grammar_call(|| self.g.params(style, content, resolved));
         let text = params.measure.text != craft_flat::declare::TextContent::None;
         flat::Facts {
-            shared: self.g.shared_params(resolved),
+            shared: grammar_call(|| self.g.shared_params(resolved)),
             parent_free: false,
-            measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
+            measurer: if text { content.and_then(|c| grammar_call(|| self.g.measurer(c, resolved))) } else { None },
             params: Some(params),
             parent,
             children,
             content: content.is_some(),
-            wraps: content.is_none_or(|c| self.g.wraps(c, resolved)),
+            wraps: content.is_none_or(|c| grammar_call(|| self.g.wraps(c, resolved))),
         }
     }
 }
@@ -912,7 +935,11 @@ fn layout<G: Grammar>(scene: &mut Scene<G>) {
     (run.added, run.updated, run.reordered) = (f.edits.added, f.edits.updated, f.edits.reordered);
     // Every rectangle after a build.
     let all = !f.published;
-    run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
+    // Resizing a pane and resizing the window can both reach the root.
+    // With the same topology, a branch outside the solve still has the
+    // same parent and its previous local rectangle remains comparable.
+    let stable_links = !all && changed_lists.is_empty() && moved.is_empty() && f.edits.added == 0 && f.edits.reordered == 0;
+    run.published += f.solve(window, scale.map(|s| s.get().units()), all, stable_links, grammar_call(|| g.shifts()));
     run.visited += f.visited;
     #[cfg(feature = "parallel")]
     { stages::add("flat.visited", f.visited as f64); stages::add("flat.published", run.published as f64); }

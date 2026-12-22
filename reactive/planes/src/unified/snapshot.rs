@@ -2,7 +2,8 @@
 //! never a graph reference. Validate the complete read set before the
 //! first write so a concurrent edit cannot produce a partial commit.
 use super::{Receipt, Unified};
-use crate::{Brand, CancelGuard, Cancellation, Cx, Id, Input, Local, Under, work::Stage};
+use crate::work::{Pending, PendingGuard, Stage};
+use crate::{Brand, Cancellation, Cx, Id, Input, Local, Under};
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc};
 use core::{
     any::Any,
@@ -81,19 +82,19 @@ impl<'c, B: Brand> Unified<'c, B> {
 
 /// Private input values for one asynchronous transaction.
 pub struct Draft<'a, B: Brand> {
-    slots: Rc<Slots<'a, B>>,
+    slots: Rc<Pending<Slots<'a, B>>>,
     root: u64,
-    cancellation: Cancellation,
 }
 
 impl<B: Brand> Draft<'_, B> {
     pub fn cancellation(&self) -> Cancellation {
-        self.cancellation.clone()
+        self.slots.cancellation()
     }
 
     fn value<T: 'static, H: Under<B>>(&self, input: Input<T, H>) -> &RefCell<Value<T>> {
         B::check(H::restamp(input.stamp), self.root);
         self.slots
+            .value
             .get(&input.id)
             .expect("input not selected for this snapshot")
             .value()
@@ -182,24 +183,24 @@ where
         R::Value: 'a,
         R::Error: 'a,
     {
-        let guard = CancelGuard::new();
-        let slots = Rc::new(self.slots);
+        let (guard, slots) = PendingGuard::new(self.slots, |_| {});
         let draft = Draft {
-            slots: slots.clone(),
+            slots,
             root: self.cx.root_id(),
-            cancellation: guard.token(),
         };
         let result = Rc::new(Cell::new(None));
         let out = result.clone();
         let action = self.cx.stage_action(
             move |_| run(draft),
             move |cx, r| {
-                guard.finish();
+                let slots = guard.finish();
                 let answer = match r.decide() {
                     Err(e) => Err(SnapshotError::Aborted(e)),
-                    Ok(_) if !slots.values().all(|s| s.current(cx)) => Err(SnapshotError::Conflict),
+                    Ok(_) if !slots.value.values().all(|s| s.current(cx)) => {
+                        Err(SnapshotError::Conflict)
+                    }
                     Ok(value) => {
-                        for s in slots.values() {
+                        for s in slots.value.values() {
                             s.publish(cx);
                         }
                         Ok(value)

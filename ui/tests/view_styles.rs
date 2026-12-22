@@ -4,7 +4,7 @@
 //! top elements (rows mounted later too), a branch's to whichever shows.
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
-use craft_ui::rx::{Row, View};
+use craft_ui::rx::Row;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Row(u32) }

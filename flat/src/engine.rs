@@ -418,6 +418,13 @@ pub struct Scratch {
 }
 
 impl Scratch {
+    /// Forget the previous solve's diagnostic history, including when the
+    /// latest edit needed no propagation at all.
+    pub(super) fn clear_passes(&mut self) {
+        self.passes.clear();
+        self.changed.clear();
+    }
+
     /// The passes of the last propagation: each one's axis and the members
     /// it changed.
     pub fn passes(&self) -> Vec<(Axis, Vec<(u32, Len)>)> {
@@ -549,11 +556,10 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
 pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
     let _t = timing::t(0);
     scratch.set_universe(graph.slots());
+    scratch.clear_passes();
     let [x, y] = &mut scratch.lengths;
     for m in [x, y, &mut scratch.edited] { m.clear(); }
     for m in &mut scratch.contents { m.clear(); }
-    scratch.passes.clear();
-    scratch.changed.clear();
     scratch.edited.make_room(stale.len());
     for &s in stale { scratch.edited.insert(s, 0); }
     for axis in 0..2 { scratch.pending[axis].clear(); scratch.pending[axis].extend_from_slice(stale); }

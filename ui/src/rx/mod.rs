@@ -1,4 +1,4 @@
-//! craft_ui on craft_reactive (`docs/history/REACTIVE.md`, R2–R3): the new component API,
+//! craft_ui on craft_planes (`docs/history/REACTIVE.md`, R2–R3): the new component API,
 //! mounted into the same element graph as the old one while the migration
 //! runs.
 //!
@@ -112,6 +112,9 @@ macro_rules! controls {
 }
 
 mod root;
+#[doc(hidden)]
+#[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+pub mod automatic;
 pub mod access;
 pub use access::access;
 pub(crate) mod env;
@@ -170,7 +173,7 @@ mod place;
 pub use place::At;
 mod bound;
 pub use bound::{Outer, Place, PlaceMut};
-pub use on::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, Listen, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
+pub use on::{AppEvent, Click, Dismiss, Drag, DragCancel, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, Listen, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
 pub use words::{ItemText, Span, Text, span};
 mod actions;
 mod context;
@@ -228,6 +231,7 @@ pub use work::{Live, ResourcePolicy, Mutation, TaskHandle, ActionHandle, staged,
 pub use craft_planes::{Cancellation, Stream};
 pub use async_items::{AsyncItems, Page};
 pub mod drag;
+pub use drag::DragPreview;
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -247,6 +251,9 @@ pub use craft_planes::{Lens, Model, lens};
 /// Use this name when passing a model between views. For a nested model,
 /// the optional third argument is the type of the root model.
 pub type ModelHandle<'b, T, Root = T> = <T as Model>::Cells<Root, Brand<'b>>;
+/// A short spelling of [`ModelHandle`]. Inside a `#[view]` signature,
+/// `Bind<T>` also accepts a nested model, borrowing it for the view.
+pub type Bind<'b, T, Root = T> = ModelHandle<'b, T, Root>;
 
 impl<'b> Ui<'b> {
     /// Create a model and keep its handles in the current scope. Capturing
@@ -433,8 +440,15 @@ impl<'b> Ui<'b> {
     pub fn members<K: Ord + Clone + 'static, S: craft_planes::MemberSet<K> + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> S + 'b) -> craft_planes::Members<K, S, Brand<'b>> { self.0.members(rule(source)) }
     /// Runs `apply` with each new value `compute` gives.
     /// `apply` runs in this scope: it may start tasks and make cells here.
-    pub fn effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
+    #[cfg_attr(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")), track_caller)]
+    pub fn effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
         const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };
+        self.effect_value(compute, apply);
+    }
+    // Generic bindings can also be instantiated with a zero-sized value.
+    // Such bindings skip synchronization before reaching this method.
+    #[cfg_attr(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")), track_caller)]
+    fn effect_value<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
         let this = self.0.this();
         let contexts = captured();
         self.0.effect(rule(compute), move |cx, value| { with_contexts(contexts.clone(), || { enter(cx, this, |cx| apply(cx, value)); }); });
@@ -623,15 +637,6 @@ fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Option<Scope<'b>>, build: impl for
     match parent {
         Some(p) => cx.scope_in(p, build),
         None => cx.scope(build),
-    }
-}
-
-/// A child scope under `parent` (`None`: under the root), built by
-/// `build`: a branch shown, a row added, a fetch started.
-fn scope_under<'b, R>(cx: &mut Ctx<'b>, parent: Option<Scope<'b>>, build: impl for<'c> FnOnce(&mut Ui<'c>) -> R) -> (Child<'b>, R) {
-    match parent {
-        Some(p) => cx.scope_in(p, |cx| build(sub(cx))),
-        None => cx.scope(|cx| build(sub(cx))),
     }
 }
 

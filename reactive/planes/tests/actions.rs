@@ -1,7 +1,6 @@
 //! Tasks, resources, boundaries (`loading`, `catch`, `reset`), actions and
-//! optimistic cells, ported from craft_reactive's `actions.rs` and
-//! `async_spec.rs`. Futures here are woken (`poll_ready` polls the woken
-//! ones), so the hand-answered server keeps each request's waker.
+//! optimistic cells. The test server keeps each request's waker so that
+//! `poll_ready` sees the response.
 
 use craft_planes::root;
 use std::cell::{Cell, RefCell};

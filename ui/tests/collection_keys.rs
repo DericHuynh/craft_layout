@@ -199,7 +199,7 @@ fn typeahead_cycles_extends_and_restarts() {
     let d = ListDelegate::new(&o).text(&text);
     let mut t: Typeahead<usize> = Typeahead::new();
     let mut at = None;
-    let mut ty = |t: &mut Typeahead<usize>, c: char, now: f64, at: &mut Option<usize>| { let (k, _) = t.type_char(c, now, at.as_ref(), &d); if k.is_some() { *at = k; } };
+    let ty = |t: &mut Typeahead<usize>, c: char, now: f64, at: &mut Option<usize>| { let (k, _) = t.type_char(c, now, at.as_ref(), &d); if k.is_some() { *at = k; } };
     ty(&mut t, 'b', 0.0, &mut at);
     assert_eq!(at, Some(1), "Banana");
     ty(&mut t, 'b', 100.0, &mut at);

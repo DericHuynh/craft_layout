@@ -10,11 +10,20 @@ pub(crate) const TRACE: Id = PAR - 2;
 /// What a computation read ([`Cx::trace`], [`Cx::dependencies`]): the
 /// cells, in the order first read (a long list sorted).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Trace { ids: Vec<Id> }
+pub struct Trace { ids: Vec<Id>, root: u64 }
 
 impl Trace {
+    fn new(ids: Vec<Id>, root: u64) -> Self {
+        // Empty traces remain equal to Trace::default().
+        if ids.is_empty() { Self::default() } else { Self { ids, root } }
+    }
+
     /// Whether it read cell `h`.
-    pub fn reads<B: Brand, H: Handle<B>>(&self, h: H) -> bool { self.ids.contains(&h.raw()) }
+    pub fn reads<B: Brand, H: Handle<B>>(&self, h: H) -> bool {
+        if self.ids.is_empty() { return false; }
+        h.__check_root(self.root);
+        self.ids.contains(&h.raw())
+    }
     /// How many cells it read.
     pub fn len(&self) -> usize { self.ids.len() }
     pub fn is_empty(&self) -> bool { self.ids.is_empty() }
@@ -60,7 +69,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         let ids = g.reads.drain(start..).collect();
         (g.running, g.running_from) = (top, 0);
-        (out, Trace { ids })
+        (out, Trace::new(ids, g.root))
     }
 
     /// Direct reads so far in the current rule, as diagnostic (family, slot)
@@ -77,10 +86,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// What cell `h` read in its last run (none for an input).
     pub fn dependencies<H: Handle<B>>(&self, h: H) -> Trace {
-        let x = h.raw();
+        let x = self.handle_id(h);
         let g = self.gr();
         if slot_of(x) as usize >= g.fams[fam_of(x) as usize].sources.len() { return Trace::default(); }
-        Trace { ids: Self::sources_of(g, x).to_vec() }
+        Trace::new(Self::sources_of(g, x).to_vec(), g.root)
     }
 
     /// Checks each clean derived cell against its rule run now (rule 1 of
@@ -203,12 +212,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         while let Some(f) = g.pending.pop() {
             let fam = &mut g.fams[f as usize];
             fam.queued = false;
-            fam.marks.drain_pending(|s| dropped.push(id(f, s)));
+            fam.marks.drain_words(|word, bits| dropped.push((bits, id(f, word))));
         }
-        for &x in &dropped {
-            self.outermost(|| self.refresh(x));
-            self.g.get_mut().fams[fam_of(x) as usize].marks.clear(DELIVER, slot_of(x));
-        }
-        panic!("effects keep writing what they read: {} still pending after {limit} rounds (`set_round_limit` if they legitimately chain longer)", dropped.len())
+        let mut count = 0usize;
+        self.visit_snapshot(Delivery::Words(&dropped), |cx, x| {
+            cx.outermost(|| cx.refresh(x));
+            cx.g.get_mut().fams[fam_of(x) as usize].marks.clear(DELIVER, slot_of(x));
+            count += 1;
+        });
+        panic!("effects keep writing what they read: {count} still pending after {limit} rounds (`set_round_limit` if they legitimately chain longer)")
     }
 }

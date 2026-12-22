@@ -1,0 +1,5 @@
+stage,cli_ms,driver_ms,frame_us,list_evaluations,tag_mounts,layout,painted,library_bytes,text_bytes,strtab_bytes,symbols,unique,matched,map_json_bytes
+ISOLATED,930,985,27815,2,5,4,6,104656,24246,48474,337,331,331,5729
+UNDONE,1446,1490,28228,2,5,4,6,104656,24246,48474,337,331,331,5729
+PATCHED,1646,1829,163334,3,5,4,781,104336,24182,48273,336,330,330,5712
+RESTORED,955,1148,172953,5,6,4,799,104656,24246,48474,337,331,331,5729

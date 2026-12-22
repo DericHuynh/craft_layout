@@ -200,6 +200,7 @@ unsafe impl<T> Sync for Global<T> {}
 
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
 impl<T: 'static> Global<T> {
+    /// Create a global that runs `init` on the first call to [`with`](Self::with).
     pub const fn new(init: fn() -> T) -> Self {
         Self { cell: core::cell::OnceCell::new(), init }
     }

@@ -1,4 +1,4 @@
-//! Churn, Dioxus against craft_reactive and craft_planes, ns per row:
+//! Churn, Dioxus against craft_planes in ns per row.
 //! `cargo run --release --features dioxus --example dioxus_churn`.
 //!
 //! Mount and unmount: a round mounts 1,000 rows, each its own signal, a
@@ -61,7 +61,7 @@ fn rows() -> Element {
     Ok(VNode::new(None, ONE, Box::new([DynamicNode::Fragment(children)]), Box::new([])))
 }
 
-fn mount_churn() -> (f64, f64, f64) {
+fn mount_churn() -> (f64, f64) {
     let dioxus = {
         let mut dom = VirtualDom::new(rows);
         dom.rebuild_in_place();
@@ -76,21 +76,6 @@ fn mount_churn() -> (f64, f64, f64) {
         assert_eq!(ALIVE.with(Cell::get), 0, "unmounted rows' hooks dropped");
         time(ROWS * ROUNDS, || for _ in 0..ROUNDS { toggle(&mut dom, true); toggle(&mut dom, false); })
     };
-    let reactive = craft_reactive::root(|cx| {
-        let shared = cx.input(1u64);
-        let mut round = || {
-            let rows: Vec<_> = (0..ROWS).map(|_| cx.scope(|cx| {
-                let own = cx.input(1u64);
-                let memo = cx.derive(move |cx| cx[shared] + cx[own]);
-                cx.effect(move |cx| cx[memo], |_, v| { black_box(v); });
-            }).0).collect();
-            cx.flush();
-            for r in rows { cx.dispose_scope(r); }
-            cx.flush();
-        };
-        round();
-        time(ROWS * ROUNDS, || for _ in 0..ROUNDS { round(); })
-    });
     let planes = craft_planes::root(|cx| {
         let shared = cx.input(1u64);
         let mut rows = Vec::with_capacity(ROWS);
@@ -110,11 +95,11 @@ fn mount_churn() -> (f64, f64, f64) {
         round(cx);
         time(ROWS * ROUNDS, || for _ in 0..ROUNDS { round(cx); })
     });
-    (dioxus, reactive, planes)
+    (dioxus, planes)
 }
 
 /// Memos (and effects over them) switching source on every write.
-fn switch_churn() -> (f64, f64, f64) {
+fn switch_churn() -> (f64, f64) {
     let dioxus = {
         let mut dx = Dx::new();
         let (mut sel, ms) = dx.in_app(|| {
@@ -128,14 +113,6 @@ fn switch_churn() -> (f64, f64, f64) {
         let mut on = false;
         time(ROWS * ROUNDS, || for _ in 0..ROUNDS { on = !on; sel.set(on); dx.process(); for m in &ms { black_box(m()); } })
     };
-    let reactive = craft_reactive::root(|cx| {
-        let (sel, a, b) = (cx.input(false), cx.input(1u64), cx.input(2u64));
-        let ms: Vec<_> = (0..ROWS as u64).map(|i| cx.derive(move |cx| if cx[sel] { cx[a] + i } else { cx[b] + i })).collect();
-        for &m in &ms { cx.effect(move |cx| cx[m], |_, v| { black_box(v); }); }
-        cx.flush();
-        let mut on = false;
-        time(ROWS * ROUNDS, || for _ in 0..ROUNDS { on = !on; cx.transaction(|cx| cx[sel] = on); for &m in &ms { black_box(cx[m]); } })
-    });
     let planes = craft_planes::root(|cx| {
         let (sel, a, b) = (cx.input(false), cx.input(1u64), cx.input(2u64));
         let ms: Vec<_> = (0..ROWS as u64).map(|i| cx.derive(move |cx| if cx[sel] { cx[a] + i } else { cx[b] + i })).collect();
@@ -144,13 +121,13 @@ fn switch_churn() -> (f64, f64, f64) {
         let mut on = false;
         time(ROWS * ROUNDS, || for _ in 0..ROUNDS { on = !on; cx.transaction(|cx| cx[sel] = on); for &m in &ms { black_box(cx[m]); } })
     });
-    (dioxus, reactive, planes)
+    (dioxus, planes)
 }
 
 fn main() {
-    println!("{:<58} {:>9} {:>9} {:>9} {:>8}", "ns per row", "dioxus", "reactive", "planes", "planes");
-    let (d, r, p) = mount_churn();
-    println!("{:<58} {:>9.1} {:>9.1} {:>9.1} {:>7.1}x", "mount + run + unmount (signal, memo, effect)", d, r, p, d / p);
-    let (d, r, p) = switch_churn();
-    println!("{:<58} {:>9.1} {:>9.1} {:>9.1} {:>7.1}x", "dependency switch (memo + effect), write + run + read", d, r, p, d / p);
+    println!("{:<58} {:>9} {:>12} {:>10}", "ns per row", "dioxus", "craft_planes", "dx/planes");
+    let (d, p) = mount_churn();
+    println!("{:<58} {:>9.1} {:>12.1} {:>9.1}x", "mount + run + unmount (signal, memo, effect)", d, p, d / p);
+    let (d, p) = switch_churn();
+    println!("{:<58} {:>9.1} {:>12.1} {:>9.1}x", "dependency switch (memo + effect), write + run + read", d, p, d / p);
 }

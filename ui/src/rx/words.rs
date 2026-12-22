@@ -180,6 +180,13 @@ impl Text {
     /// before it ships, or `Text::data` for the user's words.
     pub fn untranslated(english: &'static str) -> Self { Text::new(english, More::default(), Source::Untranslated) }
 
+    /// A literal from a source edit. Own it for the lifetime of the text
+    /// while retaining the same translation audit as a compiled literal.
+    #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+    pub(crate) fn live_untranslated(english: String) -> Self {
+        Text::new(english, More::default(), Source::Untranslated)
+    }
+
     /// One of a message's other texts ([`MessagePart`](crate::strings::MessagePart):
     /// its tooltip, its access key), recorded with the message's key; `None`
     /// when the message has none.

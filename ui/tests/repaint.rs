@@ -344,7 +344,7 @@ fn random_edits(seed: u64, mut sink: impl FnMut(&[u32])) {
     }
 }
 
-// The browser demo's UI, driven like wasm-demo/www/pixels.html drives it.
+// The browser demo's UI, driven like wasm-demo/headless/pixels.html drives it.
 extern crate alloc;
 #[path = "../wasm-demo/src/showcase.rs"]
 mod showcase;
@@ -414,7 +414,7 @@ fn demo_interactions(mut sink: impl FnMut(&[u32])) {
     frame(&mut app);
 }
 
-/// `www/pixels.html`'s randomized checkpoints, replayed with checked frames.
+/// `headless/pixels.html`'s randomized checkpoints, replayed with checked frames.
 #[test]
 fn the_demo_random_checkpoints_repaint_exactly() {
     let (width, height) = (1400.0, 673.0);

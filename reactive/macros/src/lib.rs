@@ -1,11 +1,10 @@
-//! Derives and attributes for craft_reactive and craft_ui. Each turns a
+//! Derives and attributes for craft_planes and craft_ui. Each turns a
 //! plain Rust item into what the crate's (hidden, tested) expansion makes
 //! of it, so the item stays ordinary Rust: a struct, an enum, with doc
 //! comments, derives and go-to-definition as usual.
 //!
-//! - `#[derive(Model)]` (craft_reactive, re-exported by craft_ui; and
-//!   craft_planes, its own expansion): a
-//!   struct whose fields are cells of their own; `#[model]` on a field
+//! - `#[derive(Model)]` (craft_planes, re-exported by craft_ui) gives each
+//!   field of a struct a cell of its own; `#[model]` on a field
 //!   whose type is a model too.
 //! - `#[view]`
 //!   (craft_ui): convert a function or method result into a view.
@@ -48,14 +47,10 @@ fn depends_on(name: &str) -> bool {
     false
 }
 
-/// Where the model expansions are: craft_planes's for craft_planes (its
-/// own tests) and a package that depends on it alone; craft_reactive's
-/// when the package depends on it; else through craft_ui (an app that
-/// names only craft_ui).
+/// Resolve the model expansion through the direct engine dependency
+/// or the UI facade for apps that only depend on craft_ui.
 fn reactive_path() -> Tokens {
-    let planes = std::env::var("CARGO_PKG_NAME").is_ok_and(|p| p == "craft_planes");
-    if planes || (depends_on("craft_planes") && !depends_on("craft_reactive")) { return quote!(::craft_planes); }
-    if depends_on("craft_reactive") { quote!(::craft_reactive) } else { quote!(::craft_ui::__reactive) }
+    if depends_on("craft_planes") { quote!(::craft_planes) } else { quote!(::craft_ui::__reactive) }
 }
 
 fn snake(name: &str) -> String {
@@ -244,11 +239,114 @@ pub fn view_state(input: TokenStream) -> TokenStream {
     view_state::derive_state_traits(state).unwrap_or_else(Error::into_compile_error).into()
 }
 
+#[cfg(feature = "auto-reload")]
+mod automatic;
+#[cfg(feature = "auto-reload")]
+mod auto_view;
+
 /// Convert a function or method with an omitted result type to a View.
 /// Only the UI context and the result share the inferred scope.
 #[proc_macro_attribute]
 pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
     let scope = if attr.is_empty() { None } else { Some(parse_macro_input!(attr as syn::Lifetime)) };
     let function = parse_macro_input!(item as syn::ItemFn);
-    view::expand(function, scope).unwrap_or_else(Error::into_compile_error).into()
+    #[cfg(feature = "auto-reload")]
+    use auto_view::expand;
+    #[cfg(not(feature = "auto-reload"))]
+    use view::expand;
+    expand(function, scope).unwrap_or_else(Error::into_compile_error).into()
+}
+
+mod model_dx;
+
+/// A model's Default impl with optional per-field #[initial(expression)].
+/// Other fields use their regular Default implementation.
+#[proc_macro_derive(ModelDefault, attributes(initial))]
+pub fn model_default(item: TokenStream) -> TokenStream {
+    model_dx::default_impl(parse_macro_input!(item as DeriveInput))
+        .unwrap_or_else(Error::into_compile_error).into()
+}
+
+/// Compile the methods of an inherent impl into tracked read functions on
+/// the model's handles as well as ordinary methods on the owned value.
+///
+/// Group pure `&self` methods returning owned values in the same impl.
+/// For example, `self.total()` can multiply `self.copies` by
+/// `self.unit_price()`. On a model handle, `quote.total()` returns a
+/// rule for `cx.derive` or a view. Each nested call reads in that same
+/// context, so only fields reached by the current branch are tracked.
+/// Methods may appear in any order. Calls use normal Rust control flow
+/// and do not allocate a separate memo for every helper.
+///
+/// An ordinary method outside this impl, or passing `self` to another
+/// function, reads the whole model. Keep tracked expressions outside
+/// macros with custom argument syntax.
+#[proc_macro_attribute]
+pub fn computed(args: TokenStream, item: TokenStream) -> TokenStream {
+    model_dx::computed(args.into(), parse_macro_input!(item as syn::ItemImpl))
+        .unwrap_or_else(Error::into_compile_error).into()
+}
+
+/// Inside this module, mark fields whose types are other Model structs
+/// defined in the same module as nested models.
+#[proc_macro_attribute]
+pub fn models(args: TokenStream, item: TokenStream) -> TokenStream {
+    model_dx::models(args.into(), parse_macro_input!(item as syn::ItemMod))
+        .unwrap_or_else(Error::into_compile_error).into()
+}
+
+mod ui_test;
+
+/// Generate a headless test per device, theme and locale combination.
+#[proc_macro_attribute]
+pub fn ui_test(attr: TokenStream, item: TokenStream) -> TokenStream {
+    ui_test::expand(attr, item, false)
+}
+
+/// Run interaction contracts against fresh mounts of a component fixture.
+#[proc_macro_attribute]
+pub fn component_test(attr: TokenStream, item: TokenStream) -> TokenStream {
+    ui_test::expand(attr, item, true)
+}
+
+mod action;
+
+/// Attach a localized label, an optional icon and a default keyboard shortcut
+/// to each command. Keep the usual Clone, Debug, Hash, PartialEq, Eq derives.
+#[proc_macro_derive(Action, attributes(action))]
+pub fn derive_action(input: TokenStream) -> TokenStream {
+    action::derive(parse_macro_input!(input as DeriveInput))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+/// Build the source snapshot in the patched binary itself. Each include is
+/// a normal rustc dependency, even during incremental compilation.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __craft_source_files(_: TokenStream) -> TokenStream {
+    use std::path::Path;
+
+    fn collect(root: &Path, dir: &Path, files: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                collect(root, &path, files)?;
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                files.push(path.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+            }
+        }
+        Ok(())
+    }
+
+    let mut files = Vec::new();
+    let root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    if let Err(error) = collect(&root, &root.join("src"), &mut files) {
+        let reason = format!("cannot read the source directory for hot reload ({error})");
+        return quote!(compile_error!(#reason)).into();
+    }
+    files.sort_unstable();
+    quote!(&[#((#files, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #files)))),*]).into()
 }

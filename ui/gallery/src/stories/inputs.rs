@@ -584,7 +584,7 @@ fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (required, check, beside) = (cx.input(true), cx.input(true), cx.input(false));
     let args = move |cx: &rx::Ctx<'b>| (cx[required], cx[check], cx[beside]);
     let canvas = rx::div().w_full().max_w(px(440.0)).child(dynamic(args, move |_, (required, check, beside)| {
-        let mut field = Field::new(M::DisplayName, TextInput::new(name).id(Ids::Subject)).description(M::ShownToOthers);
+        let mut field = Field::labelled(M::DisplayName).control(TextInput::new(name).id(Ids::Subject)).description(M::ShownToOthers);
         if required { field = field.required(); }
         if check { field = field.error(move |cx| cx[name].trim().is_empty().then_some(M::SayAName)); }
         if beside { field = field.beside(); }
@@ -592,7 +592,7 @@ fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     })).into();
     let code = cx.derive(move |cx| {
         let (required, check, beside) = args(cx);
-        let mut s = String::from("Field::new(\"Display name\", TextInput::new(name))\n    .description(\"Shown to the people you work with.\")");
+        let mut s = String::from("Field::labelled(\"Display name\").control(TextInput::new(name))\n    .description(\"Shown to the people you work with.\")");
         if required { s += "\n    .required()"; }
         if check { s += "\n    .error(move |cx| cx[name].trim().is_empty()\n        .then_some(\"Say what to call you\"))"; }
         if beside { s += "\n    .beside()"; }
@@ -794,7 +794,12 @@ impl craft_ui::rx::components::CalendarSystem for RetailCalendar {
     }
 }
 
-fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool) -> rx::View<'b> {
+fn calendar_states<'b, V: DateValue>(calendar: Calendar<'b, V>, disabled: rx::Input<'b, bool>, invalid: bool) -> Calendar<'b, V> {
+    let calendar = calendar.disabled(move |cx| cx[disabled]);
+    if invalid { calendar.error(M::InvalidValue) } else { calendar }
+}
+
+fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool, disabled: rx::Input<'b, bool>, invalid: bool) -> rx::View<'b> {
     use craft_ui::intl::{Date, TimeZone, ZonedDateTime};
     use craft_ui::rx::components::DateValue;
     let berlin = TimeZone::parse("Europe/Berlin").expect("Berlin time zone");
@@ -814,15 +819,15 @@ fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool) -> rx::View<
     let clock = move |_: &rx::Ctx<'b>| instant.clone();
     let (calendar, picked): (rx::View<'b>, rx::View<'b>) = if sample == 15 {
         let value = cx.input(ZonedDateTime::at(date, 9, 0, 0, &new_york));
-        (Calendar::new(value).now_with(clock).time_zone_with(display_zone).id(Ids::Control).into(),
+        (calendar_states(Calendar::new(value).now_with(clock).time_zone_with(display_zone), disabled, invalid).id(Ids::Control).into(),
             rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
     } else if range {
         let value = cx.input(None::<DateRange>);
-        (Calendar::new(value).now_with(clock).time_zone_with(display_zone).id(Ids::Control).into(),
+        (calendar_states(Calendar::new(value).now_with(clock).time_zone_with(display_zone), disabled, invalid).id(Ids::Control).into(),
             rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
     } else {
         let value = cx.input((sample == 16).then_some(date));
-        (Calendar::new(value).now_with(clock).time_zone_with(display_zone).id(Ids::Control).into(),
+        (calendar_states(Calendar::new(value).now_with(clock).time_zone_with(display_zone), disabled, invalid).id(Ids::Control).into(),
             rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
     };
     rx::column().w_full().gap_2().items_start()
@@ -834,18 +839,25 @@ fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool) -> rx::View<
 }
 
 fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    use craft_ui::intl::{Date, DatePart, DateStyle, Weekday};
+    use craft_ui::intl::{Date, DatePart, Weekday};
     // A fixed today, so its tests hold on any day.
     let today = Date::new(2026, 9, 17).unwrap_or_else(|| unreachable!("a date"));
     let sunday = cx.input(0u8);
     let value = cx.input(None::<Date>);
     let days = cx.input(None::<DateRange>);
-    let bounded = cx.input(None::<Date>);
+    // A selection in one sample must not override the opening date of another.
+    let samples: [_; 9] = core::array::from_fn(|_| cx.input(None::<Date>));
     let separate = cx.input(alloc::vec::Vec::<Date>::new());
     let selected = Date::new(2020, 2, 3).expect("February 3, 2020");
     let initial_day = cx.input(Some(selected));
     let initial_range = cx.input(Some(DateRange { start: selected, end: Some(selected.add_days(7)) }));
     let (range, disabled, invalid) = (cx.input(false), cx.input(false), cx.input(false));
+    let range_value = move |layout| if layout > 1 { initial_range } else { days };
+    let single_value = move |example: u8, layout| match example {
+        4..=12 => samples[usize::from(example - 4)],
+        _ if layout > 1 => initial_day,
+        _ => value,
+    };
     let many = cx.input(false);
     let (duration, example) = (cx.input(0u8), cx.input(0u8));
     let layout = cx.input(0u8);
@@ -860,7 +872,9 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().w_full().max_w(px(280.0)).items_start()
         .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
-            if example >= 13 { return zoned_calendar(cx, example, range); }
+            if example >= 13 { return zoned_calendar(cx, example, range, disabled, invalid); }
+            let value = single_value(example, layout);
+            let days = range_value(layout);
             if example >= 9 {
                 let (year, period, offset, count) = match example {
                     9 => (2022, 0, 0, 1),
@@ -868,7 +882,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     11 => (2023, 6, 13, 3),
                     _ => (2022, 0, 4, 1),
                 };
-                return Calendar::new(bounded).calendar_system(RetailCalendar).today(today)
+                return calendar_states(Calendar::new(value), disabled, invalid).calendar_system(RetailCalendar).today(today)
                     .month(RetailCalendar::period_start(year, period).add_days(offset))
                     .first_day_of_week(Weekday::Sunday).visible_months(count).id(Ids::Control).into();
             }
@@ -882,7 +896,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                         .node_ref(label).child(rx::label(CalendarSample::Booking))))
                     .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::div().role(Role::Text)
                         .node_ref(described).child(rx::label(CalendarSample::Description))))
-                    .child(Calendar::new(bounded).today(today).id(Ids::Control).label(M::CalendarAppointmentDate)
+                    .child(calendar_states(Calendar::new(value), disabled, invalid).today(today).id(Ids::Control).label(M::CalendarAppointmentDate)
                         .description(CalendarSample::DefaultDescription).labelled_by_ref(label)
                         .described_by_ref(described).details_ref(details))
                     .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::column().role(Role::Group)
@@ -895,7 +909,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if example >= 4 {
                 let maximum = Date::new(2026, 6, 30).expect("June 30, 2026");
                 let minimum = Date::new(2020, 6, 30).expect("June 30, 2020");
-                let calendar = Calendar::new(bounded).today(today).first_day_of_week(first).id(Ids::Control);
+                let calendar = calendar_states(Calendar::new(value), disabled, invalid).today(today).first_day_of_week(first).id(Ids::Control);
                 return match example {
                     4 => calendar.month(maximum).max_date(maximum).into(),
                     5 => calendar.month(minimum).min_date(minimum).into(),
@@ -908,9 +922,9 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if layout == 1 {
                 let april = Date::new(2026, 4, 1).expect("April 1, 2026");
                 return if range {
-                    Calendar::new(days).month(april).today(today).visible_months(2).label(M::CalendarTripDates).into()
+                    calendar_states(Calendar::new(days), disabled, invalid).month(april).today(today).visible_months(2).label(M::CalendarTripDates).into()
                 } else {
-                    Calendar::new(value).month(april).today(today).visible_months(2).label(M::CalendarAppointmentDate).into()
+                    calendar_states(Calendar::new(value), disabled, invalid).month(april).today(today).visible_months(2).label(M::CalendarAppointmentDate).into()
                 };
             }
             if layout > 1 {
@@ -920,9 +934,9 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     _ => CalendarSelectionAlignment::End,
                 };
                 return if range {
-                    Calendar::new(initial_range).today(today).visible_months(3).selection_alignment(alignment).into()
+                    calendar_states(Calendar::new(days), disabled, invalid).today(today).visible_months(3).selection_alignment(alignment).into()
                 } else {
-                    Calendar::new(initial_day).today(today).visible_months(3).selection_alignment(alignment).into()
+                    calendar_states(Calendar::new(value), disabled, invalid).today(today).visible_months(3).selection_alignment(alignment).into()
                 };
             }
             let shown = [shown, june, april, shown][usize::from(example)];
@@ -952,21 +966,26 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .style_with(move |cx, s| if cx[example] >= 13 { s.hidden() } else { s })
             .child(rx::text(move |cx| {
             use craft_ui::rx::components::DateValue;
-            let picked = if cx[example] >= 4 { cx[bounded].written() }
-                else if cx[many] { cx[separate].written() }
-                else if cx[range] { cx[days].written() }
-                else { cx[value].map(|day| craft_ui::intl::date(day, DateStyle::Medium)) };
+            let picked = if cx[example] < 4 && cx[layout] == 0 && cx[many] { cx[separate].written() }
+                else if cx[example] < 4 && cx[range] { cx[range_value(cx[layout])].written() }
+                else { cx[single_value(cx[example], cx[layout])].written() };
             picked.map_or(M::NothingPicked, M::Picked)
         })))
         .child(rx::row().w_full().flex_wrap().gap_2().items_center()
             .style_with(move |cx, s| if cx[example] >= 4 { s.hidden() } else { s })
-            .child(Button::new(M::TodayButton).outline().with_size(craft_ui::components::Size::Small).on_click(move |cx| {
-                let shown = showing(cx);
-                cx[shown] = today;
-            }))
-            .child(rx::show(move |cx| cx[range]).then(move |_| Button::new(M::ResetDates).outline()
-                .with_size(craft_ui::components::Size::Small).on_click(move |cx| cx[days] = None).into()))
+            .child(rx::show(move |cx| cx[layout] == 0).then(move |_| Button::new(M::TodayButton).outline()
+                .with_size(craft_ui::components::Size::Small).on_click(move |cx| {
+                    let shown = [shown.within(), june.within(), april.within(), shown.within()]
+                        .get(usize::from(cx[example.within()])).copied().unwrap_or(shown.within());
+                    cx[shown] = today;
+                }).into()))
+            .child(rx::show(move |cx| cx[range] && (cx[layout] != 0 || !cx[many])).then(move |_| Button::new(M::ResetDates).outline()
+                .with_size(craft_ui::components::Size::Small).on_click(move |cx| {
+                    let selected = range_value(cx[layout]);
+                    cx[selected] = None;
+                }).into()))
             .child(rx::div().id(Ids::Value).min_w_0().flex_1().text_sm().text_color(colors().muted_foreground)
+                .style_with(move |cx, s| if cx[layout] == 0 { s } else { s.hidden() })
                 .child(rx::text(move |cx| M::MonthShown(craft_ui::intl::date_part(cx[showing(cx)], DatePart::MonthYear), cx[turns])))))
         .into();
     let code = cx.derive(move |cx| {
@@ -1265,7 +1284,7 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let unit_region = region.clone();
             craft_ui::env::provide(craft_ui::env::Region, region, move |_| -> rx::View<'_> {
                 let value = values[sample as usize];
-                if sample == 1 { return NumberInput::new(value).id(Ids::Subject).into(); }
+                if sample == 1 { return NumberInput::new(value).label(M::Amount).id(Ids::Subject).into(); }
                 let number = NumberInput::new(value).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject)
                     .grouping(grouping).placeholder(M::Amount).read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
                     .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
@@ -1305,7 +1324,7 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         let configuration = match cx[sample] {
-            1 => return String::from("NumberInput::new(cx.input(None::<f64>))"),
+            1 => return String::from(r#"NumberInput::new(cx.input(None::<f64>)).label("Amount")"#),
             2 => "\n    .stepper(0.0, max, 0.1)",
             3 => "\n    .stepper(1.0, 99.0, 1.0).fraction_digits(0).number_affixes(\"\", \"%\")",
             4 => "\n    .fraction_digits(0).percentage()",
@@ -1450,40 +1469,41 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let languages = ["en-US", "fr-FR", "de-DE", "ja-JP", "ar-EG", "th-TH", "es-ES"];
     let (locale, submissions) = (cx.input(initial_locale(&languages)), cx.input(0usize));
     let sample = Date::new(2024, 12, 31);
-    let field = dynamic(move |cx| (cx[locale], cx[required], cx[controlled]), move |_, (locale, required, controlled)| {
-        let region = Language::parse(languages[usize::from(locale)]).expect("the story supplies valid regions");
-        craft_ui::env::provide(craft_ui::env::Region, region, move |_| {
-            let mut field = DateField::new(date).label(M::BirthDate).id(Ids::Subject)
-                .disabled(move |cx| cx[disabled]).read_only_with(move |cx| cx[readonly]);
-            if required { field = field.required(); }
-            if controlled { field = field.invalid(|_| false); }
-            field
-        })
-    });
-    let ordinary = rx::column().gap_3().items_start()
-        .child(Button::new(M::SetExampleDate).outline().on_click(move |cx| cx[date] = sample))
-        .child(Form::new().on_submit(move |cx| cx[submissions] += 1).child(field)
-            .child(Button::new(M::SubmitForm).submit()))
-        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| {
-            cx[date].map_or(M::NothingPicked, |date| M::Picked(craft_ui::intl::date(date, DateStyle::Medium)))
-        })))
-        .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::DateSubmissions(cx[submissions]))))
-        .style_with(move |cx, style| if cx[zoned] == 0 { style } else { style.hidden() });
-    let canvas = rx::column().child(ordinary)
-        .child(dynamic(move |cx| cx[zoned], move |cx, sample| {
-            if sample == 0 { return ().into(); }
+    // Mount exactly one sample. Both expose the same field and value IDs.
+    let canvas = dynamic(move |cx| cx[zoned], move |cx, variant| {
+        if variant != 0 {
             let zone = craft_ui::intl::TimeZone::parse("Europe/Lisbon").expect("the story uses a known zone");
-            let (day, minute) = if sample == 1 { (14, 44) } else { (24, 33) };
+            let (day, minute) = if variant == 1 { (14, 44) } else { (24, 33) };
             let date = Date::new(2026, 10, day).unwrap();
             let reference = craft_ui::intl::ZonedDateTime::at(date, 9, minute, 0, &zone).unwrap();
             let picked = cx.input(Some(reference.clone()));
-            rx::column().gap_3().items_start()
+            return rx::column().gap_3().items_start()
                 .child(DateField::zoned(picked, reference).label(ZonedDateCopy::Departure).id(Ids::Subject))
                 .child(rx::div().id(Ids::Value).child(rx::text(move |cx| {
                     Text::data(cx[picked].as_ref().map_or_else(String::new, |value| format!("{value}")))
                 })))
-                .child(Button::new(ZonedDateCopy::Keep).outline()).into()
-        })).into();
+                .child(Button::new(ZonedDateCopy::Keep).outline()).into();
+        }
+        let field = dynamic(move |cx| (cx[locale], cx[required], cx[controlled]), move |_, (locale, required, controlled)| {
+            let region = Language::parse(languages[usize::from(locale)]).expect("the story supplies valid regions");
+            craft_ui::env::provide(craft_ui::env::Region, region, move |_| {
+                let mut field = DateField::new(date).label(M::BirthDate).id(Ids::Subject)
+                    .disabled(move |cx| cx[disabled]).read_only_with(move |cx| cx[readonly]);
+                if required { field = field.required(); }
+                if controlled { field = field.invalid(|_| false); }
+                field
+            })
+        });
+        rx::column().gap_3().items_start()
+            .child(Button::new(M::SetExampleDate).outline().on_click(move |cx| cx[date] = sample))
+            .child(Form::new().on_submit(move |cx| cx[submissions] += 1).child(field)
+                .child(Button::new(M::SubmitForm).submit()))
+            .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| {
+                cx[date].map_or(M::NothingPicked, |date| M::Picked(craft_ui::intl::date(date, DateStyle::Medium)))
+            })))
+            .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::DateSubmissions(cx[submissions]))))
+            .into()
+    }).into();
     let code = cx.derive(move |cx| {
         if cx[zoned] != 0 { return String::from("DateField::zoned(departure, reference)\n    .label(\"Departure\")"); }
         format!("DateField::new(date)\n    .label(\"Birth date\"){}{}{}",
@@ -1533,21 +1553,20 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                         M::PickerTimes(clock(start_time).unwrap_or_else(unset), clock(end_time).unwrap_or_else(unset))
                     }))).into();
             }
-            if !editable {
-                return if range { DatePicker::new(days).month(september).close_on_select(close).id(Ids::Subject).into() }
-                else { DatePicker::new(day).month(september).close_on_select(close).id(Ids::Subject).into() };
-            }
             let control: rx::View<'_> = if range {
-                let mut picker = DatePicker::new(days).editable().month(september).close_on_select(close)
+                let mut picker = DatePicker::new(days).month(september).close_on_select(close)
                     .label(M::CalendarTripDates).disabled(move |cx| cx[disabled]).id(Ids::Subject);
+                if editable { picker = picker.editable(); }
                 if required { picker = picker.required(); }
                 picker.into()
             } else {
-                let mut picker = DatePicker::new(day).editable().month(september).close_on_select(close)
+                let mut picker = DatePicker::new(day).month(september).close_on_select(close)
                     .label(M::BirthDate).disabled(move |cx| cx[disabled]).id(Ids::Subject);
+                if editable { picker = picker.editable(); }
                 if required { picker = picker.required(); }
                 picker.into()
             };
+            if !editable && !required { return control; }
             rx::column().gap_2().items_start()
                 .child(Form::new().on_submit(move |cx| cx[submissions] += 1).child(control)
                     .child(Button::new(M::SubmitForm).submit()))

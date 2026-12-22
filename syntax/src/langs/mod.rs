@@ -18,6 +18,15 @@ pub mod toml;
 pub mod tsx;
 pub mod typescript;
 
+/// Build the Rust reference parser for comparisons with [`rust::language`].
+/// Only the optional `ts-compare` feature needs Tree-sitter's native grammar.
+#[cfg(feature = "ts-compare")]
+pub fn tree_sitter_rust_parser() -> Result<tree_sitter::Parser, tree_sitter::LanguageError> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+    Ok(parser)
+}
+
 use crate::Language;
 use alloc::sync::Arc;
 

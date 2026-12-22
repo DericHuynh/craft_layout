@@ -61,9 +61,9 @@ fn a_script_over_the_desktop_protocol() {
     flip_airplane_mode(Desktop::connect(address).unwrap());
 }
 
-/// Over CDP, against the web build: needs `gallery/build.sh` run, and
-/// `CRAFT_CDP=HOST:PORT` naming a Chromium whose DevTools listen there with
-/// the gallery open at `?locale=identity`.
+/// Run `gallery/build.sh` and open the gallery at `?locale=identity`
+/// in Chromium with WebGPU enabled. Set `CRAFT_CDP=HOST:PORT` to its
+/// DevTools address.
 #[test]
 fn a_script_over_cdp() {
     let Ok(at) = std::env::var("CRAFT_CDP") else {

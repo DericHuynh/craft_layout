@@ -330,26 +330,28 @@ impl Graph<'_> {
             Backdrop::Covered(over) if parent.is_none() => return Err(Some(over)),
             Backdrop::Covered(_) | Backdrop::None => return Err(None),
         };
-        // Where it lands: the parent layer's offset, less its scroll.
-        let (sx, sy) = frame::scroll_shift(data, self.scale);
+        // Keep tiles in the scroll container's own coordinates. The
+        // children's shift includes the container's corner and its scroll.
+        // Moving either changes where cached pixels land, not their keys.
         let (offset, clip) = match parent {
             Some(i) => {
                 let p = &chosen[i];
-                ((p.offset.0 - sx, p.offset.1 - sy), damage::intersection(&shifted(&kids.clip, p.offset), &p.clip))
+                let offset = (p.offset.0.checked_add(kids.shift.0).ok_or(None)?, p.offset.1.checked_add(kids.shift.1).ok_or(None)?);
+                (offset, damage::intersection(&shifted(&kids.clip, p.offset), &p.clip))
             }
-            None => ((-sx, -sy), kids.clip),
+            None => (kids.shift, kids.clip),
         };
         // A sibling layer it overlaps would have to composite in paint
         // order; keep it flat instead.
         if chosen.iter().any(|other| other.parent() == parent && damage::intersects(&other.clip, &clip)) {
             return Err(None);
         }
-        // Its children's place without its scroll: `kids` holds the scroll
-        // shift; take it back out.
-        let mut base = kids.clone();
-        base.shift = (kids.shift.0 + sx, kids.shift.1 + sy);
+        // Keep the layout origin for computing descendant offsets.
+        // The entire translation is applied at composite time above.
+        let mut base = Graph::layer_place(&kids);
+        base.shift = (0, 0);
         let kind = LayerKind::Scroll(ScrollLayer { backdrop, parent, axes: (scroll.x, scroll.y) });
-        Ok(Layer::new(el, offset, clip, 1.0, Graph::layer_place(&base), kind))
+        Ok(Layer::new(el, offset, clip, 1.0, base, kind))
     }
 
     /// `el`'s color and device rectangle, if it paints one solid square box

@@ -1,7 +1,8 @@
 //! One document for formatting commands, keyboard shortcuts and paste.
-use crate::ui::rx::{card, heading};
+use crate::ui::rx::{caption, card, card_title, heading};
 use alloc::{borrow::ToOwned, vec::Vec};
 use craft_ui::{
+    components::{IconName, Size},
     prelude::*,
     rx,
     rx::components::{Button, Link, RichDocument, RichEditor, RichMark},
@@ -51,18 +52,21 @@ pub fn page(cx: &mut rx::Ui) {
         .aria_label(M::Tools)
         .flex_wrap()
         .gap_2();
-    for (label, mark) in [
-        (M::Bold, RichMark::Bold),
-        (M::Italic, RichMark::Italic),
-        (M::Underline, RichMark::Underline),
+    for (label, icon, mark) in [
+        (M::Bold, IconName::Bold, RichMark::Bold),
+        (M::Italic, IconName::Italic, RichMark::Italic),
+        (M::Underline, IconName::Underline, RichMark::Underline),
         (
             M::Link,
+            IconName::ExternalLink,
             RichMark::Link(Url::from_static("https://www.w3.org/TR/WCAG22/")),
         ),
     ] {
         let current = mark.clone();
         buttons = buttons.child(
             Button::new(label)
+                .icon(icon)
+                .with_size(Size::Small)
                 .outline()
                 .pressed(move |cx| editor.document(cx).contains(editor.selection(cx), &current))
                 .disabled(move |cx| editor.selection(cx).is_empty())
@@ -77,13 +81,14 @@ pub fn page(cx: &mut rx::Ui) {
     buttons = buttons
         .child(
             Button::new(M::List)
+                .with_size(Size::Small)
                 .outline()
                 .on_click(move |cx| editor.bullets(cx)),
         )
-        .child(Button::new(M::Undo).ghost().on_click(move |cx| {
+        .child(Button::new(M::Undo).icon(IconName::Undo).ghost().with_size(Size::Small).on_click(move |cx| {
             editor.undo(cx);
         }))
-        .child(Button::new(M::Redo).ghost().on_click(move |cx| {
+        .child(Button::new(M::Redo).icon(IconName::Redo).ghost().with_size(Size::Small).on_click(move |cx| {
             editor.redo(cx);
         }));
     let links = rx::for_each(move |cx| {
@@ -107,12 +112,12 @@ pub fn page(cx: &mut rx::Ui) {
     });
     rx::div().gap_6().child(heading(M::Title, M::Hint)).child(
         card()
-            .child(rx::label(M::Notes))
+            .child(card_title(M::Notes, caption(rx::text(move |cx| M::Selection(editor.selection(cx).len()))).tabular_nums()).flex_wrap())
             .child(buttons)
             .child(editor.field(M::Notes, 6).node_ref(node))
-            .child(rx::text(move |cx| M::Selection(editor.selection(cx).len())))
             .child(
                 rx::div()
+                    .gap_2()
                     .role(Role::Group)
                     .aria_label(M::Links)
                     .child(links),

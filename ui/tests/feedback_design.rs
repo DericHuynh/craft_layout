@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-enum Ids { List, Row(u32), Cell(u32), Draft, Field, Value, Code, Mention, Modal, Panel, Query, Result, Split, Main, Caret, Docs, Toggle }
+enum Ids { List, Row(u32), Cell(u32), Draft, Field, Value, Code, Mention, Modal, Panel, Query, Result, Split, Main, Docs, Toggle }
 impl Names<kind::Id> for Ids {}
 
 fn focused(app: &Harness) -> Option<craft_ui::a11y::A11yNode> { app.accessibility().into_iter().find(|n| n.focused) }
@@ -283,7 +283,7 @@ fn split_button(cx: &mut Ui, runs: Rc<Cell<u32>>, id: Ids) {
 fn a_team_authored_control() {
     let runs = Rc::new(Cell::new(0u32));
     let r = runs.clone();
-    let mut app = Harness::rx(500.0, 200.0, move |cx| {
+    let mut app = Harness::rx(500.0, 200.0, move |_| {
         let (r1, r2) = (r.clone(), r.clone());
         env::refine(env::Looks::<craft_ui::looks::FocusIndicator>::KEY, Violet, move |_| row().gap_4()
             .child(view(move |cx| split_button(cx, r1.clone(), Ids::Split)))
@@ -295,6 +295,7 @@ fn a_team_authored_control() {
     app.press(Key::Enter);
     assert_eq!(runs.get(), 2, "the keyboard");
     app.press(Key::Tab);
+    assert_eq!(focused(&app).map(|n| n.name).as_deref(), Some("More"));
     app.press(Key::Enter);
     assert!(app.exists("Schedule send"), "the caret opens more from the keyboard");
     let violet = craft_ui::style::Rgba::from(rgb(0x7c3aed));

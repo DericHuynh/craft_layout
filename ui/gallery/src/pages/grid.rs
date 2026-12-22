@@ -3,7 +3,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use craft_ui::{a11y::Role, prelude::*, rx};
+use craft_ui::{a11y::Role, components::IconName, prelude::*, rx};
 use rx::components::{
     Binding, Button, Checkbox, ColumnLayout, ColumnPin, ExportPolicy, GridEdit, GridExport,
     GridPaste, Table, TextInput,
@@ -87,7 +87,7 @@ struct Inventory {
 
 #[view]
 pub fn page(cx: &mut rx::Ui) {
-    use crate::ui::rx::{caption, card, heading};
+    use crate::ui::rx::{caption, card, card_title, heading};
     let source = cx.keyed::<usize, Inventory>();
     for (id, (code, owner, location, units)) in [
         ("AF-32", "Ana", "MEX", 42),
@@ -155,7 +155,7 @@ pub fn page(cx: &mut rx::Ui) {
             ))
             .label(M::Show),
         )
-        .child(Button::new(M::Move).outline().on_click(move |cx| {
+        .child(Button::new(M::Move).ghost().on_click(move |cx| {
             cx[layout].set_visible("location", true);
             cx[layout].move_to("location", 0);
             cx[revision] += 1;
@@ -209,6 +209,7 @@ pub fn page(cx: &mut rx::Ui) {
                     c.text(M::Units, |_, row| formatted(&row.units.to_string()))
                         .key("units")
                         .sort_by_key(|row| row.units)
+                        .align(craft_ui::style::Align::End)
                         .width(px(122.0))
                 })
                 .into()
@@ -216,6 +217,8 @@ pub fn page(cx: &mut rx::Ui) {
     );
     let paste = cx.input(String::new());
     let apply = Button::new(M::Apply)
+        .icon(IconName::Check)
+        .primary()
         .disabled(move |cx| cx[selected].is_empty() || cx[paste].is_empty())
         .on_click(move |cx| {
             let mut targets = cx[selected].clone();
@@ -278,7 +281,7 @@ pub fn page(cx: &mut rx::Ui) {
                     }
                 }),
         )
-        .child(Button::new(M::Copy).primary().on_click(move |cx| {
+        .child(Button::new(M::Copy).icon(IconName::Copy).primary().on_click(move |cx| {
             let schema = GridExport::<Inventory>::new()
                 .field("code", M::Code, |row| row.code.into())
                 .field("owner", M::Owner, |row| row.owner.clone())
@@ -303,22 +306,50 @@ pub fn page(cx: &mut rx::Ui) {
         .child(
             card()
                 .child(
-                    TextInput::new(query)
-                        .label(M::Filter)
-                        .placeholder(M::Filter),
+                    card_title(
+                        M::Inventory,
+                        caption(rx::text(move |cx| M::Count(cx[selected].len())))
+                            .tabular_nums()
+                            .font_medium()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(colors().muted),
+                    ).flex_wrap(),
                 )
-                .child(controls)
+                .child(
+                    rx::row()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            rx::div().min_w_0().flex_basis(px(240.0)).grow(1.0).child(
+                                TextInput::new(query)
+                                    .prefix(rx::icon(IconName::Search).size_4().text_color(colors().muted_foreground))
+                                    .label(M::Filter)
+                                    .placeholder(M::Filter),
+                            ),
+                        )
+                        .child(controls),
+                )
                 .child(
                     rx::div()
                         .w_full()
                         .min_w_0()
-                        .h(px(300.0))
+                        .h(px(282.0))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(Sides::ALL, colors().border)
+                        .tabular_nums()
                         .overflow_hidden()
                         .child(table),
                 )
-                .child(caption(rx::text(move |cx| M::Count(cx[selected].len()))))
                 .child(tools)
-                .child(caption(rx::label(M::Policy)))
+                .child(caption(rx::label(M::Policy))),
+        )
+        .child(
+            card()
+                .child(card_title(M::Paste, rx::div()))
                 .child(caption(rx::label(M::PasteHint)))
                 .child(
                     TextInput::new(paste)

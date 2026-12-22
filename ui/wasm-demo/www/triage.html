@@ -12,8 +12,9 @@
 <body>
   <canvas id="app" tabindex="0" aria-label="Triage, an issue tracker"></canvas>
   <script type="module">
-    import { run } from './craft-canvas.js';
-    window.craft = await run(document.getElementById('app'), './triage.wasm');
+    import { runWebGPU } from './craft-canvas.js';
+    import * as triage from './triage.js';
+    window.craft = await runWebGPU(document.getElementById('app'), triage);
   </script>
 </body>
 </html>

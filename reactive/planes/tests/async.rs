@@ -167,6 +167,109 @@ fn a_new_run_cancels_the_future_in_flight() {
     });
 }
 
+/// A blocked first load still has an observer. Its request may never wake,
+/// so a new input must reach the waiting effect through each stopped frame.
+#[test]
+fn waiting_effects_restart_their_requests_on_input_change() {
+    let server = Server::default();
+    craft_planes::root(|cx| {
+        let query = cx.input(1u64);
+        let request = |cx: &mut Cx| {
+            let server = server.clone();
+            cx.derive(move |cx| {
+                let value = cx[query];
+                let wait = server.wait();
+                async move { wait.await; value }
+            })
+        };
+        let reply = request(cx);
+        let _unread = request(cx);
+        let message = cx.derive(move |cx| cx[reply] + 1);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        // Enough subscribers in the same family to exercise the packed path.
+        for i in 0..130u64 {
+            let log = seen.clone();
+            cx.effect(move |cx| cx[message] + i, move |_, v| log.lock().unwrap().push(v));
+        }
+        cx.flush();
+        assert_eq!((server.started(), server.dropped()), (1, 0));
+        cx.transaction(|cx| {
+            cx[query] = 2;
+            cx[query] = 3;
+        });
+        cx.flush();
+        assert_eq!((server.started(), server.dropped()), (2, 1));
+        assert!(seen.lock().unwrap().is_empty());
+        settle_all(cx, &server);
+        assert_eq!(*seen.lock().unwrap(), (4..134).collect::<Vec<_>>());
+        assert_eq!(server.started(), 2, "unobserved request stays lazy");
+    });
+}
+
+/// The original request can still be pending when a branch no longer
+/// needs it. Changing an unrelated input must leave the blocked rule alone.
+#[test]
+fn a_waiting_effect_can_switch_away_from_a_stalled_request() {
+    let server = Server::default();
+    craft_planes::root(|cx| {
+        let branch = cx.input(true);
+        let unrelated = cx.input(0);
+        let s = server.clone();
+        let request = cx.derive(move |_| {
+            let wait = s.wait();
+            async move { wait.await; 100 }
+        });
+        let calls = Arc::new(Mutex::new(0));
+        let count = calls.clone();
+        let value = cx.derive(move |cx| {
+            *count.lock().unwrap() += 1;
+            if cx[branch] { cx[request] } else { 7 }
+        });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        cx.effect(move |cx| cx[value], move |_, v| log.lock().unwrap().push(v));
+        cx.flush();
+        cx.transaction(|cx| cx[unrelated] += 1);
+        assert_eq!(*calls.lock().unwrap(), 1);
+        cx.transaction(|cx| cx[branch] = false);
+        assert_eq!(*seen.lock().unwrap(), [7]);
+        assert_eq!(server.in_flight(), 1);
+        settle_all(cx, &server);
+        assert_eq!(*calls.lock().unwrap(), 2);
+        assert_eq!(*seen.lock().unwrap(), [7]);
+    });
+}
+
+/// An effect can already have a successful delivery when checking one of
+/// its dependencies starts a first load. The check stack must be retryable too.
+#[test]
+fn a_previously_settled_chain_can_restart_its_first_request() {
+    let server = Server::default();
+    craft_planes::root(|cx| {
+        let enabled = cx.input(false);
+        let query = cx.input(1);
+        let s = server.clone();
+        let request = cx.derive(move |cx| {
+            let value = cx[query];
+            let wait = s.wait();
+            async move { wait.await; value }
+        });
+        let selected = cx.derive(move |cx| if cx[enabled] { cx[request] } else { 0 });
+        let message = cx.derive(move |cx| cx[selected] + 1);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        cx.effect(move |cx| cx[message], move |_, v| log.lock().unwrap().push(v));
+        cx.flush();
+        cx.transaction(|cx| cx[enabled] = true);
+        assert_eq!((server.started(), server.dropped()), (1, 0));
+        cx.transaction(|cx| cx[query] = 2);
+        assert_eq!((server.started(), server.dropped()), (2, 1));
+        assert_eq!(*seen.lock().unwrap(), [1]);
+        settle_all(cx, &server);
+        assert_eq!(*seen.lock().unwrap(), [1, 3]);
+    });
+}
+
 /// After an answer, a source change keeps the answer readable while the
 /// new future is in flight (stale while revalidating), pending meanwhile.
 #[test]

@@ -23,11 +23,13 @@ instead of repainting what is in them.
 
 ## 1. Model
 
-- **Layers.** The root layer is the canvas. A *scroll layer* holds a scroll
-  container's children, in the canvas's space with that container's scroll
-  offset (and those of composited containers around it) at zero and no clips
-  around it. Its segments are the same as in the flat frame (they are kept in
-  content space already); only their places differ (`compositor::Layer::place`).
+- **Layers.** The root layer is the canvas. Each scroll layer holds its
+  container's children in the container's layout frame. Its layout origin
+  still places the descendants. The compositor adds the container's shift
+  and any enclosing layer's translation to place the tiles on screen.
+  Moving a framed container by a whole device pixel preserves its cached
+  content. When transforms require window coordinates, the layout frame
+  starts at the window origin.
 - **Damage per layer.** Each dirty element's damage goes to the layer it
   paints in (`Graph::context_at` returns it). Occlusion, widening and the
   passes run per layer through the same walks, scoped by `frame::WalkScope`:
@@ -36,11 +38,26 @@ instead of repainting what is in them.
 - **Tiles.** A layer is kept as tiles of `TILE` (256) device pixels. The
   engine decides which tiles exist: those meeting the scrollport plus half a
   scrollport ahead on each scrolling axis; tiles another half further out are
-  kept, the rest evicted. A new tile is damaged whole.
-- **Composite.** After the canvas's passes, each layer's tiles are copied onto
-  the canvas within the scrollport, at the layer's offset (minus the scroll
-  shift). Where: the whole scrollport if the layer moved or new tiles came
-  into view; else the layer's own damage and the canvas damage under it.
+  kept, the rest evicted. A new tile is damaged whole. During reflow on
+  a renderer with exact clips, a resized scrollport only retains visible
+  tiles. Eviction ensures the next scroll repaints prefetched rows with
+  their new widths. Headless Canvas 2D retains the usual margin because a
+  different backing edge can change Chromium's antialiasing inside the
+  viewport.
+- **Composite.** The layer's offset includes its scroll translation.
+  The compositor redraws the scrollport when a layer moves, and otherwise
+  redraws the affected parts of the layer and the canvas beneath it.
+  When only the clip changes on a stationary scroll layer with the same
+  tiles, the compositor redraws the two exposed strips or sets of strips
+  and any content changes within the new clip. If the layer becomes flat
+  in the same frame, the new owner also repaints the current scrollport.
+- **Translated overlays.** Overlap layers whose parent moved can retain
+  their raster origin and apply the whole-pixel delta during compositing.
+  The current layout origin still places the children. A layer whose new
+  ink would require a negative tile coordinate resets its origin and
+  acquires fresh tiles. Settled overlays keep their direct rim pass.
+  Solid layers have no tile damage, so the compositor compares the last
+  color and rectangle explicitly.
 - **Scrolling** a composited container notes no damage: the next frame
   composites the layer at its new offset, rastering only tiles coming into
   view.
@@ -94,9 +111,9 @@ And because the renderer moves whole pixels exactly:
   versus `y * 2.25 - 54`, rounded differently and left ±1 on 634 glyph edge
   pixels.)
 - Under a transform the shift goes into the transform, as before.
-- `Scene::resolved` folds shifts back into coordinates, bit for bit as the
-  engine translated before; the 2D canvas wire, the frame checker and
-  `Harness::paint` use it, so their output is unchanged.
+- The frame checker and `Harness::paint` use `Scene::resolved` to fold shifts
+  back into coordinates. The headless Canvas 2D wire sends the shift as
+  a separate command (§9).
 
 `gpu/tests/composite.rs` checks composited scrolling against an independent
 full repaint at three sizes and scales, every frame; that a pure scroll
@@ -108,13 +125,22 @@ gives the same pixels whatever the pass and target split.
 
 ## 3. Using it
 
-`craft_ui::debug::set_compositing(true)` turns it on for a renderer that draws
-`Frame::layers` and keeps the canvas apart (`craft_ui_gpu::Gpu::draw_passes`
-and the browser's WebGPU host, which turns it on when it attaches:
-`gpu/src/composite.rs` holds the root texture and the tiles, one texture
-each, rasters them with `Renderer::render_at`, and composites them in one
-render pass). Off by default: frames are flat, and the 2D canvas host stays
-flat.
+Interactive web apps require WebGPU. Import `runWebGPU` from
+`web/craft-canvas.js` and call `await runWebGPU(canvas, bindings)` with the
+wasm-bindgen module namespace. This initializes the module and reports
+startup errors on the page. If the module is already initialized, use
+`await run(canvas, k, { gpu: { attach, frame } })` with its exports `k`
+and the `craft_gpu_attach` and `craft_gpu_frame` bindings. Attachment
+failure stops startup. There is no interactive fallback.
+
+The WebGPU binding enables compositing when it attaches. It takes
+`WebApp::frame_passes` directly from Rust. `gpu/src/composite.rs` keeps
+the root and layer tiles in separate textures and combines them in one
+render pass. Other hosts supporting `Frame::layers` can enable the same
+engine behavior with `craft_ui::debug::set_compositing(true)`.
+
+Only automated tests and headless tools import the Canvas 2D renderer
+from `web/craft-headless.js` (§9).
 
 ## 4. Progress
 
@@ -124,7 +150,7 @@ flat.
 | B | Effect layers: elements animating opacity or translation composited while they move, demoted (repainted flat) when they settle; root layer in its own texture; incremental promotion; solid-color layers; the dialog slides by transform | **done** |
 | B2 | Scale and rotation animations (composited with filtering); sheets slide by transform; batching tile rasters into one submission | **done** (2026-12-01): sheets slide by a translation of the panel (`a_sliding_sheet_composites_and_settles_exact`); tile rasters share one submission (§5); scale and rotation are composited through a layer transform (§8). A layout rotation (`layout_linear`, which turns a box in its parent's layout) still paints flat |
 | C | Overlap layers: content painted after a layer that overlaps it gets a layer of its own (Chromium's layerization), instead of the container staying flat | **done** (2026-12-01) for top-level scroll containers: see §7. Not yet: a nested container (one inside another scroll layer) covered by later content still stays flat, and so does one covered by a translucent group or a transformed element |
-| D | The 2D canvas host: layers as offscreen canvases | **done, opt-in** (2026-12-01; `run(..., { composite: true })`; off by default after the phone run, §9 and §F below). A scroll frame of the gallery's Controls page in headless Chromium's 2D canvas: 69 ms flat, 8.9 ms composited. Its reference is a composited full repaint, which every frame equals; flat 2D frames can differ in antialiasing (§9) |
+| D | Headless Canvas 2D with offscreen layers | **done** (2026-12-01, §9 and §F below). A scroll frame of the gallery's Controls page in headless Chromium's 2D canvas: 69 ms flat, 8.9 ms composited. Its reference is a composited full repaint, which every frame equals; flat 2D frames can differ in antialiasing (§9) |
 | E | Verus: layer damage routing and tile coverage (the composite shows only rastered tiles, every damaged one rastered) | **done** (2026-12-01): tile coverage (`src/tiles.rs`, `retile`, §6) and damage routing (`src/layer_routing.rs`, §10), both in `proofs/repaint.rs` (447 verified) |
 | F | Wire to the browser WebGPU host (`gpu/src/web.rs`): **done**; measure on the phone | |
 
@@ -276,18 +302,22 @@ canvas. Each frame differs from a full repaint on about 6–7k pixels, at
 most a few of them by more than 96 levels. The settled frame matches a full
 repaint exactly.
 
-## 9. The 2D canvas host (2026-12-01)
+## 9. Headless Canvas 2D (2026-12-01)
 
-`web/craft-canvas.js` composites when asked (`run(..., { composite: true })`
-calls `craft_compositing(true)`):
+For tests that exercise the DOM host, import `run` from
+`web/craft-canvas.js` and `createCanvasRenderer` from
+`web/craft-headless.js`. Use `await run(canvas, k, { headless: createCanvasRenderer })`
+for flat frames. Add `composite: true` to those options to exercise layer
+replay. The factory then calls `craft_compositing(true)`. Headless tools
+can also use `drawFrame` and `drawLayers` directly from the same test module.
 
 - **Shifts on the wire.** Scroll offsets travel as `SHIFT x y` (whole
   device pixels; `crate::wire::SHIFT`, in the verified grammar) instead of
   being folded into logical coordinates (`Scene::resolved`, still used by
   the frame checker). The host adds the shift to every device transform it
   sets (`put`), so content moves by whole pixels as a composited layer
-  moves it. `pixels.html` (incremental against full, flat) still finds 0
-  differing channels.
+  moves it. `wasm-demo/headless/pixels.html` compares incremental and
+  full flat frames pixel by pixel.
 - **The layer stream.** With compositing on, `WebApp::frame` returns the
   root's passes (possibly none) and `craft_layers_len`/`craft_layers_ptr`
   give the layers (`web::encode_layers`): per layer its id, clear color,
@@ -295,14 +325,22 @@ calls `craft_compositing(true)`):
   settled), evicted and held tiles, its raster frame and, when settled, its
   rim frame; then retired ids and the composite rectangles. Every embedded
   frame keeps the frame grammar (`tests/canvas_layers.rs`).
-- **The host** (`drawLayers`) keeps the root in a canvas of its own and
-  each layer's tiles as 256-pixel canvases. It draws each raster pass once
-  into a scratch canvas covering exactly its rectangle (a tile's edge would
-  cut shapes) and copies it into the tiles it meets. It then composites,
-  where the frame says: the root, then each layer in order (tiles at their
-  offset and opacity, through the layer transform with smoothing, one
-  color, or a settled layer's operations replayed), each settled layer's
-  rim before the layers above it.
+- **The host** (`drawLayers`) keeps the root in a canvas of its own.
+  Untransformed rectangular grids of up to 128 tiles and 16 per axis
+  share a backing canvas. Raster passes paint directly into it. When
+  the grid changes, the host copies retained pixels into their new
+  positions and Rust provides damage for new tiles. Sparse, oversized,
+  transformed and settled layers keep separate tile canvases. Their
+  raster passes use temporary surfaces sized to the damage. A browser
+  can snapshot an entire source canvas for a small `drawImage` copy,
+  so the host keeps small scratch canvases separate from large ones.
+- **Submission.** Each raster pass keeps its own clip. Final composition
+  uses the union of the disjoint device rectangles for the root and the
+  intersection of that union with each layer clip. A surface is submitted
+  at most once per layer. Untransformed tiles outside the repaint are
+  skipped. Settled rims still paint in order. The browser test
+  `node gallery/canvas_layers_check.mjs` exercises these paths with
+  Playwright and Chromium.
 - **Clips that cut shapes.** Chromium's 2D canvas antialiases a shape its
   clip cuts differently from the whole shape, so the host turns on
   `craft_ui::debug::set_clips_cut`. Layer damage is then widened as the canvas's
@@ -310,10 +348,12 @@ calls `craft_compositing(true)`):
   layers' shapes, and a settled layer is replayed over whole rectangles,
   with no opaque-interior split. The GPU renderer clips exactly and does
   none of this.
-- **Exactness.** A composited 2D frame equals a composited full repaint of
-  the same state pixel for pixel (`gallery/www/composite-check.html`:
-  10 scroll steps of the Controls page, 0 differing channels each). It does
-  not equal the flat 2D frame. Chromium's 2D rasterizer rounds device
+- **Exactness.** Compare each incremental frame to a composited full
+  repaint of the same state at the same time. Run
+  `node gallery/composite_check.mjs` from `ui/` to drive
+  `gallery/headless/composite-check.html`. It reports differing channels
+  for that comparison and for a flat repaint across ten scroll steps.
+  Chromium's 2D rasterizer rounds device
   coordinates in float32 after the translation, so the same shape at
   another whole-pixel offset can antialias differently. A progress bar's
   rounded end at y = 2.25 × 516.888916 = 1163.00006 sits exactly half a
@@ -333,7 +373,7 @@ calls `craft_compositing(true)`):
   10 ms of main-thread time against 3 ms flat, fast scrolls 24 against
   43 fps): a flat canvas's raster is deferred off the main thread, while
   drawing tile canvases into the page canvas rasters them at once, here
-  in software. The phone bench (`#2d`) measures it where it matters.
+  in software. See §F for the historical phone measurements.
 
 ## 10. Damage routing (2026-12-01)
 
@@ -406,9 +446,9 @@ the scroll only as its device shift (`scroll_shift`), which did not change.
 
 **Renderers.** `craft_ui_gpu` copies through a scratch texture
 (`Renderer::move_pixels`), sources first, in the frame's submission. The
-2D canvas wire carries no moves (shifts are folded into coordinates
-there, which a whole-pixel copy does not keep exactly), so
-`debug::set_pixel_moves` stays off by default and off with compositing.
+headless Canvas 2D wire carries scroll shifts (§9) but has no command
+for copying existing pixels (`Frame::moves`). Leave `debug::set_pixel_moves`
+off for that renderer. It defaults to off and is disabled during compositing.
 `gpu/tests/pixel_moves.rs` compares moved frames with a full repaint pixel
 for pixel on a GPU; `tests/pixel_moves.rs` runs the inbox under the frame
 checker at three scales.
@@ -474,7 +514,7 @@ first frame.
 
 ## 13. The whole pipeline (2026-12-13)
 
-`proofs/pipeline.rs`, in the same root (459 verified), with craft_planes'
+`proofs/pipeline.rs`, in the same verification root, with craft_planes'
 `reactive/planes/verus/consistency.rs` included as `reactive`.
 
 An app is modelled by from-scratch functions of its reactive values: the
@@ -499,8 +539,8 @@ hit forests, targets and frames, each stage bound by its contract
 | Layout | as above | none for craft_flat | `check_layout` compares craft_flat's incremental layout with a fresh one | |
 | Paint segments | as above | | `check_frame` against a fresh paint | |
 | Canvas repaint, layers entering or leaving | `frame_ok`, chained frame to frame | `layer_change_repaint`, `incremental_repaint_is_full_repaint`, `plan.rs`, `diff_agrees` | passes and stacks (`check_frame`) | WHOLE_OPS and move shortcuts in `damage_change` are checked, not proven |
-| Layer tiles | each layer repainted from what it showed | `incremental_repaint_is_full_repaint` per layer | `check_composite` | a woken layer's `before` is a premise (`sleep_then_wake_is_full_repaint` is not chained); the checker treats a woken layer as new |
-| Composite | `composite_ok` inside the composite rectangles; no flat change outside them | `composite_is_flat_at`, `incremental_composite` | `composite_ok` in `check_composite` | effect layers; the renderer's `honest` and footprint premises |
+| Layer tiles | only retained, undamaged pixels can be reused | `held_pixel`, `incremental_repaint_is_full_repaint` | `check_composite` | prior undamaged contents, mapping the viewport into prefetch, raster coverage after clipping |
+| Composite | each requested pixel is composited exactly once in pass order | `partitioned_composite`, `composite_is_flat_at`, `incremental_composite` | `composite_ok` in `check_composite` | effect layers, the renderer's `honest` and footprint premises |
 
 `engine_is_ideal` proves, by induction over any sequence of transactions,
 that after each the values the UI reads are the ideal run's, the
@@ -518,7 +558,7 @@ frame).
 The native and WebGPU renderers keep a disposable coverage atlas per
 renderer. Scenes keep font and glyph IDs. The outline store owns the
 geometry, so eviction, a device rebuild or disabling the atlas never
-invalidates a scene. The Canvas 2D backend is unchanged.
+invalidates a scene. The headless Canvas 2D renderer draws outlines directly.
 
 After culling, the renderer looks up each visible glyph by outline address,
 full device size and the inverse transform relative to its whole-pixel
@@ -581,9 +621,8 @@ until a monitor displays a frame.
 
 ## F. Phone measurement (2026-12-01)
 
-The phone bench (the craft_ui Phone Bench artifact: the gallery with a
-benchmark panel, `#2d` for the 2D canvas) on a Pixel 9 Pro XL (Android 16,
-WebView, 1008×1870 px at 2.25):
+The original craft_ui Phone Bench artifact compared both renderers on a
+Pixel 9 Pro XL (Android 16, WebView, 1008×1870 px at 2.25).
 
 | | scroll slow | scroll fast | list fast | dialog open | dialog close |
 |---|---|---|---|---|---|
@@ -597,8 +636,8 @@ WebGPU with compositing holds the display's 120 Hz in every scenario,
 with GPU time 5 to 10 ms a frame and no stalls; flat, its fast scrolls and
 dialogs stall. In the 2D canvas, compositing stalls instead: the gaps (90
 to 400 ms) come with under 20 ms of the page's own work, so they are the
-browser's GPU raster. Each 256-pixel tile is a canvas of its own, so a new
-tile allocates a GPU surface, and copying pass pixels into tiles flushes.
-2D compositing therefore stays opt-in. Fewer, larger tile canvases (or one
-canvas per layer) are what to try before turning it on.
+browser's GPU raster. That build allocated a separate canvas for each
+256-pixel tile and copied every pass from a single growing scratch canvas.
+The shared surfaces in §9 came later. These measurements predate the
+split between interactive WebGPU apps and the headless Canvas 2D harness.
 

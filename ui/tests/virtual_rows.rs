@@ -94,6 +94,50 @@ fn windowed_template_rows_follow_their_changes() {
     for seed in [1, 7, 42] { follows(seed, true, false); }
 }
 
+#[test]
+fn a_recycled_drag_source_never_continues_the_previous_gesture() {
+    use craft_ui::events::DragData;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    let built = Rc::new(Cell::new(0));
+    let offers = Rc::new(RefCell::new(Vec::new()));
+    let dropped = Rc::new(RefCell::new(Vec::new()));
+    let (builds, sent, received) = (built.clone(), offers.clone(), dropped.clone());
+    let mut app = Harness::rx(440., 360., move |cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..500u32 { cx.insert(items, k, k); }
+        let ranked = cx.sort_by(items, |_, v| *v);
+        let list = for_each_in(ranked).virtualized(24.).template(cx, move |Template { item, .. }| {
+            builds.set(builds.get() + 1);
+            let sent = sent.clone();
+            text(move |_| Text::data(format!("Item {}", item.key()))).h(px(24.))
+                .drag_data(move |_| {
+                    sent.borrow_mut().push(item.key());
+                    DragData::Text(format!("Payload {}", item.key()))
+                })
+                .into()
+        }).id(Ids::List).h(px(240.));
+        column().child(list).child(column().h(px(80.)).id(Ids::Full)
+            .on(Dropped, move |_, event| if let DragData::Text(data) = &event.data {
+                received.borrow_mut().push(data.clone());
+            })).into()
+    });
+    let from = app.bounds("Item 2").center();
+    let to = app.bounds(Ids::Full).center();
+    app.pointer_down(from).pointer_move((from.0, from.1 + 32.), true);
+    assert_eq!(app.texts().iter().filter(|s| *s == "Item 2").count(), 2);
+    app.scroll(Ids::List, 24. * 100.);
+    assert!(!app.exists("Item 2"), "the old preview left with the source");
+    assert!(app.exists("Item 102"));
+    app.pointer_move(to, true).pointer_up(to);
+    assert!(dropped.borrow().is_empty());
+    assert_eq!(offers.borrow().as_slice(), [2]);
+    app.drag("Item 102", to);
+    assert_eq!(offers.borrow().as_slice(), [2, 102]);
+    assert_eq!(dropped.borrow().as_slice(), ["Payload 102"]);
+    assert_eq!(built.get(), 1, "scrolling reuses the same template");
+}
+
 /// 100,000 entries sorted by rank: a window mounts; scrolling, an entry
 /// inserted or removed above the reader, an entry moved, and a jump to a
 /// key each touch the rows they change, and the row the reader sees stays.
@@ -105,7 +149,7 @@ fn a_hundred_thousand_entries_in_a_window() {
         let ranked = cx.sort_by(items, |_, v| *v);
         let next = cx.input(1_000_000u32);
         let list = for_each_in(ranked).virtualized(24.0).template(cx, |Template { item, .. }| {
-            text(move |cx| Text::data(format!("item {}", item.key()))).h(px(24.0)).into()
+            text(move |_| Text::data(format!("item {}", item.key()))).h(px(24.0)).into()
         }).id(Ids::List).h(px(480.0));
         let handle = list.handle();
         column()
@@ -146,7 +190,7 @@ fn a_hundred_thousand_entries_in_a_window() {
 /// rest.
 #[test]
 fn measured_heights_replace_the_estimate() {
-    let mut app = Harness::rx(400.0, 600.0, move |cx| {
+    let app = Harness::rx(400.0, 600.0, move |cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..1000u32 { cx.insert(items, k, k); }
         let all = cx.filter(items, |_, _| true);
@@ -204,7 +248,7 @@ fn costs_by_length() {
             let ranked = cx.sort_by(items, |_, v| *v);
             let next = cx.input(10_000_000u32);
             let list = for_each_in(ranked).virtualized(24.0).template(cx, |Template { item, .. }| {
-                text(move |cx| Text::data(format!("item {}", item.key()))).h(px(24.0)).into()
+                text(move |_| Text::data(format!("item {}", item.key()))).h(px(24.0)).into()
             }).id(Ids::List).h(px(480.0));
             column()
                 .child(Button::new(Text::untranslated("Top")).id(Ids::Top).on_click(move |cx| { let k = cx[next]; cx[next] += 1; cx.insert(items, k, -(k as i64)); }))

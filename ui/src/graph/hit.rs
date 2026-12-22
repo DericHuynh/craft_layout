@@ -172,7 +172,10 @@ impl Graph<'_> {
     /// (`crate::hit`, verified; pruned by extents while they are current,
     /// which `hit::pruning_is_exact` shows finds the same element).
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<El> {
-        let prune = self.extents_epoch == self.geometry_epoch;
+        // A focus or hover change can add or remove the last transform
+        // between press and release, without changing layout. Until paint
+        // rebuilds the extents, they are in the previous coordinate space.
+        let prune = self.extents_epoch == self.geometry_epoch && self.framed == frame::framed();
         self.hit_with(x, y, prune)
     }
 

@@ -317,3 +317,42 @@ measured 1.4% less time for `update_keys`, 1.0% more for the `get_mut`
 loop and 2.4% less for separate folds. The integrated example measured
 8.3%, 3.5% and 9.3% less respectively. The variation across binaries
 makes small differences inconclusive.
+
+## Verifying effect delivery
+
+Run `VERUS=/path/to/verus-x86-linux sh verus/check.sh` in this directory.
+The check uses `--no-cheating`. The delivery proofs run under the
+`shipped` root, and the single-source shortcut is checked under `pull`.
+
+- [The runtime word operations](src/effect_bits.rs) are compiled into the
+  library and imported directly into Verus. For each possible 64-bit
+  input, the mark transition agrees lane by lane with scalar invalidation.
+  Promoting a possible change to a confirmed change cannot queue the same
+  lane twice. Every nonempty mask loses exactly its lowest set bit.
+- The production callback fold visits each selected slot once in increasing
+  order. A ghost trace witnesses each state transition without allocating
+  a trace in a normal build. The retry proof uses the actual pending-word
+  operations to combine interrupted work with new writes, filter disposed
+  lanes and restore queue membership. Deferred families remain separate
+  from the visible queue and are restored once each.
+- [Panic recovery tests](tests/delivery_retry.rs) exercise the Rust drop
+  guards around interrupted delivery and round-limit cleanup. These check
+  the unwind path at runtime. Verus checks the restoration operations
+  given valid storage and queue membership.
+- [The scheduling model](verus/delivery.rs) projects one live, initialized
+  subscription from a word. After any finite legal trace, including
+  suspension, wakeup, and restoring an interrupted snapshot, its emitted
+  sequence matches an observer that recomputes on every successful visit.
+  When no work remains, the last delivered value equals the latest
+  resolved value. A callback write after a successful visit schedules
+  another turn.
+- [The pull model](verus/pull.rs) proves that clearing a check mark for
+  a reader of a single clean source produces exactly the same mark vector
+  as the full dependency walk.
+
+The trace model takes confirmations and successful visits as inputs.
+It assumes all changes relevant to the observer are reported and that
+equality on values is stable. It does not prove eventual wakeup, callback
+side effects, thread interleavings, or memory safety of the whole graph.
+[Runtime tests](tests/effects.rs) exercise round limits, callback writes,
+unwind recovery, disposal, and creation order.

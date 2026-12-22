@@ -1,5 +1,8 @@
 # Design log
 
+This historical record describes an earlier implementation. For the
+current engine and runnable proof commands, see [Craft reactivity](README.md).
+
 What implementing `../docs/history/ComptuationEngineDesignDoc.md` §1.1 confirmed, refuted or changed. Each entry names the test that holds it.
 
 ## Confirmed

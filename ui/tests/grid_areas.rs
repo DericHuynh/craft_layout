@@ -33,7 +33,7 @@ fn lattice(app: &Harness, n: u8) -> Vec<(u32, u32)> {
 #[test]
 fn start_lines_place_an_item_and_the_rest_flow_around_it() {
     {
-        let app = Harness::rx(400.0, 200.0, |cx| {
+        let app = Harness::rx(400.0, 200.0, |_| {
                 let view: View<'_> = grid().grid_cols(3).w(px(300.0))
             .child(cell(0)).child(cell(1)).child(cell(2).grid_cell(2, 1)).child(cell(3)).child(cell(4).col_start(3))
             .into();
@@ -48,7 +48,7 @@ fn start_lines_place_an_item_and_the_rest_flow_around_it() {
 #[test]
 fn row_spans_take_rows() {
     {
-        let app = Harness::rx(400.0, 200.0, |cx| {
+        let app = Harness::rx(400.0, 200.0, |_| {
                 let view: View<'_> = grid().grid_cols(2).w(px(200.0))
             .child(column().id(Ids::Item(0)).row_span(2)).child(cell(1)).child(cell(2)).child(cell(3))
             .into();
@@ -67,7 +67,7 @@ fn template() -> GridAreas {
 #[test]
 fn items_fill_their_named_areas() {
     {
-        let app = Harness::rx(400.0, 200.0, |cx| {
+        let app = Harness::rx(400.0, 200.0, |_| {
         // Source order is not the visual order: the areas place them.
                 let view: View<'_> = grid().id(Ids::Grid).grid_areas(template()).w(px(300.0))
             .child(cell(0).area(Page::Footer)).child(cell(1).area(Page::Main)).child(cell(2).area(Page::Header)).child(cell(3).area(Page::Side))
@@ -96,7 +96,7 @@ fn templates_are_checked_where_they_are_made() {
 #[test]
 fn an_area_the_template_lacks_is_auto_placed() {
     {
-        let app = Harness::rx(400.0, 200.0, |cx| {
+        let app = Harness::rx(400.0, 200.0, |_| {
                 let view: View<'_> = grid().grid_areas(template()).w(px(300.0))
             .child(cell(0).area(Page::Missing)).child(cell(1).area(Page::Header))
             .into();
@@ -134,7 +134,7 @@ fn changing_the_template_moves_the_items() {
 #[test]
 fn lanes_stack_items_by_their_content_height() {
     {
-        let app = Harness::rx(400.0, 300.0, |cx| {
+        let app = Harness::rx(400.0, 300.0, |_| {
         let tall = |n: u8, h: f32| column().id(Ids::Item(n)).h(px(h));
                 let view: View<'_> = grid().id(Ids::Grid).grid_cols(3).grid_lanes().w(px(300.0))
             .child(tall(0, 50.0)).child(tall(1, 20.0)).child(tall(2, 30.0)).child(tall(3, 10.0))
@@ -152,7 +152,7 @@ fn lanes_stack_items_by_their_content_height() {
 #[test]
 fn lanes_over_a_template_size_each_item_by_its_lane() {
     {
-        let app = Harness::rx(400.0, 600.0, |cx| {
+        let app = Harness::rx(400.0, 600.0, |_| {
         // Lanes of 100 and 200: a square is as tall as the lane it lands in
         // is wide, and the next one's lane follows from that.
         let template = craft_flat::declare::GridTemplate::list(&[craft_flat::declare::Track::px(craft_flat::declare::Lu::px(100)), craft_flat::declare::Track::px(craft_flat::declare::Lu::px(200))]).unwrap();
@@ -175,7 +175,7 @@ fn lanes_over_a_template_size_each_item_by_its_lane() {
 #[test]
 fn a_cards_parts_line_up_on_the_parents_rows() {
     {
-        let app = Harness::rx(400.0, 300.0, |cx| {
+        let app = Harness::rx(400.0, 300.0, |_| {
         use craft_flat::declare::Track;
         // Two cards side by side, each a grid of three parts spanning the
         // parent's three rows: title 30, body 50, footer 20, 10 apart.

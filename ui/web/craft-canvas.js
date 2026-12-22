@@ -1,6 +1,6 @@
 // craft-canvas: runs a craft_ui wasm module and draws its frames into one
-// <canvas>. The page has no other UI elements: layout, text and widgets all
-// render here, from the command buffer craft_ui::web::encode writes.
+// <canvas> through WebGPU. Only the headless test harness supplies a
+// separate renderer. No browser capability check enables that renderer.
 //
 // The module exports (see wasm-demo/src/lib.rs):
 //   memory
@@ -10,12 +10,8 @@
 //   craft_wheel(x, y, dx, dy, modifiers)  craft_key(code, modifiers)
 //   craft_touch(kind, x, y, time_ms)      kind 0 move, 1 down, 2 up, 3 cancel
 //   craft_assistive_touch(kind, x, y, time_ms) kind 0 tentative down, 1 native dragstart
-//   craft_frame(now) -> words (0 when nothing changed), craft_frame_ptr()
-//   craft_glyph(font, glyph) -> floats, craft_glyph_ptr()
-//   craft_icon(id) -> bytes, craft_icon_ptr(id)
-//   craft_image_size(id) -> w << 16 | h, craft_image_version(id),
-//   craft_image_ptr(id) -> RGBA (null for an external surface: the page
-//                                 gives its source with craft.setImageSource)
+//   craft_gpu_attach(canvas)             (async wasm-bindgen wrapper)
+//   craft_gpu_frame(now, width, height, dpr, force) -> drew
 //   craft_cursor() -> 1 over something clickable
 //   craft_open_url() -> bytes            (optional: URLs the app asked to
 //                                         open, one per line, in the text
@@ -30,6 +26,9 @@
 //                                         since the last call, as JSON, see
 //                                         craft_ui::a11y::TreeUpdate; reset 1
 //                                         sends all of it)
+//   craft_a11y_patch(reset) -> bytes      (optional: same protocol with a
+//                                         compact geometry array for nodes
+//                                         whose only change is their box)
 //   craft_a11y() -> bytes                 (optional: the whole tree, bounds
 //                                         in window coordinates, for tools)
 //   craft_a11y_action(id, action)         0 activate, 1 focus
@@ -89,10 +88,7 @@
 // `click({ force: true })`: the click lands on the canvas at the element's
 // place and reaches the app as a person's would.
 //
-// Each frame repaints device-pixel rectangles, each with the operations
-// meeting it; pixels outside them keep the previous frame (see `draw`).
-
-const DAMAGE = 1, QUAD = 2, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8, PUSH_LAYER = 9, PUSH_TRANSFORM = 10, SHIFT = 11, IMAGE = 12;
+// The GPU retains the frame texture between updates.
 
 const NAMED_KEYS = {
   Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ' ': 6, ArrowLeft: 7, ArrowRight: 8,
@@ -102,73 +98,8 @@ const NAMED_KEYS = {
 for (let n = 1; n <= 24; n++) NAMED_KEYS[`F${n}`] = 100 + n;
 const CHAR_KEY = 0x8000_0000;
 
-function rgba(u, scale = 1) {
-  return `rgba(${u >>> 24},${(u >>> 16) & 255},${(u >>> 8) & 255},${Math.min(1, ((u & 255) / 255) * scale)})`;
-}
-
-// Offscreen canvases for layers (group opacity), one per nesting depth,
-// kept between frames.
-const layerPool = [];
-function layerContext(depth, width, height) {
-  let layer = layerPool[depth];
-  if (!layer || layer.canvas.width !== width || layer.canvas.height !== height) {
-    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
-    layer = canvas.getContext('2d');
-    layerPool[depth] = layer;
-  }
-  return layer;
-}
-
 function modifiers(e) {
   return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
-}
-
-// A box's path with corner radii `r` (top-left, top-right, bottom-right,
-// bottom-left). Operations carry radii from `paint::corner_radii` (Rust),
-// the one definition of a box's shape, which hit testing also tests; this
-// applies the same rule to the radii derived here (a shadow's spread, an
-// inset shadow, a border's center line), so keep the two in lockstep
-// (`gpu/tests/parity.rs` draws them both ways).
-function roundedRect(ctx, x, y, w, h, r, n = 2) {
-  const max = Math.max(0, Math.min(w, h) / 2);
-  const radii = r.map((v) => Math.min(max, Math.max(0, v)));
-  // As `shape::exponent` reads it: round when not a number, a notch from
-  // 1e-4 down.
-  n = Number.isNaN(n) ? 2 : n >= 1 ? Math.min(n, 1e4) : n > 1e-4 ? n : 0;
-  if (n === 2) {
-    ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), radii);
-    return;
-  }
-  // Superellipse corners (`Style::corners`), sampled as
-  // `paint::superellipse_points` samples them, clockwise from the top
-  // side's right end: |x/r|^n + |y/r|^n = 1 about each corner's centre when
-  // convex; below 1 the convex curve of exponent 1/n mirrored about the
-  // box's corner, (1 - b, 1 - a) for its point (a, b); a notch through the
-  // corner's centre.
-  const steps = 24;
-  const curve = [];
-  if (n > 0) {
-    const concave = n < 1, power = concave ? 2 * n : 2 / n;
-    for (let i = 0; i <= steps; i++) {
-      const t = (Math.PI / 2) * (i / steps);
-      const a = Math.pow(Math.abs(Math.cos(t)), power), b = Math.pow(Math.abs(Math.sin(t)), power);
-      curve.push(concave ? [1 - b, 1 - a] : [a, b]);
-    }
-  } else {
-    curve.push([1, 0], [0, 0], [0, 1]);
-  }
-  const [tl, tr, br, bl] = radii;
-  const corners = [[x + w - tr, y + tr, tr, 1, -1, true], [x + w - br, y + h - br, br, 1, 1, false],
-    [x + bl, y + h - bl, bl, -1, 1, true], [x + tl, y + tl, tl, -1, -1, false]];
-  let first = true;
-  for (const [cx, cy, rad, sx, sy, fromTop] of corners) {
-    for (const [u, v] of curve) {
-      const [px, py] = fromTop ? [v, u] : [u, v];
-      const qx = cx + sx * rad * px, qy = cy + sy * rad * py;
-      if (first) { ctx.moveTo(qx, qy); first = false; } else { ctx.lineTo(qx, qy); }
-    }
-  }
-  ctx.closePath();
 }
 
 // Allocate first. Growing WASM memory can detach the preceding buffer.
@@ -243,9 +174,8 @@ export function fileBridge(k) {
 
 // Start a compiled module built by `export_app!` (through wasm-bindgen) or
 // with no imports at all. wasm-bindgen's glue caches one instance; this makes
-// a fresh one each call (the benchmarks need that). The only import a
-// craft_ui module has is wasm-bindgen's reference-table setup, done here as
-// its glue does it.
+// a fresh one each call for headless benchmarks. These builds need only
+// the reference-table import. WebGPU builds use their generated JS glue.
 export function instantiateModule(module) {
   let instance;
   const imports = {};
@@ -282,17 +212,53 @@ async function instantiate(wasmUrl) {
   return instantiateModule(module);
 }
 
-// Start the module on `canvas` and draw a frame whenever something changed.
-// `source` is the module's URL, or the exports of a module already started
-// (a wasm-bindgen build starts itself). Returns { exports, frames(), tick(now),
-// renderer }. With `options.manual`, no animation loop runs: the caller draws
-// with `tick`, as the test pages do.
-//
-// With `options.gpu` ({ attach(canvas), frame(now, width, height, dpr, force) },
-// from craft_ui_gpu), frames are drawn with WebGPU when the browser has it;
-// otherwise, and if attaching fails, with the 2D canvas.
+function showRendererError(canvas, status, text) {
+  const message = status ?? document.createElement('p');
+  if (!status) canvas.after(message);
+  message.setAttribute('role', 'alert');
+  message.hidden = false;
+  message.textContent = text;
+  canvas.style.display = 'none';
+}
+
+// Start an interactive app with its wasm-bindgen module namespace. Keep
+// errors visible even on a page whose only interactive element is the canvas.
+export async function runWebGPU(canvas, bindings, options = {}) {
+  const { status } = options;
+  try {
+    if (!navigator.gpu) {
+      throw new Error(window.isSecureContext
+        ? 'WebGPU is unavailable. Use a WebGPU-enabled browser with hardware acceleration.'
+        : 'WebGPU requires a secure connection. Open this app over HTTPS or on localhost.');
+    }
+    const gpu = { attach: bindings.craft_gpu_attach, frame: bindings.craft_gpu_frame };
+    return await run(canvas, await bindings.default(), { ...options, gpu });
+  } catch (error) {
+    const detail = error?.message || String(error);
+    showRendererError(canvas, status, /^no WebGPU (adapter|device|surface)\b/i.test(detail)
+      ? 'This browser could not start WebGPU. Check that hardware acceleration is enabled or try another WebGPU-capable browser.'
+      : `Could not start the WebGPU app. ${detail}`);
+    throw error;
+  }
+}
+
+// Low-level host for initialized apps. Interactive callers provide the
+// WebGPU bindings. Headless tools explicitly import their renderer factory
+// from craft-headless.js and may also pass a no-std module URL. Manual
+// mode controls scheduling only and never selects a renderer.
 export async function run(canvas, source, options = {}) {
+  const { gpu, headless } = options;
+  if (headless != null && (gpu != null || typeof headless !== 'function')) {
+    throw new TypeError('Headless tests require a renderer factory and no WebGPU bindings.');
+  }
+  if (headless == null && (typeof gpu?.attach !== 'function' || typeof gpu?.frame !== 'function')) {
+    throw new TypeError('WebGPU bindings are missing. Build the app with the gpu feature.');
+  }
   const k = typeof source === 'string' ? await instantiate(source) : source;
+  // An attach failure is terminal. Keep the original canvas and propagate
+  // the error before installing any input handlers or starting the app.
+  if (gpu) await gpu.attach(canvas);
+  const renderer = gpu ?? headless(canvas, k, { composite: options.composite === true });
   let dpr = window.devicePixelRatio || 1;
   // The app draws its own pressed states and selection: no browser tap
   // highlight over the whole canvas, no long-press selection or callout.
@@ -300,26 +266,6 @@ export async function run(canvas, source, options = {}) {
   canvas.style.userSelect = 'none';
   canvas.style.webkitUserSelect = 'none';
   canvas.style.webkitTouchCallout = 'none';
-  // The renderer: WebGPU when offered and available, else the 2D canvas. A
-  // canvas has one kind of context for good, so this is decided first.
-  let gpu = null;
-  if (options.gpu) {
-    try {
-      await options.gpu.attach(canvas);
-      gpu = options.gpu;
-    } catch (error) {
-      console.info('craft-canvas: drawing with the 2D canvas:', error);
-      // A failed attach may have given the canvas a WebGPU context, after
-      // which it can never give a 2D one: draw on a fresh canvas.
-      const fresh = canvas.cloneNode(false);
-      canvas.replaceWith(fresh);
-      canvas = fresh;
-    }
-  }
-  const ctx = gpu ? null : canvas.getContext('2d');
-  const glyphs = new Map();
-  const icons = new Map();
-
   const cssSize = () => {
     const rect = canvas.getBoundingClientRect();
     return [rect.width, rect.height];
@@ -334,119 +280,6 @@ export async function run(canvas, source, options = {}) {
     if (canvas.height !== ph) canvas.height = ph;
     return [w, h];
   };
-
-  // A glyph's outline, in ems with y up, as a Path2D. Fetched once.
-  function glyphPath(font, id) {
-    const key = font * 65536 + id;
-    let path = glyphs.get(key);
-    if (path) return path;
-    const len = k.craft_glyph(font, id);
-    const v = new Float32Array(k.memory.buffer, k.craft_glyph_ptr(), len);
-    path = new Path2D();
-    for (let i = 0; i < len;) {
-      switch (v[i]) {
-        case 0: path.moveTo(v[i + 1], v[i + 2]); i += 3; break;
-        case 1: path.lineTo(v[i + 1], v[i + 2]); i += 3; break;
-        case 2: path.quadraticCurveTo(v[i + 1], v[i + 2], v[i + 3], v[i + 4]); i += 5; break;
-        case 3: path.bezierCurveTo(v[i + 1], v[i + 2], v[i + 3], v[i + 4], v[i + 5], v[i + 6]); i += 7; break;
-        default: path.closePath(); i += 1;
-      }
-    }
-    glyphs.set(key, path);
-    return path;
-  }
-
-  // Images (crate::image): the app's pixels, copied into a canvas once per
-  // version; an external surface draws from the source the page gave
-  // (`setImageSource`: a <video>, an ImageBitmap, a canvas).
-  const images = new Map();
-  const external = new Map();
-  function imageSource(id) {
-    if (external.has(id)) return external.get(id);
-    if (!k.craft_image_size) return null;
-    const size = k.craft_image_size(id);
-    if (size === 0) return null;
-    const version = k.craft_image_version(id);
-    const held = images.get(id);
-    if (held && held.version === version) return held.canvas;
-    const ptr = k.craft_image_ptr(id);
-    if (!ptr) return null;
-    const w = size >>> 16, h = size & 0xffff;
-    const canvas = held ? held.canvas : document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const pixels = new Uint8ClampedArray(k.memory.buffer, ptr, w * h * 4).slice();
-    canvas.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
-    images.set(id, { version, canvas });
-    return canvas;
-  }
-
-  // An icon's SVG path data (24 × 24 box) as a Path2D. Fetched once.
-  function iconPath(id) {
-    let path = icons.get(id);
-    if (path) return path;
-    const len = k.craft_icon(id);
-    const bytes = new Uint8Array(k.memory.buffer, k.craft_icon_ptr(id), len);
-    path = new Path2D(new TextDecoder().decode(bytes));
-    icons.set(id, path);
-    return path;
-  }
-
-  // Copy the frame out first: fetching outlines can grow wasm memory,
-  // which detaches views of it.
-  // `composite`: the 2D canvas composites layers as craft_ui chooses them
-  // (scroll containers, fading or moving elements): the root paints into a
-  // canvas of its own, layers into tiles, and each frame copies them onto
-  // the page's canvas. Its reference is a composited full repaint, which
-  // every incremental frame equals (`gallery/www/composite-check.html`).
-  // Off by default: on a phone (Pixel 9 Pro XL, 2026-12-01) the tile
-  // canvases cost more in the browser's GPU raster than they save
-  // (`ui/COMPOSITOR.md` §9).
-  let root = null;
-  let rootOnCanvas = true;
-  const tiles = new Map();
-  if (!gpu && options.composite === true && k.craft_compositing) {
-    root = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('2d');
-    k.craft_compositing(true);
-  }
-  function draw(ptr, len) {
-    const u = new Uint32Array(k.memory.buffer, ptr, len).slice();
-    const env = { width: canvas.width, height: canvas.height, dpr, glyphPath, iconPath, imageSource };
-    const layersLen = root ? k.craft_layers_len() : 0;
-    if (layersLen === 0) {
-      // Disabling compositing repaints the whole canvas.
-      rootOnCanvas = true;
-      tiles.clear();
-      stats.drawnArea += drawFrame(u, ctx, env);
-      return;
-    }
-    const layers = new Uint32Array(k.memory.buffer, k.craft_layers_ptr(), layersLen).slice();
-    if (layers[0] === 0 && rootOnCanvas) {
-      // The root is already visible. Retired tile IDs still have to be
-      // retired even if this frame has no layers to draw.
-      for (let i = 0; i < layers[1]; i++) tiles.delete(layers[2 + i]);
-      stats.drawnArea += drawFrame(u, ctx, env);
-      return;
-    }
-    if (root.canvas.width !== canvas.width || root.canvas.height !== canvas.height) {
-      root.canvas.width = canvas.width;
-      root.canvas.height = canvas.height;
-    }
-    if (rootOnCanvas && u[2] !== 1) {
-      // When the first layer enters, keep the existing root pixels under
-      // it. A full frame already supplies all of those pixels.
-      root.save();
-      root.setTransform(1, 0, 0, 1, 0, 0);
-      root.globalAlpha = 1;
-      root.globalCompositeOperation = 'copy';
-      root.drawImage(canvas, 0, 0);
-      root.restore();
-    }
-    stats.drawnArea += drawFrame(u, root, env);
-    drawLayers(layers, ctx, root.canvas, tiles, env);
-    // A retiring layer's former pixels have now been copied from the root.
-    rootOnCanvas = layers[0] === 0;
-  }
 
   // Input.
   const point = (e) => {
@@ -587,7 +420,8 @@ export async function run(canvas, source, options = {}) {
   // The accessibility mirror: an invisible layer over the canvas.
   let a11y = null;
   let a11yPending = false;
-  if (k.craft_a11y_update) {
+  const readA11y = k.craft_a11y_patch ?? k.craft_a11y_update;
+  if (readA11y) {
     a11y = document.createElement('div');
     a11y.setAttribute('aria-label', options.label || 'Application');
     a11y.setAttribute('role', 'application');
@@ -615,13 +449,18 @@ export async function run(canvas, source, options = {}) {
   // applies it at once. A frame that changes a label writes one element;
   // a scroll writes one transform. The whole tree is sent only at start.
   let a11yReset = 1;
+  const a11yAction = (id, action) => {
+    k.craft_a11y_action(id, action);
+    a11yPending = true;
+    openRequested();
+  };
   const syncA11y = () => {
     if (!a11y) return;
     const t = performance.now();
-    const len = k.craft_a11y_update(a11yReset);
+    const len = readA11y.call(k, a11yReset);
     const app = performance.now() - t;
-    if (len === 0) { work({ t, a11y: app, app, nodes: 0 }); return; }
-    const update = JSON.parse(new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len)));
+    if (len === 0) { work({ t, a11y: app, app, nodes: 0, geometry: 0 }); return; }
+    const update = JSON.parse(decoder.decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len)));
     if (a11yReset) {
       a11yReset = 0;
       const r = canvas.getBoundingClientRect();
@@ -629,16 +468,14 @@ export async function run(canvas, source, options = {}) {
       a11y.style.left = `${r.left - host.left}px`;
       a11y.style.top = `${r.top - host.top}px`;
     }
-    applyAccessibility(a11y, update, (id, action) => {
-      k.craft_a11y_action(id, action);
-      a11yPending = true;
-      openRequested();
-    }, canvas, options.testIdAttribute ?? 'data-testid', editing && ime ? ime.el || canvas : null);
-    work({ t, a11y: performance.now() - t, app, nodes: update.nodes.length });
+    applyAccessibility(a11y, update, a11yAction, canvas, options.testIdAttribute ?? 'data-testid', editing && ime ? ime.el || canvas : null);
+    const geometry = (update.geometry?.length ?? 0) / A11Y_BOX_WORDS;
+    work({ t, a11y: performance.now() - t, app, nodes: update.nodes.length + geometry, geometry });
   };
   // What the host did besides drawing, for benchmarks: when, how long the
   // accessibility mirror took (`app` of it in the app's diff), and how many
-  // nodes it rewrote. The last HOST_WORK records are kept.
+  // nodes changed (including the geometry-only subset). The last
+  // HOST_WORK records are kept.
   const hostWork = [];
   const HOST_WORK = 1000;
   const work = (record) => { if (hostWork.length >= HOST_WORK) hostWork.shift(); hostWork.push(record); };
@@ -799,7 +636,8 @@ export async function run(canvas, source, options = {}) {
     }
     if (passwordInput) {
       if (document.activeElement === passwordInput) canvas.focus({ preventScroll: true });
-      passwordInput.value = '';
+      // A reused input may already hold its new, non-password value.
+      if (passwordInput.type === 'password' && passwordInput.value) passwordInput.value = '';
       if (passwordInput === fallbackPassword) passwordInput.hidden = true;
       passwordInput = null;
       changed = true;
@@ -889,7 +727,6 @@ export async function run(canvas, source, options = {}) {
   // The field's keyboard on the element the platform edits (the canvas
   // with its edit context, or the hidden textarea): a phone shows digits
   // for a number, `@` for an email address, its Enter key's label.
-  const KEYBOARD_ATTRS = ['inputmode', 'enterkeyhint', 'autocapitalize', 'autocorrect', 'spellcheck'];
   const applyKeyboard = (el, keyboard) => {
     for (const name of KEYBOARD_ATTRS) {
       const value = keyboard?.[name];
@@ -1181,8 +1018,6 @@ export async function run(canvas, source, options = {}) {
   //   layout   layout moved or resized an element: a dashed violet box
   //            where it is now;
   //   full     the frame repainted the whole canvas: a red frame round it.
-  // Drawn on a canvas of its own over the app's, so the app's frames,
-  // which repaint only what changed, are untouched.
   const flashes = new Map();
   let overlay = null;
   const FLASH_MS = 700;
@@ -1223,115 +1058,76 @@ export async function run(canvas, source, options = {}) {
       const was = flashes.get(key);
       // Again while still shown counts up (repaints change color).
       const count = was ? Math.min(was.count + 1, HEAT.length) : 1;
-      flashes.set(key, { x0, y0, x1, y1, kind, at: now, count });
+      flashes.set(key, { x0, y0, x1, y1, kind, at: now, count, box: was?.box });
     }
   };
-  const legend = (o, alpha) => {
-    const s = dpr;
-    const items = [['repaint', HEAT[0], 'fill'], ['layout', LAYOUT, 'dash'], ['full repaint', FULL, 'frame']];
-    o.font = `${11 * s}px system-ui, sans-serif`;
-    const w = 112 * s, h = (items.length * 16 + 10) * s;
-    const x = overlay.width - w - 8 * s, y = overlay.height - h - 8 * s;
-    o.globalAlpha = 0.85 * alpha;
-    o.fillStyle = '#18181b';
-    o.fillRect(x, y, w, h);
-    items.forEach(([name, color, how], i) => {
-      const ly = y + (8 + i * 16) * s;
-      o.globalAlpha = alpha;
-      o.setLineDash(how === 'dash' ? [3 * s, 2 * s] : []);
-      o.strokeStyle = color;
-      o.lineWidth = (how === 'frame' ? 2 : 1.5) * s;
-      if (how === 'fill') { o.globalAlpha = 0.35 * alpha; o.fillStyle = color; o.fillRect(x + 8 * s, ly, 16 * s, 10 * s); o.globalAlpha = alpha; }
-      o.strokeRect(x + 8 * s, ly, 16 * s, 10 * s);
-      o.setLineDash([]);
-      o.fillStyle = '#f4f4f5';
-      o.fillText(name, x + 32 * s, ly + 9 * s);
-    });
+  // These independent DOM boxes preserve the GPU surface and never take input.
+  const makeBox = (parent, css) => {
+    const el = document.createElement('div');
+    el.style.cssText = css;
+    parent.appendChild(el);
+    return el;
   };
+  let legend;
   const drawFlashes = (now) => {
-    if (flashes.size === 0 && !overlay) return;
+    if (!flashes.size) return;
     if (!overlay) {
-      overlay = document.createElement('canvas');
+      overlay = makeBox(document.body, 'position:fixed;contain:strict;pointer-events:none;z-index:2147483647');
       overlay.setAttribute('aria-hidden', 'true');
-      Object.assign(overlay.style, { position: 'fixed', pointerEvents: 'none', zIndex: 2147483647 });
-      document.body.appendChild(overlay);
+      legend = makeBox(overlay, 'position:absolute;bottom:8px;right:8px;z-index:3;background:#18181bd9;color:#f4f4f5;font:11px/16px system-ui,sans-serif;padding:5px 8px');
+      for (const [name, color] of [['repaint', HEAT[0]], ['layout', LAYOUT], ['full repaint', FULL]]) {
+        const row = makeBox(legend, 'display:flex;align-items:center;gap:8px');
+        const style = color === LAYOUT ? 'dashed' : 'solid';
+        makeBox(row, `box-sizing:border-box;width:16px;height:10px;border:2px ${style} ${color}`);
+        row.append(name);
+      }
     }
     const box = canvas.getBoundingClientRect();
     Object.assign(overlay.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-    if (overlay.width !== canvas.width) overlay.width = canvas.width;
-    if (overlay.height !== canvas.height) overlay.height = canvas.height;
-    const o = overlay.getContext('2d');
-    o.clearRect(0, 0, overlay.width, overlay.height);
-    const line = Math.max(1, Math.round(2 * dpr));
+    const line = Math.max(1, Math.round(2 * dpr)) / dpr;
     let newest = 0;
-    // Full frames under layout under repaints: the finest on top.
-    const order = [...flashes].sort((a, b) => b[1].kind - a[1].kind);
-    for (const [key, f] of order) {
-      const age = now - f.at;
-      if (age >= FLASH_MS) { flashes.delete(key); continue; }
-      const alpha = 1 - age / FLASH_MS;
-      newest = Math.max(newest, alpha);
-      const [w, h] = [f.x1 - f.x0, f.y1 - f.y0];
-      // Following an element that shows nowhere now (scrolled out).
-      if (w <= 0 || h <= 0) continue;
-      const inset = (lw) => [f.x0 + lw / 2, f.y0 + lw / 2, Math.max(0, w - lw), Math.max(0, h - lw)];
-      if (f.kind === 2) {
-        const lw = 4 * line;
-        o.globalAlpha = alpha;
-        o.strokeStyle = FULL;
-        o.lineWidth = lw;
-        o.setLineDash([]);
-        o.strokeRect(...inset(lw));
-        o.font = `600 ${12 * dpr}px system-ui, sans-serif`;
-        const label = 'full repaint';
-        const tw = o.measureText(label).width + 12 * dpr;
-        o.fillStyle = FULL;
-        o.fillRect(f.x0 + lw, f.y0 + lw, tw, 18 * dpr);
-        o.fillStyle = '#ffffff';
-        o.fillText(label, f.x0 + lw + 6 * dpr, f.y0 + lw + 13 * dpr);
-      } else if (f.kind === 1) {
-        o.globalAlpha = alpha;
-        o.strokeStyle = LAYOUT;
-        o.lineWidth = line;
-        o.setLineDash([5 * dpr, 3 * dpr]);
-        o.strokeRect(...inset(line));
-        o.setLineDash([]);
-      } else {
-        const color = HEAT[f.count - 1];
-        o.globalAlpha = 0.18 * alpha;
-        o.fillStyle = color;
-        o.fillRect(f.x0, f.y0, w, h);
-        o.globalAlpha = alpha;
-        o.strokeStyle = color;
-        o.lineWidth = line;
-        o.setLineDash([]);
-        o.strokeRect(...inset(line));
+    for (const [key, f] of flashes) {
+      const alpha = 1 - (now - f.at) / FLASH_MS;
+      if (alpha <= 0) {
+        f.box?.remove();
+        flashes.delete(key);
+        continue;
       }
+      newest = Math.max(newest, alpha);
+      // Full frames underneath layout underneath repaints.
+      if (!f.box) {
+        f.box = makeBox(overlay, `position:absolute;box-sizing:border-box;z-index:${2 - f.kind}`);
+        if (f.kind === 2) {
+          makeBox(f.box, `width:max-content;padding:0 6px;background:${FULL};color:white;font:600 12px/18px system-ui,sans-serif`).textContent = 'full repaint';
+        }
+      }
+      const width = (f.x1 - f.x0) / dpr, height = (f.y1 - f.y0) / dpr;
+      const color = f.kind === 2 ? FULL : f.kind === 1 ? LAYOUT : HEAT[f.count - 1];
+      Object.assign(f.box.style, {
+        display: width <= 0 || height <= 0 ? 'none' : 'block',
+        left: `${f.x0 / dpr}px`, top: `${f.y0 / dpr}px`, width: `${width}px`, height: `${height}px`,
+        border: `${f.kind === 2 ? line * 4 : line}px ${f.kind === 1 ? 'dashed' : 'solid'} ${color}`,
+        background: f.kind === 0 ? color + '2e' : 'transparent',
+        opacity: alpha,
+      });
     }
-    if (newest > 0) legend(o, newest);
-    o.globalAlpha = 1;
-    if (flashes.size === 0) { overlay.remove(); overlay = null; }
+    legend.style.opacity = newest;
+    if (!flashes.size) {
+      overlay.remove();
+      overlay = legend = null;
+    }
   };
   const flashUpdates = (on) => { if (k.craft_flash_updates) k.craft_flash_updates(on); };
 
   // Draw the frame for `now` if anything changed, or a whole one with
   // `force`. Returns whether a frame was drawn.
   let frames = 0;
-  const render = (now, force) => {
+  const draw = (now, force) => {
     updateWallTime();
-    let drew;
-    if (gpu) {
-      drew = gpu.frame(now, canvas.width, canvas.height, dpr, force);
-    } else {
-      const t = performance.now();
-      if (force) k.craft_repaint_all();
-      const len = k.craft_frame(now);
-      if (len > 0) draw(k.craft_frame_ptr(), len);
-      drew = len > 0;
-      // `onFrame`: each frame's time (the engine's and the drawing's), for
-      // benchmarks.
-      options.onFrame?.(performance.now() - t, drew);
-    }
+    const start = options.onFrame ? performance.now() : 0;
+    const drew = renderer.frame(now, canvas.width, canvas.height, dpr, force);
+    if (!gpu) stats.drawnArea += renderer.drawnArea;
+    options.onFrame?.(performance.now() - start, drew);
     fileIO?.drain();
     if (drew) { frames += 1; stats.frames += 1; }
     // A selection the platform made (a handle dragged) reaches the app
@@ -1349,13 +1145,41 @@ export async function run(canvas, source, options = {}) {
     if (drew && !passwordInput && ime) ime.place();
     return drew;
   };
+  // Surface acquisition after attach can fail even after the app has
+  // consumed its first damage. Keep the status visible and request a full
+  // repaint on retry. Resize and RAF share this gate, then both call draw
+  // directly for the rest of the app's lifetime.
+  let render = draw;
+  if (gpu || options.status) {
+    const maxAttempts = 10;
+    let misses = 0;
+    let retryAt = 0;
+    render = (now, force) => {
+      if (gpu && (!canvas.width || !canvas.height || now < retryAt)) return false;
+      const drew = draw(now, force || misses > 0);
+      if (drew) {
+        if (options.status) options.status.hidden = true;
+        render = draw;
+      } else if (gpu) {
+        // Back off while the surface is unavailable. Use the existing
+        // frame loop, with no timers to cancel on device loss.
+        if (++misses >= maxAttempts) throw new Error('No frame could be presented. Reload the page to reconnect.');
+        if (!options.manual) retryAt = now + Math.min(512, 16 * 2 ** (misses - 1));
+      }
+      return drew;
+    };
+  }
+
   // Pixel capture, for checking the renderers against each other: the next
   // frame redraws everything and reads the canvas in the same callback,
   // after the GPU frame is submitted and before it is presented (a WebGPU
   // canvas's texture is readable until then; a screenshot of the page or a
   // later `drawImage` sees a blank one). Resolves to a PNG data URL.
+  let deviceError = null;
+  const waitForFrame = queue => deviceError ? Promise.reject(deviceError)
+    : new Promise((resolve, reject) => queue.push({ resolve, reject }));
   const captures = [];
-  const capture = () => new Promise((resolve) => captures.push(resolve));
+  const capture = () => waitForFrame(captures);
   // Settling, for test tools (Playwright, craft_ui_script over CDP):
   // `settled()` resolves once SETTLE_FRAMES ticks in a row drew nothing.
   // The accessibility mirror is current after every frame, so a query made
@@ -1363,39 +1187,75 @@ export async function run(canvas, source, options = {}) {
   const SETTLE_FRAMES = 2;
   let idleTicks = 0;
   const settling = [];
-  const settled = () => new Promise((resolve) => settling.push(resolve));
+  const settled = () => waitForFrame(settling);
   const tick = (now) => {
-    let drew;
-    if (captures.length) {
-      render(now, true);
-      const url = canvas.toDataURL('image/png');
-      captures.splice(0).forEach((resolve) => resolve(url));
-      drew = true;
-    } else {
-      drew = render(now, false);
+    if (deviceError) return 0;
+    try {
+      const capturing = captures.length > 0;
+      const drew = render(now, capturing);
+      if (capturing && drew) {
+        const url = canvas.toDataURL('image/png');
+        captures.splice(0).forEach(({ resolve }) => resolve(url));
+      }
+      idleTicks = drew ? 0 : idleTicks + 1;
+      // Never settle an unpresented WebGPU surface.
+      if (settling.length && idleTicks >= SETTLE_FRAMES && (!gpu || frames)) {
+        // A change no frame showed (a label alone): sent now.
+        syncA11y();
+        settling.splice(0).forEach(({ resolve }) => resolve());
+      }
+      return drew ? 1 : 0;
+    } catch (error) {
+      frameFailed(error);
+      return 0;
     }
-    idleTicks = drew ? 0 : idleTicks + 1;
-    if (settling.length && idleTicks >= SETTLE_FRAMES) {
-      // A change no frame showed (a label alone): sent now.
-      syncA11y();
-      settling.splice(0).forEach((resolve) => resolve());
-    }
-    return drew ? 1 : 0;
   };
   window.craftSettled = settled;
 
   // A resize lays out and draws the new frame in the same task, before the
   // browser shows the resized canvas: it never shows one cleared or
   // stretched.
-  new ResizeObserver(() => {
-    const [w, h] = fit();
-    k.craft_resize(w, h);
-    snap();
-    render(performance.now(), true);
-  }).observe(canvas);
+  const resize = new ResizeObserver(() => {
+    if (deviceError) return;
+    try {
+      const [w, h] = fit();
+      k.craft_resize(w, h);
+      snap();
+      if (render(performance.now(), true)) idleTicks = 0;
+    } catch (error) {
+      frameFailed(error);
+    }
+  });
+
+  // Errors in RAF and resize callbacks arrive after runWebGPU resolves.
+  // Use the same terminal path as a lost device. Preserve the first error.
+  function stop(message) {
+    if (deviceError) return;
+    deviceError = new Error(message);
+    resize.disconnect();
+    overlay?.remove();
+    a11y?.remove();
+    ime?.el?.remove();
+    fallbackPassword?.remove();
+    for (const pending of [...captures.splice(0), ...settling.splice(0)]) pending.reject(deviceError);
+    showRendererError(canvas, options.status, message);
+  }
+  function frameFailed(error) {
+    if (!gpu) throw error;
+    stop(`Could not render a WebGPU frame. ${error?.message || String(error)}`);
+  }
+  // Observe the configured device without acquiring another adapter.
+  if (gpu) {
+    const context = canvas.getContext('webgpu');
+    context?.getConfiguration?.()?.device.lost.then(() => {
+      stop('The WebGPU device was lost. Reload the page to reconnect.');
+    });
+  }
+  resize.observe(canvas);
   // `manual`: the caller steps frames with `tick`, as tests do.
   if (!options.manual) {
     const loop = (now) => {
+      if (deviceError) return;
       tick(now);
       requestAnimationFrame(loop);
     };
@@ -1403,16 +1263,18 @@ export async function run(canvas, source, options = {}) {
   }
   // An external image's source, and a new frame of it (a video's
   // requestVideoFrameCallback): the elements showing it repaint.
-  const setImageSource = (id, source) => { external.set(id, source); if (k.craft_image_changed) k.craft_image_changed(id); };
+  const setImageSource = (id, source) => { renderer.setImageSource?.(id, source); if (k.craft_image_changed) k.craft_image_changed(id); };
   const imageChanged = (id) => { if (k.craft_image_changed) k.craft_image_changed(id); };
   return { exports: k, frames: () => frames, tick, capture, settled, setImageSource, imageChanged, flashUpdates, flashStats, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', searchbox: 'input', checkbox: 'input' };
+const A11Y_BOX_WORDS = 5; // id, x, y, width, height
+const KEYBOARD_ATTRS = ['inputmode', 'enterkeyhint', 'autocapitalize', 'autocorrect', 'spellcheck'];
 
 // Apply `update` (craft_ui::a11y's TreeUpdate as JSON) to the mirror in
 // `layer`: create or rewrite the nodes it carries, drop the ones it removes,
-// and reorder the children of each node it carries. A node's box is relative
+// and reorder children whose order changed. A node's box is relative
 // to its parent's content; a scroll container's children sit in a content
 // element moved by its scroll offset, so a scroll rewrites one transform.
 // Elements that cannot hold others (a button, a link, text, an input) put
@@ -1436,9 +1298,9 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     const el = byId.get(id);
     if (el) { el.remove(); byId.delete(id); }
   }
-  const touched = [];
+  const touched = [], reorder = [], moved = [];
   for (const node of update.nodes) {
-    if (node.id === 0) { layer._craftKids = node.children; touched.push(layer); continue; }
+    if (node.id === 0) { layer._craftKids = node.children; reorder.push(layer); continue; }
     const editableCombo = node.role === 'combobox' && node.autocomplete != null;
     const rowHref = node.role === 'row' ? node.href : undefined;
     let tag = editableCombo || node.editableText ? 'input' : node.href && !rowHref ? 'a' : A11Y_TAGS[node.role] || 'div';
@@ -1446,8 +1308,11 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     let el = byId.get(node.id);
     if (!el || el.tagName.toLowerCase() !== tag) {
       // A new element for a node that was there: its parent puts it back.
-      if (el) { el.remove(); const parent = byId.get(node.parent ?? 0); if (parent) touched.push(parent); }
+      const previous = el;
+      if (el) { el.remove(); const parent = byId.get(node.parent ?? 0); if (parent) reorder.push(parent); }
       el = document.createElement(tag);
+      // An unchanged controller can still reference a replaced element.
+      if (previous?.id) el.id = previous.id;
       const id = node.id;
       el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); act(id, 0); });
       el.addEventListener('focus', () => { if (!el._craftFocusing) act(id, 1); });
@@ -1460,22 +1325,34 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
       byId.set(node.id, el);
     }
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
-    if (tag === 'input') attr(el, 'role', editableCombo ? 'combobox' : node.editableText ? node.role : undefined);
-    if ((editableCombo || node.editableText) && el.value !== (node.valueText || '')) el.value = node.valueText || '';
     if (tag === 'input') {
+      attr(el, 'role', editableCombo ? 'combobox' : node.editableText ? node.role : undefined);
       const type = node.password ? 'password' : node.role === 'checkbox' ? 'checkbox' : node.role === 'searchbox' ? 'search' : 'text';
-      if (el.type !== type) el.type = type;
-      attr(el, 'autocomplete', node.password);
-      if (node.password) {
-        el.readOnly = !!node.readOnly;
-        el.disabled = !!node.disabled;
+      if (el.type !== type) {
+        // Clear the previous value before changing type. A checkbox can
+        // otherwise copy a text input's value into its HTML attribute.
+        if (el.type !== 'checkbox' && el.value) el.value = '';
+        if (el.type === 'password') {
+          for (const key of KEYBOARD_ATTRS) attr(el, key, undefined);
+        }
+        attr(el, 'value', undefined);
+        el.type = type;
       }
+      attr(el, 'autocomplete', node.password);
+      const readOnly = !!node.password && !!node.readOnly;
+      const disabled = !!node.password && !!node.disabled;
+      if (el.readOnly !== readOnly) el.readOnly = readOnly;
+      if (el.disabled !== disabled) el.disabled = disabled;
+      if (type !== 'password' && type !== 'checkbox') {
+        const value = editableCombo || node.editableText ? node.valueText || '' : '';
+        if (el.value !== value) el.value = value;
+      }
+      // Reset native checkbox state when the same element changes roles.
+      const checked = type === 'checkbox' && node.checked === true;
+      const mixed = type === 'checkbox' && node.checked === 'mixed';
+      if (el.checked !== checked) el.checked = checked;
+      if (el.indeterminate !== mixed) el.indeterminate = mixed;
     }
-    // A native checkbox reads its `checked` property, not `aria-checked`.
-    // Mixed is neither: the native box shows it as indeterminate.
-    const mixed = node.checked === 'mixed';
-    if (el.type === 'checkbox' && el.checked !== (node.checked === true)) el.checked = node.checked === true;
-    if (el.type === 'checkbox' && el.indeterminate !== mixed) el.indeterminate = mixed;
     if (testId) attr(el, testId, node.key);
     // A button checked or not is a toggle button: pressed or not.
     const toggle = node.role === 'button';
@@ -1520,47 +1397,78 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftDescribedBy = node.describedBy;
     el._craftAlsoDescribedBy = node.alsoDescribedBy;
     el._craftDetails = node.details;
-    if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
-    if (node.role === 'row') attr(el, 'data-href', rowHref);
-    // An anchor without a target is no link to the browser: say it is one.
-    if (tag === 'a') attr(el, 'role', node.role === 'link' && node.href ? undefined : node.role);
+    if (tag === 'div') attr(el, 'data-href', rowHref);
+    if (tag === 'a') {
+      if (!node.href) attr(el, 'href', undefined);
+      else if (el.getAttribute('href') !== node.href) el.href = node.href;
+      // An anchor without a target is no link to the browser: say it is one.
+      attr(el, 'role', node.role === 'link' && node.href ? undefined : node.role);
+    }
     const named = node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button';
     const label = node.ownLabel ?? node.name;
-    if (named) { if (el.textContent !== label) el.textContent = label; }
-    else attr(el, 'aria-label', label || undefined);
+    if (named && el._craftLabel !== label) {
+      // Headings may contain nested elements before their own label.
+      // Replacing textContent would detach them and the scroll wrapper.
+      if (tag.startsWith('h') && el.lastChild) {
+        if (el.lastChild.nodeType === Node.TEXT_NODE) el.lastChild.data = label;
+        else el.append(label);
+      } else el.textContent = label;
+      el._craftLabel = label;
+    }
+    if (!named) attr(el, 'aria-label', label || undefined);
     attr(el, 'aria-description', node.describedBy == null ? node.description : undefined);
     const tabIndex = node.focusable && !node.skipTab ? 0 : -1;
     // A div's tabIndex property defaults to -1 even when it cannot take
     // programmatic focus. A landmark reached by a command needs the attribute.
     attr(el, 'tabindex', node.focusable || node.focused || ['A', 'BUTTON', 'INPUT'].includes(el.tagName) ? String(tabIndex) : undefined);
     el._craftEditsText = node.role === 'textbox' || node.role === 'searchbox' || editableCombo || node.editableText;
-    if (el.style.width !== `${node.w}px`) el.style.width = `${node.w}px`;
-    if (el.style.height !== `${node.h}px`) el.style.height = `${node.h}px`;
-    el._craftRel = [node.x, node.y];
-    el._craftKids = node.children;
+    bounds(el, node.x, node.y, node.w, node.h);
+    const kids = el._craftKids, next = node.children || [];
+    let arrangeKids = next.length !== 0 && (!kids || kids.length !== next.length || kids.some((id, i) => id !== next[i]));
+    el._craftKids = next;
     // A scroll container's children go in a content element that moves
     // with its offset: a scroll is one write.
-    if (node.scroll && HOLDS(el)) {
-      let content = el._craftContent;
-      if (!content) {
-        content = el._craftContent = document.createElement('div');
-        attr(content, 'role', 'none');
-        Object.assign(content.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', overflow: 'visible' });
-        el.insertBefore(content, el.firstChild);
-      }
+    const [sx, sy] = node.scroll || [0, 0];
+    const scrolled = el._craftScroll && (el._craftScroll[0] !== sx || el._craftScroll[1] !== sy);
+    const wrap = node.scroll && !el._craftContent && HOLDS(el);
+    if (wrap) {
+      const content = el._craftContent = document.createElement('div');
+      attr(content, 'role', 'none');
+      Object.assign(content.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', overflow: 'visible' });
+      el.insertBefore(content, el.firstChild);
+      arrangeKids = true;
+    } else if (!node.scroll && el._craftContent) {
+      el._craftContent.remove();
+      el._craftContent = null;
+      arrangeKids = true;
     }
-    if (el._craftContent) {
-      const [sx, sy] = node.scroll || [0, 0];
-      const transform = `translate(${-sx}px,${-sy}px)`;
-      if (el._craftContent.style.transform !== transform) el._craftContent.style.transform = transform;
+    if ((wrap || scrolled) && el._craftContent) {
+      el._craftContent.style.transform = `translate(${-sx}px,${-sy}px)`;
     }
     el._craftScroll = node.scroll || [0, 0];
-    if (el._craftAt) place(el, el._craftAt);
+    if (arrangeKids || (scrolled && !HOLDS(el))) reorder.push(el);
     touched.push(el);
+  }
+  // Geometry-only updates have no attributes, labels, references or
+  // child lists to reconcile.
+  const geometry = update.geometry;
+  if (geometry) {
+    if (geometry.length % A11Y_BOX_WORDS) throw Error('craft-canvas: incomplete accessibility bounds');
+    for (let i = 0; i < geometry.length; i += A11Y_BOX_WORDS) {
+      const el = byId.get(geometry[i]);
+      if (!el || el === layer) throw Error(`craft-canvas: unknown accessibility node ${geometry[i]}`);
+      bounds(el, geometry[i + 1], geometry[i + 2], geometry[i + 3], geometry[i + 4]);
+    }
   }
   // Children into their containers, in order: parents before children, as
   // the update lists them.
-  for (const el of touched) arrange(el);
+  for (const el of reorder) arrange(el);
+  for (const el of moved) {
+    // Descendants normally move with their parent. Only a flattened
+    // branch (e.g. a button's children) shares the parent's container.
+    if (el._craftKids.length && !HOLDS(el)) arrange(el);
+  }
+  for (const el of moved) place(el, el._craftAt);
   // An active descendant names an element by id, once every node of the
   // update has its element.
   for (const el of touched) {
@@ -1584,21 +1492,33 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     const el = focused;
     if (el && canvas && (inputTarget || el._craftEditsText)) {
       if (!el.id) el.id = prefix + update.focus;
-      canvas.setAttribute('aria-activedescendant', el.id);
+      attr(canvas, 'aria-activedescendant', el.id);
       // Keep the live input method focused. A segmented editor may be
       // represented by a spin button, and the fallback uses a textarea.
       const target = layer._craftPassword || inputTarget || canvas;
       if (appHasFocus && document.activeElement !== target) target.focus({ preventScroll: true });
     } else if (el) {
-      if (canvas) canvas.removeAttribute('aria-activedescendant');
+      if (canvas) attr(canvas, 'aria-activedescendant', null);
       if (appHasFocus && document.activeElement !== el) {
         el._craftFocusing = true;
         el.focus({ preventScroll: true });
         el._craftFocusing = false;
       }
     }
-  }
+  } else if (canvas) attr(canvas, 'aria-activedescendant', null);
 
+  // Retain numeric bounds. The CSSOM normalizes fractional values and
+  // transforms, so reading strings back can report false differences.
+  function bounds(el, x, y, w, h) {
+    const box = el._craftRel || (el._craftRel = []);
+    if (box[2] !== w) { el.style.width = `${w}px`; box[2] = w; }
+    if (box[3] !== h) { el.style.height = `${h}px`; box[3] = h; }
+    if (box[0] !== x || box[1] !== y) {
+      box[0] = x;
+      box[1] = y;
+      if (el._craftAt) moved.push(el);
+    }
+  }
   // Where `el`'s children go, and their origin there.
   function container(el) {
     if (el === layer) return [layer, 0, 0, null];
@@ -1609,9 +1529,9 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   // `el` in `host` at `at` = [host, ox, oy]: its box from its own.
   function place(el, at) {
     el._craftAt = at;
-    const left = `${at[1] + el._craftRel[0]}px`, top = `${at[2] + el._craftRel[1]}px`;
-    if (el.style.left !== left) el.style.left = left;
-    if (el.style.top !== top) el.style.top = top;
+    const left = at[1] + el._craftRel[0], top = at[2] + el._craftRel[1];
+    if (el._craftLeft !== left) { el.style.left = `${left}px`; el._craftLeft = left; }
+    if (el._craftTop !== top) { el.style.top = `${top}px`; el._craftTop = top; }
   }
   // `el`'s children in its container, in order after `anchor` (an element
   // that cannot hold them) or first; returns the last DOM element its
@@ -1632,572 +1552,3 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   }
 }
 const HOLDS = (el) => !['BUTTON', 'A', 'SPAN', 'INPUT'].includes(el.tagName);
-
-// Every command sets all the canvas state it draws with, so an operation
-// paints the same pixels whatever was drawn before it in the frame: the
-// premise that lets an incremental frame replay only part of the scene.
-//
-// Returns the device pixels its passes redrew.
-// `env` supplies `width` and `height` (the canvas, in device pixels),
-// `dpr`, `glyphPath(font, id)` and `iconPath(id)`, and optionally
-// `path2d(d)` (a Path2D of SVG path data), `imageSource(id)` (what to
-// draw for an image: a canvas, a video, a bitmap) and `trace(code,
-// operand)`, called for each command with the word of its first operand.
-//
-// The frame must follow the grammar of craft_ui's `wire` module (verified
-// with Verus): anything else throws, rather than drawing something the
-// frame never said. In particular each pass's commands end exactly at its
-// word count and close every clip they open, so one pass's canvas state
-// never leaks into the next.
-export function drawFrame(u, c, env) {
-  const { width, height, dpr, glyphPath, iconPath } = env;
-  // `origin`: where `c`'s pixel (0, 0) is in the frame's space (a layer's
-  // tile); passes that miss `c` are skipped. `keep`: passes draw over what
-  // is there instead of clearing their rectangle (a settled layer's rim).
-  const [ox, oy] = env.origin ?? [0, 0];
-  const path2d = env.path2d ?? ((d) => new Path2D(d));
-  const imageSource = env.imageSource ?? (() => null);
-  const trace = env.trace;
-  const f = new Float32Array(u.buffer, u.byteOffset, u.length);
-  const bad = (what, at) => { throw new Error(`craft-canvas: ${what} at word ${at}`); };
-  // The frame starts with DAMAGE: the background, whether it repaints the
-  // whole canvas, and its passes. Each pass names a device-pixel
-  // rectangle and the operations meeting it; it clears the rectangle to
-  // the background and replays them clipped to exactly it. Every other
-  // pixel keeps the previous frame, as ui/proofs/repaint.rs models it.
-  // Overlapping rectangles are fine: each pass repaints its whole
-  // rectangle as a full repaint would. The clip is one axis-aligned pixel
-  // rectangle per pass, never a union, and never cuts an antialiased edge
-  // (craft_ui widens the rectangles): Chromium antialiases a shape its clip
-  // cuts differently.
-  if (u.length < 4 || u[0] !== DAMAGE) bad('a frame starts with DAMAGE', 0);
-  if (u[2] > 1 || (u[2] === 1 && u[3] !== 1)) bad('a full frame has one pass', 2);
-  const background = rgba(u[1]);
-  const full = u[2] === 1;
-  const passes = u[3];
-  let at = 4;
-  // The device pixels the passes cleared and redrew, overlaps counted
-  // again (the frame's cost), returned.
-  let drawn = 0;
-  for (let p = 0; p < passes; p++) {
-    if (at + 5 > u.length) bad('a pass past the end', at);
-    const [x0, y0, x1, y1] = [u[at] | 0, u[at + 1] | 0, u[at + 2] | 0, u[at + 3] | 0];
-    const words = u[at + 4];
-    const start = at + 5;
-    at = start + words;
-    if (at > u.length) bad('a pass past the end', start);
-    const [x, y] = full ? [0, 0] : [Math.max(0, x0 - ox), Math.max(0, y0 - oy)];
-    // A pass off the canvas still replays (nothing shows), so every frame
-    // is checked whole; a tile skips the passes that miss it.
-    const w = Math.max(0, full ? width : Math.min(width, x1 - ox) - x);
-    const h = Math.max(0, full ? height : Math.min(height, y1 - oy) - y);
-    if (env.origin && (w === 0 || h === 0)) continue;
-    c.save();
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.globalAlpha = 1;
-    if (!full) {
-      c.beginPath();
-      c.rect(x, y, w, h);
-      c.clip();
-    }
-    if (w > 0 && h > 0 && !env.keep) {
-      c.clearRect(x, y, w, h);
-      c.fillStyle = background;
-      c.fillRect(x, y, w, h);
-    }
-    replay(start, at);
-    c.restore();
-    drawn += w * h;
-  }
-  if (at !== u.length) bad('words after the last pass', at);
-
-  // Replay the operations in words `i` to `end`.
-  function replay(i, end) {
-    // The open transforms (PUSH_TRANSFORM), composed, in logical pixels:
-    // every transform the replay sets goes through it (`put`).
-    let m = [1, 0, 0, 1, 0, 0];
-    // The scene's shift (SHIFT), in whole device pixels.
-    let sx = 0, sy = 0;
-    const compose = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
-    const identity = () => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0;
-    // A device-pixel transform `t`, moved by the shift, under the open
-    // transforms. With none open, the shift is added to `t`'s translation
-    // as whole pixels, so content moves exactly (as a composited layer
-    // does); under a transform it moves inside it.
-    const put = (...t) => {
-      if (identity()) {
-        c.setTransform(t[0], t[1], t[2], t[3], t[4] + sx - ox, t[5] + sy - oy);
-      } else {
-        c.setTransform(...compose(compose([m[0], m[1], m[2], m[3], m[4] * dpr - ox, m[5] * dpr - oy], [1, 0, 0, 1, sx, sy]), t));
-      }
-    };
-    const base = () => put(dpr, 0, 0, dpr, 0, 0);
-    const box = () => { const b = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return b; };
-    const radii = () => { const r = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return r; };
-    // A flag word: 0 or 1.
-    const bit = () => { const v = u[i++]; if (v > 1) bad('a flag not 0 or 1', i - 1); return v === 1; };
-    let depth = 0;
-    // Open groups: a clip saves `c`'s state; a layer draws into an
-    // offscreen context until its POP_CLIP composites it at its alpha. An
-    // operation's opacity includes the open layers' (`layerAlpha`), which
-    // compositing applies, so it is drawn at its own (`own`).
-    const groups = [];
-    let layerAlpha = 1;
-    let layers = 0;
-    const own = (a) => (layerAlpha > 0 ? Math.min(1, a / layerAlpha) : 0);
-    base();
-    while (i < end) {
-      const code = u[i++];
-      trace?.(code, i);
-      switch (code) {
-        case QUAD: {
-          const [x, y, w, h] = box();
-          const r = radii();
-          const n = f[i++];
-          const opacity = f[i++];
-          const kind = u[i++];
-          let fill = null;
-          const stopsInto = (gradient) => {
-            const stops = u[i++];
-            if (i + 2 * stops > end) bad('gradient stops past the pass', i);
-            for (let s = 0; s < stops; s++) { gradient.addColorStop(Math.min(1, Math.max(0, f[i])), rgba(u[i + 1])); i += 2; }
-            return gradient;
-          };
-          if (kind === 1) {
-            fill = rgba(u[i++]);
-          } else if (kind === 2) {
-            const angle = (f[i++] * Math.PI) / 180;
-            const dx = Math.sin(angle), dy = -Math.cos(angle);
-            const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
-            const cx = x + w / 2, cy = y + h / 2;
-            fill = stopsInto(c.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half));
-          } else if (kind === 3) {
-            // A circle from the center to the farthest corner.
-            const cx = x + w * f[i], cy = y + h * f[i + 1]; i += 2;
-            const reach = Math.max(...[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => Math.hypot(px - cx, py - cy)));
-            fill = stopsInto(c.createRadialGradient(cx, cy, 0, cx, cy, reach));
-          } else if (kind === 4) {
-            // CSS sweeps from the top; the canvas from three o'clock.
-            const from = ((f[i] - 90) * Math.PI) / 180;
-            const cx = x + w * f[i + 1], cy = y + h * f[i + 2]; i += 3;
-            fill = stopsInto(c.createConicGradient(from, cx, cy));
-          } else if (kind !== 0) {
-            bad('an unknown background', i - 1);
-          }
-          const border = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4;
-          const borderColors = [rgba(u[i]), rgba(u[i + 1]), rgba(u[i + 2]), rgba(u[i + 3])]; i += 4;
-          const dashed = bit();
-          const shadowCount = u[i++];
-          if (i + 6 * shadowCount > end) bad('shadows past the pass', i);
-          const shadows = [];
-          for (let s = 0; s < shadowCount; s++) {
-            shadows.push({ x: f[i], y: f[i + 1], blur: f[i + 2], spread: f[i + 3], color: rgba(u[i + 4]), inset: u[i + 5] !== 0 });
-            i += 6;
-          }
-          c.globalAlpha = own(opacity);
-          // Draw only a shadow: its shape far off-canvas, its shadow offset
-          // back into place. CSS lists the top shadow first.
-          const away = 100000;
-          if (w > 0 && h > 0) {
-            for (const shadow of shadows.slice().reverse().filter((s) => !s.inset)) {
-              c.save();
-              c.shadowColor = shadow.color;
-              c.shadowBlur = shadow.blur * dpr;
-              c.shadowOffsetX = (away + shadow.x) * dpr;
-              c.shadowOffsetY = shadow.y * dpr;
-              c.fillStyle = '#000';
-              c.beginPath();
-              roundedRect(c, x - away - shadow.spread, y - shadow.spread, w + 2 * shadow.spread, h + 2 * shadow.spread, r.map((v) => (v > 0 ? Math.max(0, v + shadow.spread) : 0)), n);
-              c.fill();
-              c.restore();
-            }
-          }
-          if (fill) {
-            c.fillStyle = fill;
-            c.beginPath();
-            roundedRect(c, x, y, w, h, r, n);
-            c.fill();
-          }
-          if (w > 0 && h > 0) {
-            for (const shadow of shadows.slice().reverse().filter((s) => s.inset)) {
-              // Inside the shape: a frame around it, far off, whose shadow
-              // falls inward through the hole.
-              c.save();
-              c.beginPath();
-              roundedRect(c, x, y, w, h, r, n);
-              c.clip();
-              c.shadowColor = shadow.color;
-              c.shadowBlur = shadow.blur * dpr;
-              c.shadowOffsetX = (away + shadow.x) * dpr;
-              c.shadowOffsetY = shadow.y * dpr;
-              c.fillStyle = '#000';
-              c.beginPath();
-              const reach = shadow.blur * 2 + Math.abs(shadow.x) + Math.abs(shadow.y) + 10;
-              c.rect(x - away - reach, y - reach, w + 2 * reach, h + 2 * reach);
-              const s = shadow.spread;
-              roundedRect(c, x - away + s, y + s, Math.max(0, w - 2 * s), Math.max(0, h - 2 * s), r.map((v) => Math.max(0, v - s)), n);
-              c.fill('evenodd');
-              c.restore();
-            }
-          }
-          if (border.some((b) => b > 0)) {
-            if (border.every((b) => b === border[0]) && borderColors.every((color) => color === borderColors[0])) {
-              const half = border[0] / 2;
-              c.strokeStyle = borderColors[0];
-              c.lineWidth = border[0];
-              c.lineJoin = 'miter';
-              c.lineCap = 'butt';
-              c.setLineDash(dashed ? [4, 3] : []);
-              c.beginPath();
-              roundedRect(c, x + half, y + half, w - border[0], h - border[0], r.map((v) => v - half), n);
-              c.stroke();
-              c.setLineDash([]);
-            } else {
-              const [t, rt, b, l] = border;
-              const side = (color, ...rect) => { c.fillStyle = color; c.fillRect(...rect); };
-              if (t > 0) side(borderColors[0], x, y, w, t);
-              if (b > 0) side(borderColors[2], x, y + h - b, w, b);
-              if (l > 0) side(borderColors[3], x, y, l, h);
-              if (rt > 0) side(borderColors[1], x + w - rt, y, rt, h);
-            }
-          }
-          break;
-        }
-        case GLYPHS: {
-          const font = u[i++];
-          const size = f[i++];
-          c.fillStyle = rgba(u[i++]);
-          const skew = f[i++];
-          c.globalAlpha = own(f[i++]);
-          const n = u[i++];
-          if (i + 3 * n > end) bad('glyphs past the pass', i);
-          const s = size * dpr;
-          // Planes: ids, then baseline x, then baseline y.
-          for (let g = 0; g < n; g++) {
-            // Ems with y up to device pixels with y down.
-            put(s, 0, skew * s, -s, f[i + n + g] * dpr, f[i + 2 * n + g] * dpr);
-            c.fill(glyphPath(font, u[i + g]));
-          }
-          i += 3 * n;
-          base();
-          break;
-        }
-        case PATH: {
-          const x = f[i++], y = f[i++], sx = f[i++], sy = f[i++];
-          c.globalAlpha = own(f[i++]);
-          const fill = bit() ? rgba(u[i++]) : null;
-          let stroke = null;
-          if (bit()) { stroke = [rgba(u[i]), f[i + 1]]; i += 2; }
-          const n = u[i++];
-          if (i + n > end) bad('path commands past the pass', i);
-          let d = '';
-          for (let c = 0; c < n; c++) {
-            switch (u[i++]) {
-              case 0: d += `M${f[i]} ${f[i + 1]}`; i += 2; break;
-              case 1: d += `L${f[i]} ${f[i + 1]}`; i += 2; break;
-              case 2: d += `Q${f[i]} ${f[i + 1]} ${f[i + 2]} ${f[i + 3]}`; i += 4; break;
-              case 3: d += `C${f[i]} ${f[i + 1]} ${f[i + 2]} ${f[i + 3]} ${f[i + 4]} ${f[i + 5]}`; i += 6; break;
-              case 5:
-                if (u[i + 2] > 1 || u[i + 3] > 1) bad('an arc flag not 0 or 1', i + 2);
-                d += `A${f[i]} ${f[i + 1]} 0 ${u[i + 2]} ${u[i + 3]} ${f[i + 4]} ${f[i + 5]}`; i += 6; break;
-              case 4: d += 'Z'; break;
-              default: bad('an unknown path command', i - 1);
-            }
-            if (i > end) bad('a path command past the pass', i);
-          }
-          const path = path2d(d);
-          put(dpr * sx, 0, 0, dpr * sy, dpr * x, dpr * y);
-          if (fill) { c.fillStyle = fill; c.fill(path); }
-          if (stroke) {
-            c.strokeStyle = stroke[0];
-            c.lineWidth = stroke[1] / sx;
-            c.lineCap = 'round';
-            c.lineJoin = 'round';
-            c.setLineDash([]);
-            c.stroke(path);
-          }
-          base();
-          break;
-        }
-        case ICON: {
-          const [x, y, w, h] = box();
-          const color = rgba(u[i++]);
-          const strokeWidth = f[i++];
-          const filled = bit();
-          c.globalAlpha = own(f[i++]);
-          const path = iconPath(u[i++]);
-          const scale = Math.min(w, h) / 24;
-          put(dpr * scale, 0, 0, dpr * scale, dpr * x, dpr * y);
-          if (filled) {
-            c.fillStyle = color;
-            c.fill(path);
-          } else {
-            c.strokeStyle = color;
-            c.lineWidth = strokeWidth;
-            c.lineCap = 'round';
-            c.lineJoin = 'round';
-            c.setLineDash([]);
-            c.stroke(path);
-          }
-          base();
-          break;
-        }
-        case IMAGE: {
-          const [x, y, w, h] = box();
-          c.globalAlpha = own(f[i++]);
-          const source = imageSource(u[i++]);
-          base();
-          if (source) c.drawImage(source, dpr * x, dpr * y, dpr * w, dpr * h);
-          break;
-        }
-        case PUSH_CLIP: {
-          const [x, y, w, h] = box();
-          const r = radii();
-          const n = f[i++];
-          c.save();
-          c.beginPath();
-          roundedRect(c, x, y, w, h, r, n);
-          c.clip();
-          groups.push(null);
-          depth += 1;
-          break;
-        }
-        case SHIFT: {
-          if (i + 2 > end) bad('a shift past its pass', i);
-          sx = u[i] | 0;
-          sy = u[i + 1] | 0;
-          i += 2;
-          base();
-          break;
-        }
-        case PUSH_TRANSFORM: {
-          if (i + 6 > end) bad('a transform past its pass', i);
-          groups.push({ transform: m });
-          m = compose(m, [f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5]]);
-          i += 6;
-          depth += 1;
-          base();
-          break;
-        }
-        case PUSH_LAYER: {
-          if (i + 1 > end) bad('a layer past its pass', i);
-          const alpha = Math.min(1, Math.max(0, f[i++]));
-          const target = env.layer ? env.layer(layers) : layerContext(layers, width, height);
-          target.setTransform(1, 0, 0, 1, 0, 0);
-          target.globalAlpha = 1;
-          target.clearRect(0, 0, width, height);
-          groups.push({ parent: c, alpha, outer: layerAlpha });
-          c = target;
-          layerAlpha *= alpha;
-          layers += 1;
-          depth += 1;
-          base();
-          break;
-        }
-        case POP_CLIP: {
-          if (depth === 0) bad('a clip closed but never opened', i - 1);
-          depth -= 1;
-          const group = groups.pop();
-          if (group && group.transform) {
-            m = group.transform;
-          } else if (group) {
-            // Composite the layer through the clips open outside it.
-            const drawn = c.canvas;
-            c = group.parent;
-            layerAlpha = group.outer;
-            layers -= 1;
-            c.save();
-            c.setTransform(1, 0, 0, 1, 0, 0);
-            c.globalAlpha = group.alpha;
-            c.drawImage(drawn, 0, 0);
-            c.restore();
-          } else {
-            c.restore();
-          }
-          base();
-          break;
-        }
-        default:
-          bad('an unknown command', i - 1);
-      }
-      if (i > end) bad('a command past its pass', i);
-    }
-    if (depth !== 0) bad('a clip left open', end);
-  }
-  return drawn;
-}
-
-const TILE = 256;
-// The scratch canvas a layer's passes are drawn in (`layerContext(-1)`),
-// grown to the largest pass so far.
-const scratchSize = [1, 1];
-
-// A composited frame's layers (craft_ui's `web::encode_layers`): raster
-// each layer's damage into its tiles (canvases of TILE device pixels kept
-// in `tiles`, by layer id, between frames), then composite onto `view`
-// where the frame says: the root canvas, then each layer in order (its
-// tiles at its offset and opacity, through its transform when it has one;
-// one color; or, settled, its tiles only inside its opaque interior and
-// its rim's operations drawn straight onto `view`).
-export function drawLayers(u, view, root, tiles, env) {
-  const f = new Float32Array(u.buffer, u.byteOffset, u.length);
-  const int = (at) => u[at] | 0;
-  const bad = (what, at) => { throw new Error(`craft-canvas: ${what} at word ${at} of the layers`); };
-  const rect = (at) => [int(at), int(at + 1), int(at + 2), int(at + 3)];
-  let i = 0;
-  const layers = [];
-  const n = u[i++];
-  for (let l = 0; l < n; l++) {
-    const layer = { id: u[i], clear: u[i + 1], ox: int(i + 2), oy: int(i + 3), clip: rect(i + 4) };
-    i += 8;
-    layer.kind = u[i++];
-    if (layer.kind === 0) {
-      layer.alpha = f[i++];
-      if (u[i++] === 1) { layer.m = [f[i], f[i + 1], f[i + 2], f[i + 3]]; layer.o = [f[i + 4], f[i + 5]]; i += 6; }
-    } else if (layer.kind === 1) {
-      layer.alpha = f[i++];
-      layer.color = rgba(u[i++]);
-      layer.rect = rect(i); i += 4;
-    } else if (layer.kind === 2) {
-      layer.alpha = 1;
-    } else {
-      bad('an unknown composite', i - 1);
-    }
-    let held = tiles.get(layer.id);
-    if (!held) { held = new Map(); tiles.set(layer.id, held); }
-    for (let e = u[i++]; e > 0; e--) { held.delete(`${int(i)},${int(i + 1)}`); i += 2; }
-    layer.tiles = [];
-    for (let t = u[i++]; t > 0; t--) { layer.tiles.push([int(i), int(i + 1)]); i += 2; }
-    const raster = u[i++];
-    layer.raster = u.subarray(i, i + raster); i += raster;
-    if (layer.kind === 2) {
-      layer.interior = [];
-      for (let r = u[i++]; r > 0; r--) { layer.interior.push(rect(i)); i += 4; }
-      const rim = u[i++];
-      layer.rim = u.subarray(i, i + rim); i += rim;
-    }
-    layer.held = held;
-    layers.push(layer);
-  }
-  for (let r = u[i++]; r > 0; r--) tiles.delete(u[i++]);
-  const composite = [];
-  for (let r = u[i++]; r > 0; r--) { composite.push(rect(i)); i += 4; }
-  if (i !== u.length) bad('words after the composite', i);
-
-  // Raster: each tile a layer holds, made when new; then each damage pass
-  // drawn once into a scratch canvas covering exactly its rectangle (as
-  // the flat frame draws it: a tile's edge would cut the shapes crossing
-  // it, which Chromium antialiases differently) and copied into the tiles
-  // it meets, pixel for pixel.
-  for (const layer of layers) {
-    for (const [tx, ty] of layer.tiles) {
-      const key = `${tx},${ty}`;
-      if (!layer.held.has(key)) {
-        const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(TILE, TILE) : Object.assign(document.createElement('canvas'), { width: TILE, height: TILE });
-        layer.held.set(key, canvas.getContext('2d'));
-      }
-    }
-    const r = layer.raster;
-    if (r.length === 0) continue;
-    if (r[0] !== DAMAGE || r[2] !== 0) bad('a layer raster is not an incremental frame', 0);
-    let at = 4;
-    for (let p = 0; p < r[3]; p++) {
-      const [x0, y0, x1, y1] = [r[at] | 0, r[at + 1] | 0, r[at + 2] | 0, r[at + 3] | 0];
-      const words = r[at + 4];
-      // (craft_ui widens a layer's damage for this host, so no rectangle
-      // cuts a shape: `set_clips_cut`.)
-      const pass = new Uint32Array(5 + 4 + words);
-      pass.set([DAMAGE, r[1], 0, 1]);
-      pass.set(r.subarray(at, at + 5 + words), 4);
-      at += 5 + words;
-      const [gx0, gy0] = [x0, y0];
-      const [w, h] = [x1 - x0, y1 - y0];
-      if (w <= 0 || h <= 0) continue;
-      const scratch = layerContext(-1, Math.max(w, scratchSize[0]), Math.max(h, scratchSize[1]));
-      scratchSize[0] = scratch.canvas.width;
-      scratchSize[1] = scratch.canvas.height;
-      drawFrame(pass, scratch, { ...env, width: scratch.canvas.width, height: scratch.canvas.height, origin: [gx0, gy0] });
-      for (const [tx, ty] of layer.tiles) {
-        const [ax, ay] = [Math.max(x0, tx * TILE), Math.max(y0, ty * TILE)];
-        const [bx, by] = [Math.min(x1, (tx + 1) * TILE), Math.min(y1, (ty + 1) * TILE)];
-        if (bx <= ax || by <= ay) continue;
-        const tile = layer.held.get(`${tx},${ty}`);
-        tile.save();
-        tile.setTransform(1, 0, 0, 1, 0, 0);
-        tile.globalAlpha = 1;
-        tile.globalCompositeOperation = 'copy';
-        tile.beginPath();
-        tile.rect(ax - tx * TILE, ay - ty * TILE, bx - ax, by - ay);
-        tile.clip();
-        tile.drawImage(scratch.canvas, gx0 - tx * TILE, gy0 - ty * TILE);
-        tile.restore();
-      }
-    }
-  }
-
-  // Composite, a layer at a time over every rectangle.
-  const [vw, vh] = [view.canvas.width, view.canvas.height];
-  const rects = composite.map(([x0, y0, x1, y1]) => [Math.max(0, x0), Math.max(0, y0), Math.min(vw, x1), Math.min(vh, y1)]).filter(([x0, y0, x1, y1]) => x1 > x0 && y1 > y0);
-  const within = (r, paint) => {
-    view.save();
-    view.setTransform(1, 0, 0, 1, 0, 0);
-    view.beginPath();
-    view.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
-    view.clip();
-    paint();
-    view.restore();
-  };
-  for (const r of rects) {
-    within(r, () => {
-      view.globalAlpha = 1;
-      view.globalCompositeOperation = 'copy';
-      view.drawImage(root, 0, 0);
-      view.globalCompositeOperation = 'source-over';
-    });
-  }
-  for (const layer of layers) {
-    if (layer.alpha > 0) {
-      for (const r of rects) {
-        within(r, () => {
-          view.beginPath();
-          view.rect(layer.clip[0], layer.clip[1], layer.clip[2] - layer.clip[0], layer.clip[3] - layer.clip[1]);
-          view.clip();
-          view.globalAlpha = Math.min(1, layer.alpha);
-          if (layer.kind === 1) {
-            view.fillStyle = layer.color;
-            view.fillRect(layer.rect[0], layer.rect[1], layer.rect[2] - layer.rect[0], layer.rect[3] - layer.rect[1]);
-            return;
-          }
-          if (layer.kind === 2) {
-            // Settled: its tiles only where its root paints opaquely, where
-            // a texel is the final color whatever lies below.
-            if (layer.interior.length === 0) return;
-            view.beginPath();
-            for (const [x0, y0, x1, y1] of layer.interior) view.rect(x0, y0, x1 - x0, y1 - y0);
-            view.clip();
-          }
-          if (layer.m) {
-            // Through its transform about its origin: filtered, as a
-            // moving layer is composited.
-            const [a, b, c, d] = layer.m;
-            const [px, py] = layer.o;
-            view.setTransform(a, b, c, d, px + layer.ox - (a * px + c * py), py + layer.oy - (b * px + d * py));
-            view.imageSmoothingEnabled = true;
-            for (const [tx, ty] of layer.tiles) {
-              const tile = layer.held.get(`${tx},${ty}`);
-              if (tile) view.drawImage(tile.canvas, tx * TILE, ty * TILE);
-            }
-          } else {
-            for (const [tx, ty] of layer.tiles) {
-              const tile = layer.held.get(`${tx},${ty}`);
-              if (tile) view.drawImage(tile.canvas, tx * TILE + layer.ox, ty * TILE + layer.oy);
-            }
-          }
-        });
-      }
-    }
-    // A settled layer's rim: its operations over the canvas, as they paint
-    // flat, before the layers above it.
-    if (layer.kind === 2 && layer.rim.length > 0) drawFrame(layer.rim, view, { ...env, width: vw, height: vh, keep: true });
-  }
-}

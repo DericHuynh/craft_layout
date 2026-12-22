@@ -16,7 +16,6 @@
 //! `BC_CHECK`, `BC_SETTLE`, `BC_SHOWN`, `BC_VERIFY` (frames per scroll), `CRAFT_THREADS`, `BC_STAGES`
 //! (time per stage), `BC_MEM=0` (no allocation counting: measuring threads).
 
-use craft_ui::prelude::*;
 use craft_ui::rx::{Shared, run_action};
 use craft_ui::web::WebApp;
 

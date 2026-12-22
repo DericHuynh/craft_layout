@@ -1,5 +1,7 @@
 //! Warm window construction and first frame, including the model and bindings.
 //! CRAFT_THREADS=1 cargo run --release --example bench_component_mount -- 51
+//! Add `--drag` after the sample count to compare ordinary template rows with
+//! identical draggable rows. The last pair windows 10,000 items to 20 rows.
 //! Request counts include reallocations at their new size. Count separately
 //! from timing, and drop the window outside both measurements.
 use craft_ui::{
@@ -155,6 +157,39 @@ fn dashboard<'b>(_: &mut Ui<'b>) -> View<'b> {
     dashboard.into()
 }
 
+fn rows<'b, const N: u32, const DRAG: bool, const WINDOW: bool>(cx: &mut Ui<'b>) -> View<'b> {
+    let items = cx.keyed::<u32, String>();
+    for i in 0..N {
+        cx.insert(items, i, format!("Document {i}.rs"));
+    }
+    let shown = cx.filter(items, |_, _| true);
+    fn row<'c, 'b, const DRAG: bool>(
+        rx::Template { item, .. }: rx::Template<'c, 'b, u32, String>,
+    ) -> View<'c> {
+        let title = rx::text(move |cx| Text::data(cx[item].clone())).h(px(32.));
+        if DRAG {
+            title
+                .drag_data(move |cx| craft_ui::events::DragData::Text(cx[item].clone()))
+                .into()
+        } else {
+            title.into()
+        }
+    }
+    if WINDOW {
+        rx::for_each_in(shown)
+            .virtualized(32.)
+            .template(cx, row::<DRAG>)
+            .h(px(640.))
+            .into()
+    } else {
+        rx::column()
+            .h(px(640.))
+            .overflow_y_scroll()
+            .child(rx::for_each_in(shown).template(row::<DRAG>))
+            .into()
+    }
+}
+
 type Build = for<'b> fn(&mut Ui<'b>) -> View<'b>;
 
 fn sample(build: Build, count: bool) -> (u128, u128, usize, usize) {
@@ -182,14 +217,25 @@ fn main() {
         .map(|s| s.parse().unwrap())
         .unwrap_or(51);
     assert!(n > 0);
-    let cases: [(&str, Build); 4] = [
-        ("grid12", grid::<12>),
-        ("grid512", grid::<512>),
-        ("settings", settings),
-        ("dashboard", dashboard),
-    ];
+    let cases: &[(&str, Build)] = if std::env::args().any(|arg| arg == "--drag") {
+        &[
+            ("plain32", rows::<32, false, false>),
+            ("drag32", rows::<32, true, false>),
+            ("plain512", rows::<512, false, false>),
+            ("drag512", rows::<512, true, false>),
+            ("window10000", rows::<10000, false, true>),
+            ("drag_window10000", rows::<10000, true, true>),
+        ]
+    } else {
+        &[
+            ("grid12", grid::<12>),
+            ("grid512", grid::<512>),
+            ("settings", settings),
+            ("dashboard", dashboard),
+        ]
+    };
     println!("case,mount_ns,through_frame_ns,calls,requested_bytes");
-    for (name, build) in cases {
+    for &(name, build) in cases {
         for _ in 0..5 {
             sample(build, false);
         }

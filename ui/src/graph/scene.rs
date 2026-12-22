@@ -46,7 +46,7 @@ pub(crate) struct Styled {
 }
 
 /// An element's style, resolved (`Grammar::Inherited`): its layout rules
-/// (`Graph::layout_rules`), its text style (`Graph::resolved_text`) and its
+/// (`rules_step`), its text style (`Node::text_style`) and its
 /// layout parameters (`Graph::refresh_params`), with what its children
 /// resolve theirs from (its own style, its content floor) and the window
 /// (its rules and size). The equations of the store's `Rules`,
@@ -103,7 +103,7 @@ impl Resolved {
         }))
     }
 
-    /// Its layout rules (`Graph::layout_rules`).
+    /// The layout rules inherited and edited by this element.
     pub(crate) fn layout_rules(&self) -> crate::style::LayoutDefaults { self.rules.rules }
 }
 
@@ -375,6 +375,7 @@ impl Live {
     fn has(&self, s: craft_scene::El) -> bool { self.scene.has(s) }
 
     /// Every element of the scene.
+    #[cfg(feature = "std")]
     fn all(&self) -> Vec<craft_scene::El> { self.scene.elements().collect() }
 
     /// Takes the elements unlinked since out of the scene, together.

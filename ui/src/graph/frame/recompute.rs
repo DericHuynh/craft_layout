@@ -17,6 +17,22 @@
 
 use super::*;
 
+/// A whole-pixel translation preserves operations and glyphs. Only the
+/// device rectangles and the absolute clip need updating.
+struct SegmentMove {
+    by: (i32, i32),
+    clip: Option<(Bounds, [f32; 4])>,
+}
+
+impl SegmentMove {
+    fn apply(self, segment: &mut Segment) {
+        segment.translate(self.by.0, self.by.1);
+        if let Some(clip) = self.clip && let Some(body) = segment.body.as_mut() {
+            body.clip = Some(clip);
+        }
+    }
+}
+
 impl Graph<'_> {
     /// What `el` inherits and where it lands, from its ancestors' current
     /// state, and the layer it paints in (`crate::layer_routing::owner`,
@@ -96,7 +112,8 @@ impl Graph<'_> {
         if let Some(found) = memo.get(&node) {
             return found.clone();
         }
-        let mut chain = Vec::new();
+        let mut chain = core::mem::take(&mut memo.chain);
+        chain.clear();
         let mut at = Some(node);
         let mut above = None;
         while let Some(n) = at {
@@ -128,6 +145,7 @@ impl Graph<'_> {
             memo.insert(n, entry.clone());
             above = Some(entry);
         }
+        memo.chain = chain;
         above.unwrap_or_else(|| (Inherited::root(), Place::root(self.viewport_px()), None))
     }
 
@@ -147,31 +165,34 @@ impl Graph<'_> {
     pub(super) fn recompute(&mut self, el: El, inherited: &Inherited, place: &Place, layer: Option<usize>, subtree: bool, scratch: &mut Scratch) -> IRect {
         let dormant = if scratch.full { None } else { self.dormant_context(el) };
         let Some(open) = self.open_recompute(el, inherited, place, layer, dormant, subtree, scratch) else { return IRect::default() };
-        let mut stack = vec![open];
+        // A local edit only reads the children's cached rectangles. Avoid
+        // the deep-walk stack and collecting a temporary list of siblings.
+        if !open.subtree {
+            return self.close_recompute(open, scratch).1;
+        }
+        // A resize can dirty hundreds of separate roots. Share the stack
+        // capacity across those walks, keeping no nodes beyond the walk.
+        let mut stack = core::mem::take(&mut scratch.walk);
+        stack.push(open);
         loop {
             let Some(top) = stack.last_mut() else { return IRect::default() };
             if let Some(&child) = top.children.get(top.next) {
                 top.next += 1;
-                let child_rects = if top.subtree {
-                    let (inherited, place, layer, dormant) = (top.inherited.clone(), top.place.clone(), top.layer, top.dormant.clone());
-                    match self.open_recompute(child, &inherited, &place, layer, dormant, true, scratch) {
-                        Some(open) => {
-                            stack.push(open);
-                            continue;
-                        }
-                        None => (IRect::default(), IRect::default()),
-                    }
-                } else {
-                    self.data(child).map_or((IRect::default(), IRect::default()), |data| (data.extent_in(), data.ink_in()))
-                };
-                top.absorb(child_rects);
+                // Descents are always subtree visits. The work stack is
+                // detached from scratch, so borrowing the parent is enough.
+                if let Some(open) = self.open_recompute(child, &top.inherited, &top.place, top.layer, top.dormant.clone(), true, scratch) {
+                    stack.push(open);
+                }
                 continue;
             }
             let Some(done) = stack.pop() else { return IRect::default() };
             let rects = self.close_recompute(done, scratch);
             match stack.last_mut() {
                 Some(parent) => parent.absorb(rects),
-                None => return rects.1,
+                None => {
+                    scratch.walk = stack;
+                    return rects.1;
+                }
             }
         }
     }
@@ -197,8 +218,6 @@ impl Graph<'_> {
         // Waiting with children never built: a visit that builds it builds
         // them. Waiting, its descendants may wait with it, unvisited.
         let subtree = subtree || (data.below_waits && !culled);
-        let deferred = if culled { self.waits_below(el) } else { None };
-        let below_waits = deferred.is_some() || (!subtree && data.below_waits);
         // Its segment is its old one moved (layout moved it, nothing else).
         let mut reused = false;
         let segment = if culled {
@@ -210,33 +229,36 @@ impl Graph<'_> {
             // segment's are (`compute_segment_at`: through `transform_of`).
             if let Some(bounds) = at.layout { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
             waiting
-        } else if let Some(moved) = self.moved_segment(el, data, at.raw, scratch) {
+        } else if let Some(movement) = self.moved_segment(el, data, at.raw, scratch) {
             self.win.tools.work.reused += 1;
             reused = true;
+            // The diff below compares both versions. A subtree carry can
+            // instead apply the same update in place.
+            let mut moved = data.segment.clone();
+            movement.apply(&mut moved);
             moved
-        } else { compute_segment_at(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale, || at.raw) };
+        } else { compute_segment_at(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale, || at.raw, &mut scratch.recycle) };
+        let deferred = if culled { self.waits_below(el, &mut scratch.below) } else { None };
+        let below_waits = deferred.is_some() || (!subtree && data.below_waits);
         scratch.pieces.clear();
         // Hidden now: what its subtree drew goes, where it drew it. Below
         // it, layout puts the hidden elements anywhere (the hidden box's
         // corner), so their own diffs damage where they are now, not
         // where they showed: its ink, from its place as of the last frame,
         // covers every old pixel of the subtree.
-        if !scratch.full && !Graph::visible(data) && !damage::is_empty(&data.ink.get()) {
-            scratch.pieces.push(place.device(data.ink_in()));
+        let hidden_ink = (!scratch.full && !Graph::visible(data) && !damage::is_empty(&data.ink.get()))
+            .then(|| data.ink_in());
+        if let Some(ink) = hidden_ink {
+            scratch.pieces.push(place.device(ink));
         }
         // Its old segment, from its corner now (it moved by whole pixels
         // since it was stored when `at` differs).
         let was = data.at();
-        let moved_old;
-        let old = if was == at.offset || scratch.full { &data.segment } else {
-            let mut old = data.segment.clone();
-            old.translate(was.0 - at.offset.0, was.1 - at.offset.1);
-            moved_old = old;
-            &moved_old
-        };
+        let delta = (was.0 - at.offset.0, was.1 - at.offset.1);
+        let old = &data.segment;
         if !scratch.full {
             let own = own_place(&mine, data, at.layout, self.scale);
-            damage_change(old, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.units, &mut scratch.pieces);
+            damage_change(old, delta, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.damage, &mut scratch.pieces);
         }
         // Update flashes: its paint changed (not only moved by layout,
         // which `take_moved` notes; not waiting to be built).
@@ -246,8 +268,10 @@ impl Graph<'_> {
         // hit slop (`hit::bounded`).
         let extent = crate::extent::own_extent(&segment.drawn, &grown(&segment.bounds, hit_slop_px(data, self.scale)));
         let ink = segment.drawn;
-        let next_inherited = inherited.child(data);
+        // Only a descending walk uses the inherited values and clips.
+        let next_inherited = if subtree { inherited.child(data) } else { inherited.clone() };
         let (next_place, next_layer) = match self.layer_of_container(el) {
+            _ if !subtree => (place.clone(), layer),
             Some(i) => (self.compositor.layers[i].place.clone(), Some(i)),
             None => (child_place_from(&at, data, place, self.scale), layer),
         };
@@ -271,8 +295,13 @@ impl Graph<'_> {
             && !scratch.full
         {
             scratch.pieces.clear();
+            // A sleeping scroll layer keeps its own copy, in layer
+            // coordinates. Clear the former subtree there on wake too.
+            if let Some(ink) = hidden_ink {
+                scratch.pieces.push(dplace.device(ink));
+            }
             let own = own_place(&moved_by(dplace.clone(), at.offset), data, at.layout, self.scale);
-            damage_change(old, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.units, &mut scratch.pieces);
+            damage_change(old, delta, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.damage, &mut scratch.pieces);
             if let Some(layer) = self.win.compositor.dormant.get_mut(*d) {
                 for &rect in &scratch.pieces {
                     if !damage::is_empty(&rect) {
@@ -287,20 +316,30 @@ impl Graph<'_> {
         };
         let mut children = scratch.lists.pop().unwrap_or_default();
         children.clear();
+        let read_cached = !subtree && deferred.is_none();
         match deferred {
             // Its descendants wait unvisited: none is queued (each would
             // wait), and those with children build them when visited.
-            Some(below) => for d in below {
+            Some(below) => for &d in below {
                 let has_children = self.tree.first_child(d).is_some();
                 if let Some(data) = self.data_mut(d) {
                     data.queued = 0;
                     data.below_waits = has_children;
                 }
             },
-            None => children.extend(self.children(el)),
+            None if subtree => children.extend(self.children(el)),
+            None => {}
         }
         let offset = at.offset;
-        Some(Recompute { el, segment, stale: distance, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree, offset, below_waits })
+        let mut open = Recompute { el, segment, stale: distance, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree, offset, below_waits };
+        if read_cached {
+            for child in self.children(el) {
+                if let Some(data) = self.data(child) {
+                    open.absorb((data.extent_in(), data.ink_in()));
+                }
+            }
+        }
+        Some(open)
     }
 
     /// `el`'s segment when only layout moved it since it was built (`dirty::
@@ -309,8 +348,10 @@ impl Graph<'_> {
     /// are otherwise unchanged (any other change clears `MOVED`; what its
     /// ancestors pass down changes only through their subtree visits, which
     /// build it afresh), so this is the segment `compute_segment` builds.
-    pub(super) fn moved_segment(&self, el: El, data: &Node, raw: Option<Bounds>, scratch: &Scratch) -> Option<Segment> {
-        if scratch.full || scratch.entry != Some(el) || data.queued & dirty::MOVED == 0 || data.queued & dirty::SUBTREE != 0 || data.stale {
+    fn moved_segment(&self, el: El, data: &Node, raw: Option<Bounds>, scratch: &Scratch) -> Option<SegmentMove> {
+        // A full rebuild has no individual queued entry. A blank canvas
+        // after resize can still reuse a moved entry on the dirty walk.
+        if scratch.entry != Some(el) || data.queued & dirty::MOVED == 0 || data.queued & dirty::SUBTREE != 0 || data.stale {
             return None;
         }
         let old = &data.segment;
@@ -320,12 +361,10 @@ impl Graph<'_> {
         if fresh != Some(key) {
             return None;
         }
-        let mut segment = old.clone();
-        segment.translate(origin.0 - old.origin.0, origin.1 - old.origin.1);
-        if clips(data) && let Some(body) = segment.body.as_mut() {
-            body.clip = Some(segment_clip(&absolute, data, &Affine2::IDENTITY));
-        }
-        Some(segment)
+        Some(SegmentMove {
+            by: (origin.0 - old.origin.0, origin.1 - old.origin.1),
+            clip: (clips(data) && old.body.is_some()).then(|| segment_clip(&absolute, data, &Affine2::IDENTITY)),
+        })
     }
 
     /// An element that only carried its subtree by whole device pixels
@@ -341,10 +380,10 @@ impl Graph<'_> {
             return None;
         }
         let data = self.data(el)?;
-        let (segment, by) = if data.stale {
+        let movement = if data.stale {
             // Waiting, and still far: its bounds grown by one (as
             // `open_recompute` keeps them) move with it.
-            if scratch.full || self.cull_distance(el, data, place, layer).is_none() {
+            if self.cull_distance(el, data, place, layer).is_none() {
                 return None;
             }
             let old = data.segment.bounds;
@@ -359,20 +398,19 @@ impl Graph<'_> {
             if by != (0, 0) && self.tree.first_child(el).is_some() {
                 return None;
             }
-            let mut segment = data.segment.clone();
-            segment.bounds = new;
-            (segment, by)
+            // An unbuilt segment has only its bounds. translate shifts
+            // those even for an empty rectangle.
+            SegmentMove { by, clip: None }
         } else {
-            let segment = self.moved_segment(el, data, raw_bounds(&self.tree, el), scratch)?;
-            let by = (segment.origin.0 - data.segment.origin.0, segment.origin.1 - data.segment.origin.1);
-            (segment, by)
+            self.moved_segment(el, data, raw_bounds(&self.tree, el), scratch)?
         };
+        let by = movement.by;
         let (extent, ink) = (moved_rect(data.extent.get(), by), moved_rect(data.ink.get(), by));
         let offset = offset_px(&self.tree, el);
         let frame = self.frame;
         self.tools.work.reused += 1;
         let data = self.data_mut(el)?;
-        data.segment = segment;
+        movement.apply(&mut data.segment);
         data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
         data.painted = frame as u32;
         data.extent.set(extent);
@@ -397,11 +435,10 @@ impl Graph<'_> {
         };
         let frame = self.frame;
         self.tools.work.painted += 1;
-        let newly_stale = stale.is_some() && self.data(el).is_some_and(|data| !data.stale);
         if let Some(data) = self.data_mut(el) {
             data.stale = stale.is_some();
             data.below_waits = below_waits;
-            data.segment = segment;
+            scratch.recycle.retire(data.kind, core::mem::replace(&mut data.segment, segment));
             data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
             data.painted = frame as u32;
             data.extent.set(extent);
@@ -410,7 +447,7 @@ impl Graph<'_> {
         }
         // Its parent's index follows its extent and whether it is plain.
         self.index_note(el);
-        if let Some(distance) = stale.filter(|_| newly_stale) {
+        if let Some(distance) = stale {
             self.win.stale.push(el, distance, self.win.scroll_travel);
         }
         (moved_rect(extent, offset), moved_rect(ink, offset))
@@ -458,6 +495,11 @@ impl Graph<'_> {
     /// Damage what the canvas shows of `el` now: its clip region (`REGION`)
     /// or its extent (`FORCE`).
     pub(super) fn damage_shown(&mut self, el: El, flags: u8) {
+        // The entire canvas and the layers will be redrawn. Only the
+        // update inspector could still need the previous visible ink.
+        if self.canvas_cleared && !self.flash_active() {
+            return;
+        }
         if !self.data(el).is_some_and(Graph::visible) {
             return;
         }
@@ -603,11 +645,17 @@ impl Graph<'_> {
                 None => self.recompute(el, &inherited, &place, layer, flags & dirty::SUBTREE != 0, scratch),
             };
             scratch.entry = None;
-            if flags & (dirty::FORCE | dirty::REGION) != 0 {
-                self.damage_dormant_shown(el, flags);
-            }
             if let Some(data) = self.data_mut(el) {
                 data.queued = 0;
+            }
+            // A full redraw discards dormant tiles and covers the entire
+            // canvas. Keep the extents current for emission and hit testing.
+            if scratch.full {
+                self.grow_extents(el);
+                continue;
+            }
+            if flags & (dirty::FORCE | dirty::REGION) != 0 {
+                self.damage_dormant_shown(el, flags);
             }
             // The new extent or clip region, where reordered or moved.
             if flags & dirty::FORCE != 0 {
@@ -642,12 +690,12 @@ impl Graph<'_> {
 
     /// Whether `el`'s segment may wait (demand-driven paint,
     /// `docs/history/FRAMEWORK.md` §12), and if so how far outside the
-    /// demand it is: on the canvas layer, not under a rotation, drawing
+    /// demand it is: on the canvas or a scroll layer, unrotated, drawing
     /// nothing past its bounds (no shadow, outline, transform or sticky
     /// offset), and with its bounds, grown by a margin for glyph overhang,
     /// far outside `demand`.
     pub(super) fn cull_distance(&self, el: El, data: &Node, place: &Place, layer: Option<usize>) -> Option<i64> {
-        if layer.is_some() || place.matrix.is_some() || data.effect_root {
+        if place.matrix.is_some() || data.effect_root {
             return None;
         }
         self.cull_distance_at(layout_bounds(&self.tree, el), el, data, &moved_by(place.clone(), offset_px(&self.tree, el)), layer)
@@ -655,26 +703,40 @@ impl Graph<'_> {
 
     /// `cull_distance` for an element whose `layout_bounds` are `bounds`.
     pub(super) fn cull_distance_at(&self, bounds: Option<Bounds>, el: El, data: &Node, place: &Place, layer: Option<usize>) -> Option<i64> {
-        if layer.is_some() || place.matrix.is_some() || data.effect_root {
+        if place.matrix.is_some() || data.effect_root {
             return None;
         }
         // Geometry first, in floats: most elements are near and stop here.
         let bounds = bounds?;
-        const MARGIN: f32 = 64.0;
+        // A scroll layer retains half a view beyond its half-view
+        // lookahead. Its view fits in the canvas, so demand covers that
+        // whole region. Also cover tiles straddling the region's edges.
+        // Convert to canvas space before measuring scroll travel. Keep
+        // the integer offsets exact even far down a long document.
+        let (offset, extra) = match layer {
+            None => ((0, 0), 0),
+            Some(i) => {
+                let l = self.compositor.layers.get(i)?;
+                if !l.is_scroll() || l.transform.is_some() { return None; }
+                (l.offset, crate::tiles::TILE)
+            }
+        };
+        let margin = f64::from(64 + extra);
         let d = &self.demand_rect;
-        let (sx, sy) = (place.shift.0 as f32, place.shift.1 as f32);
-        let x0 = bounds.x * self.scale + sx - MARGIN;
-        let y0 = bounds.y * self.scale + sy - MARGIN;
-        let x1 = bounds.right() * self.scale + sx + MARGIN;
-        let y1 = bounds.bottom() * self.scale + sy + MARGIN;
-        let gap = (d.x0 as f32 - x1).max(x0 - d.x1 as f32).max(d.y0 as f32 - y1).max(y0 - d.y1 as f32);
+        let sx = f64::from(place.shift.0) + f64::from(offset.0);
+        let sy = f64::from(place.shift.1) + f64::from(offset.1);
+        let x0 = f64::from(bounds.x * self.scale) + sx - margin;
+        let y0 = f64::from(bounds.y * self.scale) + sy - margin;
+        let x1 = f64::from(bounds.right() * self.scale) + sx + margin;
+        let y1 = f64::from(bounds.bottom() * self.scale) + sy + margin;
+        let gap = (f64::from(d.x0) - x1).max(x0 - f64::from(d.x1)).max(f64::from(d.y0) - y1).max(y0 - f64::from(d.y1));
         // Whole pixels clear of the demand, rounded down (finite: bounds
         // are finite and the cast saturates).
         if !(gap >= 1.0) {
             return None;
         }
         let style = &data.style;
-        if style.transform.is_some() || style.sticky.is_some() || !style.shadows.is_empty()
+        if data.canvas().is_some() || style.transform.is_some() || style.sticky.is_some() || !style.shadows.is_empty()
             || style.outline.iter().any(|&w| w > 0.0) || rotates(data)
             || self.compositor.layers.iter().any(|l| l.el == el)
         {
@@ -690,21 +752,24 @@ impl Graph<'_> {
     /// transform, scroll offset or layer of its own. Each would wait too
     /// (it is at least as far from the demand), and `el`'s extent, its
     /// bounds grown, holds theirs; it comes near first.
-    pub(super) fn waits_below(&self, el: El) -> Option<Vec<El>> {
+    fn waits_below<'a>(&self, el: El, below: &'a mut Vec<El>) -> Option<&'a [El]> {
         let outer = self.tree.layout(el)?;
-        let mut below = Vec::new();
-        let mut stack: Vec<El> = self.tree.children(el).collect();
-        if stack.is_empty() { return None; }
-        // A larger subtree is visited (the test would cost about as much).
+        // The validated prefix and the pending queue share one buffer.
+        // Cap even a very wide first level before deciding to visit it.
         const MOST: usize = 4096;
-        while let Some(d) = stack.pop() {
-            if below.len() == MOST { return None; }
+        below.clear();
+        below.extend(self.tree.children(el).take(MOST + 1));
+        if below.is_empty() { return None; }
+        let mut next = 0;
+        while let Some(&d) = below.get(next) {
+            if below.len() > MOST { return None; }
+            next += 1;
             let data = self.data(d)?;
             if !damage::is_empty(&data.ink.get()) || !damage::is_empty(&data.segment.drawn) || data.effect_root || data.scroll().is_some() || rotates(data) {
                 return None;
             }
             let style = &data.style;
-            if style.transform.is_some() || style.sticky.is_some() || !style.shadows.is_empty() || style.outline.iter().any(|&w| w > 0.0) {
+            if data.canvas().is_some() || style.transform.is_some() || style.sticky.is_some() || !style.shadows.is_empty() || style.outline.iter().any(|&w| w > 0.0) {
                 return None;
             }
             // Laid out where `el` is (none hidden: a hidden one draws
@@ -714,8 +779,7 @@ impl Graph<'_> {
             {
                 return None;
             }
-            below.push(d);
-            stack.extend(self.tree.children(d));
+            below.extend(self.tree.children(d).take(MOST + 1 - below.len()));
         }
         if self.compositor.layers.iter().any(|l| below.contains(&l.el)) || self.compositor.dormant.iter().any(|l| below.contains(&l.el)) {
             return None;
@@ -726,15 +790,19 @@ impl Graph<'_> {
     /// Build the segments of waiting elements that came near (a scroll or
     /// the canvas moved them since they were checked).
     pub(super) fn wake_stale(&mut self) {
-        if self.stale.is_empty() || self.stale_epoch == self.scroll_epoch {
-            return;
-        }
+        if self.stale.is_empty() { return; }
+        // Resizes can shorten deadlines without any scroll. Retire old
+        // deadlines even on a stationary frame so their storage stays bounded.
+        let mut stale = core::mem::take(&mut self.stale);
+        stale.compact(|el| self.data(el).is_some_and(|data| data.stale));
+        self.stale = stale;
+        if !self.stale.recheck_all && self.stale_epoch == self.scroll_epoch { return; }
         self.stale_epoch = self.scroll_epoch;
         let mut memo = ContextMemo::default();
         let mut keep = Vec::new();
         let travel = self.scroll_travel;
-        // A viewport change invalidates the previous thresholds. Reinsert
-        // surviving entries relative to actual travel since that resize.
+        // A scale or layer change invalidates old thresholds. Reinsert
+        // surviving entries relative to the current travel.
         let due = if core::mem::take(&mut self.stale.recheck_all) { i64::MAX } else { travel };
         while let Some(el) = self.stale.due(due) {
             let Some(data) = self.data(el) else { continue };
@@ -746,11 +814,6 @@ impl Graph<'_> {
             }
         }
         for (el, distance) in keep { self.stale.push(el, distance, travel); }
-        // Entries of elements built or gone since (skipped when due) go
-        // when they have come to outnumber the rest.
-        let mut stale = core::mem::take(&mut self.stale);
-        stale.compact(|el| self.data(el).is_some_and(|data| data.stale));
-        self.stale = stale;
     }
 }
 
@@ -814,8 +877,11 @@ pub(super) struct Scratch {
     pub(super) entry: Option<El>,
     /// What each ancestor passes down this frame (`Graph::context_memo`).
     pub(super) contexts: ContextMemo,
+    pub(super) walk: Vec<Recompute>,
+    pub(super) below: Vec<El>,
     pub(super) lists: Vec<Vec<El>>,
-    pub(super) units: (Vec<Unit>, Vec<Unit>),
+    pub(super) damage: super::segment::DamageScratch,
+    pub(super) recycle: super::compute::SegmentRecycle,
     pub(super) pieces: Vec<IRect>,
     /// Update flashes are on somewhere: visits note what repainted.
     pub(super) flash: bool,

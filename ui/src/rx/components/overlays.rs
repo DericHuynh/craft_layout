@@ -204,6 +204,7 @@ pub struct Dialog<'b> {
     restore_focus: Option<Input<'b, Option<crate::view::ElementRef>>>,
     restore_callback: Option<crate::focus::RestoreCallback>,
     focus_title: bool,
+    initial_focus: Option<crate::name::NameId>,
     pub(super) id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -215,7 +216,7 @@ impl Styled for Dialog<'_> {
 impl<'b> Dialog<'b> {
     /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { metadata: Default::default(), open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, outside_press: None, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, focus_title: false, id: None, style: StyleRefinement::default() }
+        Dialog { metadata: Default::default(), open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, outside_press: None, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, focus_title: false, initial_focus: None, id: None, style: StyleRefinement::default() }
     }
     /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
@@ -265,6 +266,19 @@ impl<'b> Dialog<'b> {
     /// of its own runs `f` (a button still takes Enter itself), as a form's
     /// submit. The footer's primary button usually runs the same.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_submit = Some(Rc::new(f)); self }
+    /// Prefer the named child inside this dialog on each opening. A child
+    /// explicitly requesting autofocus still takes precedence.
+    pub fn initial_focus(mut self, target: impl crate::name::Names<crate::name::kind::Id>) -> Self {
+        self.initial_focus = Some(crate::name::intern(&target));
+        self.focus_title = false;
+        self
+    }
+    /// Restore the default behavior of returning focus to the opener.
+    pub fn restore_focus(mut self) -> Self {
+        self.restore_focus = None;
+        self.restore_callback = None;
+        self
+    }
     /// Return focus to this mounted node instead of the opener, if possible.
     pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.restore_focus = Some(target); self }
     /// Choose where focus goes when this dialog closes.
@@ -274,7 +288,7 @@ impl<'b> Dialog<'b> {
     }
     /// Put initial focus on the dialog so assistive technology reads its title.
     /// A child that explicitly requests initial focus takes precedence.
-    pub fn focus_title(mut self) -> Self { self.focus_title = true; self }
+    pub fn focus_title(mut self) -> Self { self.focus_title = true; self.initial_focus = None; self }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
     /// Decide whether a click on the backdrop closes the dialog.
@@ -289,7 +303,7 @@ accessible!(Dialog, metadata);
 
 impl<'b> crate::rx::Component<'b> for Dialog<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Dialog { metadata, open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, id, style } = self;
+        let Dialog { metadata, open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, initial_focus, id, style } = self;
         let open = cx.place(open);
         use crate::components::CloseReason;
         // Every close goes through here, in the dialog's own scope.
@@ -347,6 +361,20 @@ impl<'b> crate::rx::Component<'b> for Dialog<'b> {
                 panel = panel.aria_described_by_ref(source);
             }
             panel = metadata.apply(panel);
+            // A sheet's header precedes its scrolling body in reading and Tab
+            // order. The close button stays at the end for ordinary dialogs.
+            let mut dismiss = close_button.then(|| {
+                let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
+                    .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
+                    .child(crate::rx::icon(crate::components::IconName::Close))
+                    .on(crate::rx::Click, move |cx, _| close(cx.nested(), CloseReason::CloseButton));
+                // Centered on the title's line (24 px tall, at the top of the
+                // padding box), near the corner.
+                close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).center_anchor(crate::style::Axes::Y).right(crate::style::px(-8.0))))
+            });
+            if sheet.is_some() {
+                if let Some(button) = dismiss.take() { panel = panel.child(button); }
+            }
             if let Some(content) = content {
                 // A sheet's body takes the height between header and
                 // footer, and scrolls what does not fit (a long menu
@@ -355,15 +383,7 @@ impl<'b> crate::rx::Component<'b> for Dialog<'b> {
                 panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1().scroll_y()) } else { panel.child(body) };
             }
             if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx, open))); }
-            if close_button {
-                let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
-                    .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
-                    .child(crate::rx::icon(crate::components::IconName::Close))
-                    .on(crate::rx::Click, move |cx, _| close(cx.nested(), CloseReason::CloseButton));
-                // Centered on the title's line (24 px tall, at the top of the
-                // padding box), near the corner.
-                panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).center_anchor(crate::style::Axes::Y).right(crate::style::px(-8.0)))));
-            }
+            if let Some(button) = dismiss { panel = panel.child(button); }
             panel.style.refine(style);
             panel.id = id;
             // The entrance, played backwards on the way out: a fade, and
@@ -414,6 +434,7 @@ impl<'b> crate::rx::Component<'b> for Dialog<'b> {
                     Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                 })));
             if let Some(target) = restore_focus { layer = layer.restore_focus_to(target.within()); }
+            layer.overlay_part().initial_focus = initial_focus;
             layer.overlay_part().restore_callback = restore_callback.clone();
             crate::rx::portal(layer)
         })
@@ -552,7 +573,8 @@ pub enum ToastPosition {
 pub fn toaster<'b>(toasts: &'b Toasts<'b>) { toaster_at(toasts, ToastPosition::BottomRight) }
 
 /// Where `toasts` show: at `position` in the window, newest nearest the
-/// window's edge, above dialogs.
+/// window's edge, above dialogs. Only queues with visible notifications
+/// participate in landmark navigation. Give concurrent queues distinct labels.
 #[crate::view]
 pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
@@ -565,7 +587,10 @@ pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     let mut root = div().part(crate::name::Part::Toaster).node_ref(toasts.region)
         .role(Role::Region).aria_label(toasts.label.clone()).focusable().tab_stop(|_| false)
         .aria_top_layer()
-        .z_order(100).gap_2().style_with(|cx, style| {
+        .z_order(100).gap_2().style_with(move |cx, style| {
+            // Keep the portal mounted for the next push, but don't expose
+            // an empty, focusable landmark alongside an active queue.
+            if toasts.is_empty(cx) { return style.hidden(); }
             crate::rx::env::track(cx, crate::rx::env::Env::Window);
             let available = (crate::graph::window_size().x - 32.0).max(0.0);
             style.w(crate::style::px(available.min(356.0)))
@@ -707,7 +732,9 @@ impl<'b> Sheet<'b> {
     }
     /// The window edge it slides in from (the right by default).
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
-    /// Return focus to a node instead of the opener.
+    /// Prefer a control inside the opening sheet by its ID.
+    pub fn initial_focus(self, target: impl crate::name::Names<crate::name::kind::Id>) -> Self { Sheet(self.0.initial_focus(target)) }
+    /// Return focus to this mounted node instead of the opener.
     pub fn restore_focus_to(self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { Sheet(self.0.restore_focus_to(target)) }
     /// Choose where focus goes when this sheet closes.
     pub fn restore_focus_with(self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self { Sheet(self.0.restore_focus_with(choose)) }

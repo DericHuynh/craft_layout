@@ -177,7 +177,7 @@ repaint, hover, click, Tab) don't regress.
     and each key appears once however often it changed.
   - The log is kept per collection once someone asks: one entry per slot.
     Nothing is registered, so a disposed reader leaves nothing behind.
-  - Test: `reactive/tests/keyed.rs` `changed_since_lists_each_changed_key_once`.
+  - Test: `reactive/planes/tests/deltas.rs` `a_projection_from_deltas_matches_one_from_scratch`.
 - Selections (`rx/lists.rs`): a sorted index (`Order`) is updated per
   changed pick, with no re-sort. `first(n)` takes `n` from the index.
 - Shared stores (`rx/shared.rs`):
@@ -519,3 +519,117 @@ rules (about 140 ms) are the rest of a mount. Even all of craft_flat at
 
 The targets are estimates from the inclusive costs above. Each phase records
 its actual numbers in this file.
+
+## Resizing retained views
+
+A change of placement can preserve both intrinsic measurements and paint.
+The layout engine still reports the element whose position changed. Ordinary
+alignment and overlay insets can reuse lengths. Contour-dependent alignment,
+content edits, and parent-relative dimensions still participate in the solve.
+On an unchanged tree, the scene walk can skip an unchanged branch even when
+the solve began at the root. A translation must preserve the device pixel
+grid to carry a whole subtree.
+
+The paint diff considers clipping separately from changes to the contents.
+For an axis-aligned, stationary, whole-pixel rectangular clip, only the
+symmetric difference of the two clips changes visibility. The segment diff
+still accounts for simultaneous content edits. On a renderer sensitive to
+antialiasing at cut edges, the inner edge of a shrinking clip participates
+in damage widening. Rounded and fractional changes keep the conservative
+region path. See [the compositor design](COMPOSITOR.md) for layer lifetime
+and scroll prefetch behavior.
+
+The browser host can opt into `craft_a11y_patch(reset)`. It shares retained
+state and reset semantics with `craft_a11y_update`. For nodes whose only
+change is their box, the optional `geometry` array contains successive
+groups of five numbers, `[id, x, y, width, height]`, in parent content
+coordinates. Semantic changes still send the full node. The browser applies
+the patches in the same frame and leaves unchanged DOM fields alone.
+Stable parent and sibling order lets Rust reuse the previous tree links.
+A structural change rebuilds those links. Rust still walks the semantic
+tree so that changes to focus, names and relationships are observable
+during a resize.
+
+The regression tests are in `flat/tests/placement.rs`,
+`ui/scene/tests/resize_scale.rs`, `ui/tests/retained_resize.rs`,
+`ui/tests/a11y_patch.rs` and `ui/gallery/a11y_patch_check.mjs`.
+
+## Checking browser startup and headless rendering
+
+The interactive gallery and demos require WebGPU. The browser host
+reports an attachment error on the page and stops. Test tools load
+`web/craft-headless.js` through a separate fixture. Selecting manual
+scheduling, changing a URL or running without a GPU cannot switch an
+interactive page to Canvas 2D.
+
+Build the gallery, install Playwright and pngjs, then run the following
+from `ui/gallery` with Chromium installed. `renderer_check.mjs` exercises
+the interactive entry point with controlled WebGPU bindings. The other
+commands run the headless Canvas 2D reference renderer.
+
+```sh
+node renderer_check.mjs
+node composite_check.mjs
+node canvas_worker_check.mjs
+node bench_canvas_worker.mjs www/craft_ui_gallery.js worker-results
+REVERSE=1 node bench_canvas_worker.mjs www/craft_ui_gallery.js worker-results-reversed
+```
+
+The benchmark exercises a real sidebar drag with the compositor enabled.
+It compares the main thread and a dedicated worker, each with the browser
+defaults and with `alpha: false, desynchronized: true, willReadFrequently: false`.
+Only the visible canvas gets the hints. Opaque output requires a view that
+paints its entire background. Check the returned context attributes and
+the browser's GPU status separately.
+
+The worker owns the transferred canvas, WASM state and retained surfaces.
+It calls the same `createCanvasRenderer` as the headless DOM fixture. Versioned image
+uploads become ImageBitmaps in the worker. The worker transfers only the
+accessibility patch back to the page. The benchmark waits for each reply
+so incremental frames remain ordered and input cannot build up in a queue.
+It drives pointer samples directly. The normal browser host still manages
+keyboard input, IME, focus, files and other browser integrations.
+
+The JSON records individual frames plus p50, p95 and p99 in milliseconds.
+`main` measures synchronous dispatch and patch application on the page.
+`service` measures the engine through drawing commands and patch creation.
+`elapsed` includes the round trip through the end of the DOM update.
+`interval` measures the time between input samples scheduled on animation
+frames. The measurements exclude screenshot comparisons. None measures
+when the pixels reached the display. Use browser tracing on the target
+hardware to assess compositor latency and actual presentation.
+
+## Draggable row mounts
+
+Run the native release benchmark from `ui` with
+`CRAFT_THREADS=1 cargo run --release --example bench_component_mount -- 9 --drag`.
+Each pair has the same document titles, keyed model, filter and text bindings.
+The only builder added to the draggable version is `.drag_data(...)`.
+Mount ends at `WebApp::measured` returning. The first frame column includes
+the mount and encoding the first frame. A separate run counts successful
+allocation requests through that frame, including reallocations at their new
+size. Window destruction is outside both measurements.
+
+These medians come from 16 alternating rounds on one pinned Linux CPU,
+with five warmups and nine samples per case per round (144 samples).
+The baseline created a separate mount for each draggable row. The new
+version shares a template, binds the gesture to the pressed row, and creates
+the preview when the drag starts.
+
+| List | Mount, µs | Through first frame, µs | Requests | Requested bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 32 plain | 229.6 → 214.4 | 296.0 → 279.7 | 1,576 → 1,576 | 452,623 → 452,103 |
+| 32 draggable | 364.4 → 232.2 | 448.5 → 285.1 | 2,829 → 1,594 | 686,693 → 453,959 |
+| 512 plain | 2,062.4 → 2,073.7 | 2,323.7 → 2,324.5 | 12,577 → 12,577 | 3,393,289 → 3,385,089 |
+| 512 draggable | 3,948.3 → 2,134.8 | 4,331.0 → 2,382.3 | 31,566 → 12,595 | 6,939,879 → 3,386,945 |
+| 10,000 virtualized, plain | 2,254.6 → 2,308.6 | 2,339.2 → 2,390.6 | 16,335 → 16,335 | 4,017,938 → 4,017,450 |
+| 10,000 virtualized, draggable | 2,389.8 → 2,298.2 | 2,485.9 → 2,389.9 | 17,492 → 16,347 | 4,193,266 → 4,018,354 |
+
+At 32 and 512 rows, enabling drag now adds 18 requests and 1,856 requested
+bytes per list. The virtualized list already limits mounting to a 20-row
+viewport plus overscan. Its setup still creates 10,000 model entries and
+filter results, and drag adds 12 requests and 904 bytes. Timing varied
+between runs, particularly in the tails. The small difference in virtualized
+mount times is inconclusive. These results measure startup costs only.
+Pointer capture, cancellation, source removal and slot reuse have separate
+interaction tests in `tests/template_rows.rs` and `tests/virtual_rows.rs`.

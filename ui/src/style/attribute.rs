@@ -16,7 +16,8 @@
 //! - `resolve` reads a value: it climbs to the nearest element whose value
 //!   is cached (or past the root) and folds `step` back down, caching every
 //!   value on the way. It returns `value(n)` exactly.
-//! - `edited` follows an edit of one element's inputs. Only values in that
+//! - `edited` is the reference update for tests and proofs. The live scene
+//!   propagates changes through its projection. Only values in the edited
 //!   element's subtree can change (`outside`). If its own value comes out
 //!   the same, none changes (`cutoff`), and the cache stays as it is;
 //!   otherwise the subtree's cached values are dropped.
@@ -270,6 +271,7 @@ pub trait Cache<K, V> {
     /// Cache `v` for `k`.
     fn put(&mut self, k: K, v: V);
     /// Drop `k`'s value.
+    #[cfg(test)]
     fn remove(&mut self, k: K);
 }
 
@@ -310,8 +312,10 @@ pub trait Inherit {
     /// The equation: the element's value from what its parent passes down.
     fn step_of(&self, passed: Self::Value, n: Self::Id) -> Self::Value;
     /// Whether two values are equal, as every reader of them reads them.
+    #[cfg(test)]
     fn same(&self, a: Self::Value, b: Self::Value) -> bool;
     /// Drop the cached values of `e`'s subtree, `e` included.
+    #[cfg(test)]
     fn forget_below<C: Cache<Self::Id, Self::Value>>(&self, cache: &mut C, e: Self::Id);
 }
 
@@ -453,6 +457,7 @@ where
 /// values that can have changed (`outside`). Returns whether values may
 /// have changed: `false` means none did. Without a cached value for `e`
 /// there is nothing to compare with, and it answers `true`.
+#[cfg(any(test, verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(changed =>
     requires sound(before@, old(cache).view()), differs_at(before@, *t, e),

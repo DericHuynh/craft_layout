@@ -138,12 +138,12 @@ impl<'b> PopupMenu<'b> {
     }
     /// An item named by its action's own words ([`NamedAction`](crate::rx::NamedAction)),
     /// running it and showing its shortcut.
-    pub fn action_of(self, action: impl crate::rx::NamedAction) -> Self { let label = action.label(); self.action_item(label, action) }
+    pub fn action_of(self, action: impl crate::rx::NamedAction) -> Self { self.entry(MenuItem::action(action)) }
     /// An item built with [`MenuItem`]: an icon, a shortcut hint, a name
     /// for assistive technology.
     pub fn entry(mut self, item: MenuItem<'b>) -> Self {
-        let MenuItem { label, on_click, disabled, icon, shortcut, name, destructive, close_on_select, href } = item;
-        self.entries.push(Entry::Item { label, on_click, disabled, checked: None, radio: false, action: None, extra: ItemExtra { icon, shortcut, name, destructive, close_on_select, href } });
+        let MenuItem { label, on_click, action, disabled, icon, shortcut, name, destructive, close_on_select, href } = item;
+        self.entries.push(Entry::Item { label, on_click, disabled, checked: None, radio: false, action: action.map(|id| (id, shortcut)), extra: ItemExtra { icon, shortcut, name, destructive, close_on_select, href } });
         self
     }
     /// A line between groups of items. One that would lead the menu,
@@ -233,6 +233,7 @@ struct ItemExtra<'b> {
 /// A menu item with more than a label, after the kit's `MenuItem`, for
 /// [`PopupMenu::entry`].
 pub struct MenuItem<'b> {
+    action: Option<crate::name::NameId>,
     label: crate::rx::Text,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     disabled: bool,
@@ -246,7 +247,15 @@ pub struct MenuItem<'b> {
 
 impl<'b> MenuItem<'b> {
     /// An item showing `label`.
-    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None, destructive: false, close_on_select: None, href: None } }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, action: None, disabled: false, icon: None, shortcut: None, name: None, destructive: false, close_on_select: None, href: None } }
+    /// Use the same metadata, availability and dispatch path as `Button::of`.
+    pub fn action(action: impl crate::rx::NamedAction) -> Self {
+        let mut item = Self::new(action.label());
+        item.icon = action.icon();
+        item.shortcut = crate::keymap::shortcut_for(action.clone());
+        item.action = Some(crate::name::intern(&action));
+        item
+    }
     /// Runs `f` when the item is chosen; the menu then closes.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
     /// Shows the item but makes it unclickable.
@@ -1203,7 +1212,10 @@ impl<'b> crate::rx::Component<'b> for MenuBar<'b> {
                 // This menu's open cell follows the bar's, both ways.
                 cx.effect(move |cx| cx[open] == Some(i), move |cx, on| { let cx = cx; if cx[shown] != on { cx[shown] = on; } });
                 cx.effect(move |cx| cx[shown], move |cx, on| { let cx = cx; if !on && cx[open] == Some(i) { cx[open] = None; } });
-                let trigger = div().role(Role::MenuItem).focusable().node_ref(anchor).look(&look).aria_haspopup(crate::a11y::Popup::Menu).aria_controls(panel_ref).expanded(move |cx| cx[open] == Some(i))
+                // A title owns its portal. Two panels can coexist while
+                // the previous one fades out during keyboard or hover navigation.
+                let trigger = div().part(crate::name::Part::Item(i as u32))
+                    .role(Role::MenuItem).focusable().node_ref(anchor).look(&look).aria_haspopup(crate::a11y::Popup::Menu).aria_controls(panel_ref).expanded(move |cx| cx[open] == Some(i))
                     .on(crate::rx::Click, move |cx, _| {
                         if !menu.can_open(cx) { return; }
                         let press = crate::events::current_press();

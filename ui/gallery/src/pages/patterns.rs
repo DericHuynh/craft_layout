@@ -1,6 +1,7 @@
-use crate::ui::rx::{caption, card, heading};
+use crate::ui::rx::{caption, card, card_title, heading};
 use alloc::vec;
 use craft_ui::{
+    components::IconName,
     prelude::*,
     rx,
     rx::components::{
@@ -89,13 +90,15 @@ pub fn page(cx: &mut rx::Ui) {
         .child(heading(M::Title, M::Intro))
         .child(
             card()
-                .child(Button::new(M::Start).on_click(move |cx| cx[open] = true))
+                .child(card_title(
+                    M::Range,
+                    Button::new(M::Start).icon(IconName::Play).primary().on_click(move |cx| cx[open] = true),
+                ).flex_wrap())
                 .child(
                     rx::div()
                         .node_ref(dates)
                         .bounds(date_bounds)
                         .gap_2()
-                        .child(rx::label(M::Range))
                         .child(
                             DatePicker::new(selection)
                                 .label(M::Range)
@@ -112,7 +115,7 @@ pub fn page(cx: &mut rx::Ui) {
                 ),
         )
         .child(
-            card().child(rx::label(M::Resources)).child(bottom_links(
+            card().child(card_title(M::Resources, rx::div())).child(bottom_links(
                 M::Resources,
                 0.0,
                 [

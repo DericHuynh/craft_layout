@@ -1,6 +1,7 @@
 //! Secure entry and inline editing using the same text field.
-use crate::ui::rx::{caption, card, heading};
+use crate::ui::rx::{caption, card, card_title, heading};
 use alloc::string::String;
+use craft_ui::components::IconName;
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::{Binding, Button, Editable, Field, TextInput, Tree, TreeItem};
@@ -64,6 +65,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         .revealed(move |cx| cx[visible]);
     let toggle = Button::new(M::Show)
         .id(Ids::Reveal)
+        .icon(IconName::Eye)
         .outline()
         .pressed(move |cx| cx[visible])
         .on_click(move |cx| cx[visible] = !cx[visible]);
@@ -89,7 +91,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         cx[files]
             .iter()
             .enumerate()
-            .map(|(id, name)| TreeItem::new(id, KitMessage::Formatted(name.clone())))
+            .map(|(id, name)| TreeItem::new(id, KitMessage::Formatted(name.clone())).icon_colored(IconName::File, colors().muted_foreground))
             .collect()
     })
     .label(M::Files);
@@ -130,28 +132,27 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
         .child(
-            card()
-                .child(Field::new(M::Password, password).description(M::Hint))
-                .child(toggle),
+            rx::row().flex_wrap().items_stretch().gap_5()
+                .child(card().flex_1().flex_basis(px(360.0)).min_w_0()
+                    .child(Field::new(M::Password, password).description(M::Hint))
+                    .child(rx::row().child(toggle)))
+                .child(card().flex_1().flex_basis(px(360.0)).min_w_0()
+                    .child(card_title(M::Name, rx::div()))
+                    .child(caption(rx::label(M::Instructions)))
+                    .child(editor)
+                    .child(caption(rx::div().role(Role::Text).live().child(rx::text(move |cx| {
+                        match cx[status] {
+                            Some(true) => Text::from(M::Saved),
+                            Some(false) => Text::from(M::Cancelled),
+                            None => Text::default(),
+                        }
+                    }))))),
         )
         .child(
             card()
-                .child(rx::div().font_semibold().child(rx::label(M::Name)))
-                .child(caption(rx::label(M::Instructions)))
-                .child(editor)
-                .child(rx::div().role(Role::Text).live().child(rx::text(move |cx| {
-                    match cx[status] {
-                        Some(true) => Text::from(M::Saved),
-                        Some(false) => Text::from(M::Cancelled),
-                        None => Text::default(),
-                    }
-                }))),
-        )
-        .child(
-            card()
-                .child(rx::label(M::Files))
+                .child(card_title(M::Files, rx::div()))
                 .child(tree)
-                .child(rx::label(M::Rename))
+                .child(caption(rx::label(M::Rename)).font_medium().pt_3().border_t_1().border_color(Sides::ALL, colors().border))
                 .child(rename),
         )
 }

@@ -584,6 +584,10 @@ impl<B: Brand> Cx<Shared, B> {
     fn pool_of(threads: usize) -> Option<&'static Pool> { (threads > 1).then(|| Pool::shared(threads)) }
 
     fn flush_with(&mut self, pool: Option<&Pool>, least: usize) {
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        self.reload_at_boundary();
+        #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+        self.auto_boundary();
         self.g.get_mut().sc.flushing += 1;
         self.receive();
         for rounds in 0.. {
@@ -595,6 +599,12 @@ impl<B: Brand> Cx<Shared, B> {
     }
 
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
+        // A parallel flush already polled before its first round. Standalone
+        // settling must also install queued patches before workers start.
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        if !effects { self.reload_at_boundary(); }
+        #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+        if !effects { self.auto_boundary(); }
         let mut level = Vec::new();
         let mut settled = Vec::new();
         // The last settle's round, its words all back to zero: kept, so a
@@ -815,6 +825,14 @@ impl<B: Brand> Cx<Shared, B> {
             // The readers of what changed; effects that changed, to deliver.
             for b in &d.blocks {
                 if self.gr().fams[b.fam as usize].kind == Kind::Effect {
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        let mut pending = b.tell;
+                        while pending != 0 {
+                            self.g.get_mut().diagnostics.changed(id(b.fam, b.block << 6 | pending.trailing_zeros()));
+                            pending &= pending - 1;
+                        }
+                    }
                     self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize][DELIVER] |= b.tell;
                     continue;
                 }
@@ -844,7 +862,10 @@ impl<B: Brand> Cx<Shared, B> {
         // block at a time.
         for d in &done {
             for b in &d.blocks {
-                let blk = &mut self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize];
+                let g = self.g.get_mut();
+                let fam = &mut g.fams[b.fam as usize];
+                let blk = &mut fam.marks.blocks[b.block as usize];
+                if g.has_async { blk[tasks::suspended(fam.kind)] &= !b.done; }
                 blk[DIRTY] &= !b.done;
                 blk[CHECK] &= !b.done;
                 blk[PRESENT] |= b.ran;

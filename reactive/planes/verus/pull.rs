@@ -161,6 +161,12 @@ fn refresh(marks: &mut Vec<u8>, srcs: &Vec<Vec<usize>>, changes: &Vec<bool>, x: 
         wf(final(marks)@, srcs@.map_values(|v: Vec<usize>| v@)), inv(final(marks)@, srcs@.map_values(|v: Vec<usize>| v@)),
         final(marks).len() == old(marks).len(),
         final(marks)[x as int] == clean(),
+        old(marks)[x as int] == clean() ==> final(marks)@ == old(marks)@,
+        // refresh_effect can clear CHECK directly for a single clean
+        // source. The full walk produces exactly the same vector.
+        old(marks)[x as int] == check() && srcs[x as int].len() == 1 &&
+            old(marks)[srcs[x as int][0] as int] == clean()
+            ==> final(marks)@ == old(marks)@.update(x as int, clean()),
         forall|z: int| 0 <= z < final(marks).len() && old(marks)[z] == clean() ==> final(marks)[z] == clean(),
         // A walk below `x` cleans nothing above it.
         forall|z: int| x < z < final(marks).len() && old(marks)[z] != clean() ==> final(marks)[z] != clean(),
@@ -174,9 +180,12 @@ fn refresh(marks: &mut Vec<u8>, srcs: &Vec<Vec<usize>>, changes: &Vec<bool>, x: 
     if marks[x] == 1 {
         // CHECK: its sources in order, each brought up to date, until one
         // that changed makes it DIRTY.
+        let ghost fast = n == 1 && m0[srcs[x as int][0] as int] == clean();
         let mut k = 0;
         while k < n && marks[x] == 1
             invariant
+                fast == (n == 1 && m0[srcs[x as int][0] as int] == clean()),
+                m0[x as int] == check(), fast ==> marks@ == m0,
                 s == srcs@.map_values(|v: Vec<usize>| v@), s[x as int] == srcs[x as int]@, n == srcs[x as int].len(),
                 x < marks.len(), marks.len() == m0.len(), changes.len() == m0.len(), k <= n,
                 wf(marks@, s), inv(marks@, s), marks[x as int] != clean(),
@@ -187,6 +196,7 @@ fn refresh(marks: &mut Vec<u8>, srcs: &Vec<Vec<usize>>, changes: &Vec<bool>, x: 
         {
             let src = srcs[x][k];
             assert(src < x);
+            assert(fast ==> marks[src as int] == clean());
             refresh(marks, srcs, changes, src);
             k += 1;
         }

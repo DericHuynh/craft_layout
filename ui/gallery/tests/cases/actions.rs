@@ -1517,13 +1517,13 @@ mod menu {
         use craft_ui::rx::{self, collection::Mode, components::PopupMenu};
         for (size, width, height) in SIZES {
             craft_ui::trace::section(0, size);
-            let mut app = Harness::rx(width, height, |cx| {
+            let mut app = Harness::rx(width, height, fixture_page(Story::Menu, |cx| {
                 let selected = cx.input([false; 3]);
                 let menu = ["Cat", "Dog", "Kangaroo"].into_iter().enumerate().fold(PopupMenu::new().selection_mode(Mode::Multiple), |menu, (index, label)| {
                     menu.check_item(Text::untranslated(label), move |cx| cx[selected][index], move |cx| cx[selected][index] = !cx[selected][index])
                 });
                 rx::column().child(menu).into()
-            });
+            }));
             let cat = Role::MenuItemCheckbox.labeled("Cat");
             let checked = |app: &Harness| app.accessibility().into_iter()
                 .find(|node| node.role == Role::MenuItemCheckbox && node.name == "Cat").unwrap().checked;
@@ -1633,8 +1633,10 @@ mod menu {
     fn opening_a_second_menu_dismisses_the_first() {
         play(Story::Menu, vec![
             s("click:#Arg::SecondMenu", "Show another menu"),
-            s("click:@File", "Open File").check(C::expanded("File", true)),
+            s("click:@File", "Open File").check(C::expanded("File", true))
+                .check(C::shows("#Ids::Control / Part::Content")).check(C::hides("#Ids::Beside / Part::Content")),
             s("click:@Filter by", "Open the other menu").check(C::expanded("File", false)).check(C::expanded("Filter by", true))
+                .check(C::shows("#Ids::Beside / Part::Content"))
                 .check(C::hides("@Rename")).check(C::aria("menuitem \"Only unread\"")),
         ]);
     }
@@ -1933,7 +1935,7 @@ mod menu_virtualized {
         for (size, width, height) in SIZES {
             craft_ui::trace::section(0, size);
             for tray in [false, true] {
-                let mut app = Harness::rx(width, height, move |_| {
+                let mut app = Harness::rx(width, height, fixture_page(Story::Menu, move |_| {
                     let menu = DropdownMenu::new().trigger(Button::new(Text::untranslated("Open actions")))
                         .menu(|menu| (1..=50).fold(menu.accessibility_label(Text::untranslated("Windowed actions")).virtualized(32.0, px(100.0)), |menu, index| {
                             menu.item(Text::data(format!("Action {index}")), |_| {})
@@ -1941,7 +1943,7 @@ mod menu_virtualized {
                     let menu = if tray { menu.tray() } else { menu.isolate_accessibility() };
                     rx::column().items_start().child(menu).child(rx::div().role(Role::Separator)
                         .aria_label(Text::untranslated("Outside the menu")).w_full().h(px(1.0))).into()
-                });
+                }));
                 assert!(app.exists(outside));
                 let open = if tray { "tap:@Open actions" } else { "click:@Open actions" };
                 app.play(&Script::new("Open the virtual menu", vec![s(open, "Open from the pointer")])).unwrap();

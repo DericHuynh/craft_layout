@@ -10,8 +10,9 @@ directory.
 | [`ui/ide/`](ui/ide/README.md) | `craft-ide` | Native editor, project search, Git, terminal, Rust tools and optional VS Code extension host. |
 | [`ui/scene/`](ui/scene/README.md) | `craft_scene` | craft_ui's element tree, inherited styles and layout as stages over an element space. |
 | [`flat/`](flat/) | `craft_flat` | The layout engine: layout stored as topology, per-kind declarations and sparse solved sizes, solved incrementally and over threads. Stacks, wraps, grids, text, shapes and layout transforms ([`GEOMETRY.md`](GEOMETRY.md)). Its declarations as a host states them are `craft_flat::declare`. |
-| [`flat/planes/`](flat/planes/) | `craft_flat_planes` | craft_flat hosted in the reactive graph as a structural family. |
-| [`reactive/`](reactive/) | `craft_reactive`, `craft_planes` | Fine-grained reactivity: cells, rules, keyed families, effects ([`reactive/FAMILIES.md`](reactive/FAMILIES.md)). |
+| [`reactive/planes/`](reactive/planes/) | `craft_planes` | Cells, keyed families, effects, async tasks and incremental collections. See the [engine guide](reactive/planes/README.md). |
+| [`reactive/macros/`](reactive/macros/) | `craft_macros` | Model derives, scoped views, messages and component macros. |
+| [`reactive/check/`](reactive/check/) | `cargo-craft` | Cargo diagnostics for Craft projects. |
 | [`space/`](space/) | `craft_space` | An element space: dense slots with generations, a tree's links and depths, and logs of what changed. |
 
 The toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).

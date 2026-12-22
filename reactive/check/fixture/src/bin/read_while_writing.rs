@@ -1,4 +1,4 @@
-use craft_reactive::{Model, root};
+use craft_planes::{Model, root};
 #[derive(Clone, PartialEq, Model)]
 pub struct Settings { pub enabled: bool, pub volume: f32 }
 fn main() { root(|cx| {

@@ -53,7 +53,6 @@ use super::lists::{Order, Splice};
 use super::regions::{Presence, RowFn};
 use crate::paint::Bounds;
 use crate::style::{Styled, px};
-use crate::virtual_window::UNIT;
 use alloc::collections::BTreeSet;
 use core::cell::Cell;
 use craft_planes::Measured;
@@ -62,6 +61,9 @@ use craft_planes::Measured;
 /// window's tree again from its measured rows (`Measured::rebuild`)
 /// instead of splicing the rows between what stayed.
 const BULK: usize = 16;
+
+/// Fixed-point units per pixel.
+const UNIT: i64 = 64;
 
 fn units(pixels: f32) -> i64 {
     let v = crate::math::round(pixels * UNIT as f32);
@@ -659,7 +661,7 @@ fn container<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, region: Vi
 /// The rows in the window are where they would be all mounted, below the
 /// first row the reader sees; the rest of the page moves as the rows'
 /// heights become known. Else every row is mounted (`delta_region`).
-pub(crate) fn follow<'b, K: Ord + Clone + 'static>(order: Box<dyn Order<'b, K> + 'b>, row: RowFn<'b, K>, rekey: &'b dyn super::template::Rekey<'b, K>, presence: Option<crate::motion::Motion>) -> View<'b> {
+pub(super) fn follow<'b, K: Ord + Clone + 'static>(order: Box<dyn Order<'b, K> + 'b>, row: RowFn<'b, K>, rekey: &'b dyn super::template::Rekey<'b, K>, presence: Option<crate::motion::Motion>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let on = presence.is_none() && super::holes::shown_from().is_some_and(|from| order.len(cx) >= from) && stacks(parent);
         if !on {
@@ -919,4 +921,37 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
         let next = (self.window.read(cx, |t| t.total()) - height).max(0);
         if next != at { cx[self.window.offset].1 = pixels(next); }
     }
+}
+
+#[test]
+fn measured_windows_and_anchor_restores_match_the_verified_flat_model() {
+    use crate::virtual_window::{anchored_offset, window};
+    let _app = crate::app::Harness::rx(200., 100., |cx| {
+        let list = Window::new(cx, 1.);
+        let tops = [0, 3, 3, 8, 10, 11];
+        let heights = tops.windows(2).enumerate().map(|(i, pair)| (i, i, pair[1] - pair[0]));
+        list.tree.borrow_mut().rebuild(tops.len() - 1, heights);
+        for at in -3..14 {
+            for height in 0..8 {
+                let extra = height / 2;
+                assert_eq!(
+                    list.tree.borrow().meeting(at - extra, at + height + extra),
+                    window(&tops, at, height, extra)
+                );
+            }
+        }
+
+        // Move the anchor one row down. Check both the measured-key and
+        // estimated-place restore paths, including clamping at the end.
+        let old = [0, 2, 4, 15];
+        let max = list.tree.borrow().total() - list.view(cx).1;
+        for offset in 0..=15 {
+            for hold in [Hold::Row(3, old[2], offset), Hold::Place(3, old[2], offset)] {
+                cx[list.offset].1 = pixels(offset);
+                list.restore(cx, hold);
+                assert_eq!(units(cx[list.offset].1), anchored_offset(&old, &tops, 2, 3, offset, max));
+            }
+        }
+        super::div().into()
+    });
 }

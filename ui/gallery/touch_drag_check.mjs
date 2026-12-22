@@ -1,19 +1,19 @@
 // Check the canvas route for WebKit's assistive touch drag passthrough.
 // Run with `node touch_drag_check.mjs` (Playwright and Chromium installed).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { openHeadlessPage } from './headless_fixture.mjs';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const source = readFileSync(new URL('../web/craft-canvas.js', import.meta.url));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><canvas tabindex="0"></canvas>');
-  const result = await page.evaluate(async (url) => {
+  await openHeadlessPage(page, '<meta name="viewport" content="width=device-width, initial-scale=1"><canvas tabindex="0"></canvas>');
+  const result = await page.evaluate(async () => {
     Object.defineProperty(navigator, 'platform', { get: () => 'iPhone' });
     Object.defineProperty(navigator, 'userAgent', { get: () => 'AppleWebKit' });
-    const { run } = await import(url);
+    const { run } = await import('./craft-canvas.js');
+    const { createCanvasRenderer } = await import('./craft-headless.js');
     const canvas = document.querySelector('canvas');
     const input = [];
     const noop = () => {};
@@ -23,7 +23,7 @@ try {
       craft_pref: (kind, on) => { if (kind === 8) input.push(['pref', on]); },
       craft_touch: (phase) => input.push(['touch', phase]),
       craft_assistive_touch: (phase) => input.push(['assistive', phase]),
-    }, { manual: true });
+    }, { headless: createCanvasRenderer, manual: true });
     const touch = (type, size) => {
       canvas.dispatchEvent(new PointerEvent(type, {
         pointerId: 1, pointerType: 'touch', isPrimary: true,
@@ -60,7 +60,7 @@ try {
     touch('pointercancel', 0.33);
     const canceled = native();
     return { input, regularDraggable, regularHoldCanceled, regular, ready, assistiveHoldCanceled, assistive, repeat, restored, canceled, afterCancel: canvas.draggable };
-  }, `data:text/javascript;base64,${source.toString('base64')}`);
+  });
   assert.deepEqual(result, {
     input: [
       ['pref', 1],

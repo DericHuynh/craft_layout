@@ -10,7 +10,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Ids { Root, Log, Bar, Label }
+enum Ids { Root, Log, Label }
 impl Names<kind::Id> for Ids {}
 
 fn nodes(app: &Harness, role: Role) -> Vec<A11yNode> { app.accessibility().into_iter().filter(|n| n.role == role).collect() }

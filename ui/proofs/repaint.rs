@@ -69,16 +69,19 @@
 //! changes no value outside that element's subtree (`outside`) and none at
 //! all when that element's value is unchanged (`cutoff`).
 //!
-//! `../src/damage.rs` is checked in place: its rectangle tests, the damage
-//! set and rectangle subtraction compute what these theorems assume.
+//! `../src/damage.rs` and `../src/damage/partition.rs` are checked in place:
+//! the rectangle tests, damage set and subtraction, and the actual cuts
+//! used for pixel moves, clip changes and compositing. The latter partition
+//! every requested pixel exactly once. `partitioned_composite` derives the
+//! effect of the issued passes even for a non-idempotent pixel operation.
 //!
 //! Every executable function of `damage.rs`, `prune.rs` and `plan.rs` is
 //! also `no_unwind`: under the allocation premise carried by
 //! `../src/memory.rs`'s `VecMemory` contracts (checked natively by
 //! `memory_native.py`), they cannot panic or unwind.
-//! `../src/prune.rs` is too: the child index frames search keeps every
-//! child whose extent meets the damage's rows in its window, so pruning
-//! with it loses nothing `pruned_selection` keeps.
+//! The flat child index in `../src/prune.rs` keeps every child whose
+//! extent meets the damage's rows. Native tests compare the incremental
+//! index in `graph/frame/index.rs` with that verified reference.
 //!
 //! - `../src/walk.rs`: the frame's three tree walks (emitting passes,
 //!   finding covers, collecting shapes to widen around) are `Walk`
@@ -118,7 +121,7 @@
 //!   repainted only where it shows. `sleep_then_wake_is_full_repaint`: a
 //!   layer's tiles kept through sleep, with the damage it gathered
 //!   meanwhile repainted, are a fresh raster (the pipeline takes a woken
-//!   layer's tiles as a premise; it does not chain this lemma).
+//!   layer's undamaged, previously held pixels as a premise).
 //!   `composite_is_flat_at`: opaque scroll layers, their tiles at a
 //!   whole-pixel offset, composited over the canvas show the flat frame at
 //!   a pixel whose stacks correspond (`composite_ok`).
@@ -137,7 +140,7 @@
 //!   chains `lemma_from_scratch` (settled values are from scratch),
 //!   `scratch_by_inputs` (they depend on the inputs alone), `pruning_is_exact`
 //!   and `hit_same` (the pruned hit test), `layer_change_repaint`,
-//!   `incremental_repaint_is_full_repaint` per layer and
+//!   `held_pixel` per retained tile (including fresh tiles from `retile`) and
 //!   `incremental_composite`, frame to frame. Its stage premises (`run_ok`)
 //!   and what stands behind each:
 //!   - every settle keeps craft_planes' invariants and leaves every slot
@@ -163,11 +166,11 @@
 //!   paints), that every extent `covers` (`walk::covers`), and that the
 //!   encoded frame is grammatical (`wire::validate`); `tests/repaint.rs`
 //!   runs scripted, random and demo edits under it.
-//! - `web/craft-canvas.js` decodes the grammar: it throws on any frame
+//! - `web/craft-headless.js` decodes the grammar: it throws on any frame
 //!   `frame_ok` rejects and reads every other command for command as
 //!   `wire::commands` does. `tests/wire.mjs` checks this on frames Rust
 //!   wrote and corrupted copies of them.
-//! - The canvas renderer paints each unit within its footprint, as `render`
+//! - Each renderer paints each unit within its footprint, as `render`
 //!   does, paints exactly the claimed color in its opaque interior
 //!   (`honest`), and draws the same inside a clip to one pixel-aligned
 //!   damage rectangle as without it.
@@ -185,7 +188,7 @@
 //!   its alpha, which changes a pixel only as a function of what lies
 //!   below it and inside the members' footprints. The grammar (`wire`) is
 //!   verified with layers; their placement is tested
-//!   (`tests/motion.rs`, `a_fading_dialog_is_one_layer`). `wasm-demo/www/pixels.html` compares
+//!   (`tests/motion.rs`, `a_fading_dialog_is_one_layer`). `wasm-demo/headless/pixels.html` compares
 //!   incremental frames with a forced full repaint in Chromium, pixel for
 //!   pixel.
 //!
@@ -201,6 +204,7 @@ pub mod memory;
 #[path = "../src/damage.rs"]
 pub mod damage;
 use damage::*;
+pub use damage::covered;
 
 #[path = "../src/prune.rs"]
 pub mod prune;
@@ -390,8 +394,8 @@ proof fn passes_pixel(apply: Apply, prev: spec_fn(int, int) -> int, old: Seq<Op>
         all_honest(apply, old),
         all_honest(apply, new),
         forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
-        prev(x, y) == render(apply, old, bg, x, y),
-        !damaged(passes, x, y) ==> stack(old, x, y) == stack(new, x, y),
+        !damaged(passes, x, y) ==> prev(x, y) == render(apply, old, bg, x, y)
+            && stack(old, x, y) == stack(new, x, y),
         forall|i: int| 0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(new, x, y),
     ensures repainted(apply, prev, passes, bg, x, y) == render(apply, new, bg, x, y),
     decreases passes.len(),
@@ -1147,6 +1151,12 @@ proof fn sides_of_singles(s: Seq<Op>)
     }
 }
 
+/// Give the middle a name so the index triggers on the assembled diff
+/// remain valid SMT patterns (a conditional cannot appear in a trigger).
+pub open spec fn middle_entries(a: Seq<Op>, b: Seq<Op>) -> Seq<Entry> {
+    if a.len() == b.len() { paired_entries(a, b) } else { old_only(a) + new_only(b) }
+}
+
 /// craft_ui's diff of one element: segments `p + a + q` and `p + b + q` (a
 /// common prefix `p` and suffix `q`), the middles paired in order when as
 /// long, unpaired otherwise. It describes exactly the two segments, and
@@ -1154,7 +1164,7 @@ proof fn sides_of_singles(s: Seq<Op>)
 /// need damage, a cover, or the pair rule.
 pub proof fn prefix_suffix_diff(p: Seq<Op>, a: Seq<Op>, b: Seq<Op>, q: Seq<Op>)
     ensures ({
-        let middle = if a.len() == b.len() { paired_entries(a, b) } else { old_only(a) + new_only(b) };
+        let middle = middle_entries(a, b);
         let e = same_entries(p) + middle + same_entries(q);
         &&& olds(e) == p + a + q
         &&& news(e) == p + b + q
@@ -1162,7 +1172,7 @@ pub proof fn prefix_suffix_diff(p: Seq<Op>, a: Seq<Op>, b: Seq<Op>, q: Seq<Op>)
         &&& forall|i: int| e.len() - q.len() <= i < e.len() ==> matched(#[trigger] e[i])
     }),
 {
-    let middle = if a.len() == b.len() { paired_entries(a, b) } else { old_only(a) + new_only(b) };
+    let middle = middle_entries(a, b);
     sides_of_singles(p);
     sides_of_singles(q);
     sides_of_singles(a);
@@ -1445,7 +1455,8 @@ pub proof fn sleep_then_wake_is_full_repaint(
         assert forall|t: int, r: int| 0 <= t < last && 0 <= r < gathered[t].len() implies !#[trigger] contains(gathered[t][r], x, y) by {
             if contains(gathered[t][r], x, y) { assert(gathered_at(gathered, x, y)); }
         }
-        assert forall|t: int| 0 <= t < gathered.len() implies (stack(#[trigger] frames[t], x, y) != stack(frames[t + 1], x, y) ==> exists|r: int| 0 <= r < gathered[t].len() && #[trigger] contains(gathered[t][r], x, y)) by {}
+        assert forall|t: int| 0 <= t < gathered.len() && stack(#[trigger] frames[t], x, y) != stack(frames[t + 1], x, y)
+            implies exists|r: int| 0 <= r < gathered[t].len() && #[trigger] contains(gathered[t][r], x, y) by {}
         unchanged_through(frames, gathered, 0, last, x, y);
     }
     assert(frames.last() == frames[last]);
@@ -1466,8 +1477,8 @@ proof fn stack_over_clear(c: int, ops: Seq<Op>, x: int, y: int)
     }
 }
 
-/// An opaque scroll layer as composited: where it shows (its scrollport,
-/// `LayerFrame::clip`), its units in paint order in its own space, the
+/// An opaque scroll layer as composited: where it shows (its scrollport
+/// clipped to the canvas and layer bounds), its units in paint order, the
 /// color its tiles clear to (`LayerFrame::clear`), where its space's origin
 /// lies on the canvas (`LayerFrame::offset`, whole device pixels), and its
 /// tiles' pixels, in its own space.
@@ -1505,6 +1516,7 @@ pub open spec fn top(layers: Seq<Shown>, x: int, y: int) -> int
 proof fn composite_at_top(apply: Apply, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, x: int, y: int)
     ensures
         -1 <= top(layers, x, y) < layers.len(),
+        top(layers, x, y) >= 0 ==> contains(layers[top(layers, x, y)].port, x, y),
         top(layers, x, y) == -1 ==> composite(apply, canvas, layers, x, y) == canvas(x, y),
         top(layers, x, y) >= 0 ==> composite(apply, canvas, layers, x, y)
             == (layers[top(layers, x, y)].tiles)(x - layers[top(layers, x, y)].dx, y - layers[top(layers, x, y)].dy),
@@ -1523,9 +1535,14 @@ pub open spec fn layer_stack(l: Shown, x: int, y: int) -> Stack {
     stack_from(Stack { base: Some(l.clear), over: Seq::empty() }, l.ops, x - l.dx, y - l.dy)
 }
 
-/// Each layer's tiles show its units over its clear color.
+/// Only pixels sampled inside the layer's visible port must show its
+/// units. Evicted tiles have no contents to reason about.
 pub open spec fn tiles_true(apply: Apply, layers: Seq<Shown>) -> bool {
-    forall|i: int, u: int, v: int| 0 <= i < layers.len() ==> #[trigger] (layers[i].tiles)(u, v) == render(apply, layers[i].ops, layers[i].clear, u, v)
+    forall|i: int, x: int, y: int| 0 <= i < layers.len() && #[trigger] contains(layers[i].port, x, y) ==> {
+        let l = layers[i];
+        let (u, v) = (x - l.dx, y - l.dy);
+        (l.tiles)(u, v) == render(apply, l.ops, l.clear, u, v)
+    }
 }
 
 /// What `check_composite` checks at a pixel: under no layer the flat frame
@@ -1560,6 +1577,7 @@ pub proof fn composite_is_flat_at(apply: Apply, flat: Seq<Op>, root: Seq<Op>, ca
         let l = layers[t];
         let (u, v) = (x - l.dx, y - l.dy);
         assert(all_honest(apply, l.ops));
+        assert(contains(layers[t].port, x, y));
         assert((l.tiles)(u, v) == render(apply, l.ops, l.clear, u, v));
         render_is_shown(apply, l.ops, l.clear, u, v);
         stack_over_clear(l.clear, l.ops, u, v);
@@ -1571,9 +1589,42 @@ pub proof fn composite_is_flat_at(apply: Apply, flat: Seq<Op>, root: Seq<Op>, ca
     }
 }
 
-/// Rectangles holding a pixel.
-pub open spec fn covered(rects: Seq<IRect>, x: int, y: int) -> bool {
-    exists|r: int| 0 <= r < rects.len() && #[trigger] contains(rects[r], x, y)
+/// Apply a pixel operation once for every submitted rectangle containing
+/// the pixel. The operation may depend on the destination color (e.g.
+/// source-over blending). No idempotence assumption.
+pub open spec fn submit(rects: Seq<IRect>, x: int, y: int, before: int, op: spec_fn(int) -> int) -> int
+    decreases rects.len(),
+{
+    if rects.len() == 0 {
+        before
+    } else {
+        let prior = submit(rects.drop_last(), x, y, before, op);
+        if contains(rects.last(), x, y) { op(prior) } else { prior }
+    }
+}
+
+proof fn submit_once(rects: Seq<IRect>, x: int, y: int, before: int, op: spec_fn(int) -> int)
+    requires partition::visits(rects, x, y) <= 1,
+    ensures submit(rects, x, y, before, op) ==
+        if partition::visits(rects, x, y) == 1 { op(before) } else { before },
+    decreases rects.len(),
+{
+    if rects.len() > 0 {
+        submit_once(rects.drop_last(), x, y, before, op);
+    }
+}
+
+/// From the postcondition of the executable `disjoint`: submitting each
+/// rectangle in turn has the effect of applying `op` once to the requested
+/// union. Neither missed pixels nor a double blend on overlapping requests.
+pub proof fn partitioned_composite(
+    requests: Seq<IRect>, rects: Seq<IRect>, x: int, y: int, before: int, op: spec_fn(int) -> int,
+)
+    requires partition::partitions(requests, rects),
+    ensures submit(rects, x, y, before, op) ==
+        if covered(requests, x, y) { op(before) } else { before },
+{
+    submit_once(rects, x, y, before, op);
 }
 
 /// The screen composited anew only within `rects` (`Frame::composite`),

@@ -18,6 +18,7 @@ crate::local::app_local! {
     pub(super) static FLASH_UPDATES: core::cell::Cell<bool> = core::cell::Cell::new(false);
     pub(super) static FLASH_TURNED_ON: core::cell::Cell<bool> = core::cell::Cell::new(false);
     pub(super) static UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
+    #[cfg(feature = "std")]
     pub(super) static LAST_UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
 }
 
@@ -92,11 +93,13 @@ pub fn take_updates() -> Vec<Update> {
 
 pub(crate) fn record_updates(updates: Vec<Update>) {
     UPDATES.with(|u| u.borrow_mut().extend(updates.iter().copied()));
+    #[cfg(feature = "std")]
     LAST_UPDATES.with(|u| *u.borrow_mut() = updates);
 }
 
 /// The updates the last frame recorded, left for `take_updates` (the
 /// frame checker's flash premise, `frame::check_flashes`).
+#[cfg(feature = "std")]
 pub(crate) fn take_last_updates() -> Vec<Update> {
     LAST_UPDATES.with(|u| core::mem::take(&mut *u.borrow_mut()))
 }
@@ -118,9 +121,9 @@ pub(super) fn pixel_moves_by_default() -> bool {
 /// device pixels over one solid color are copied on the canvas, not
 /// repainted (`proofs/repaint.rs`, `moved_repaint_is_full_repaint`). For a
 /// renderer that applies the moves before the passes and draws whole-pixel
-/// shifts exactly (`craft_ui_gpu`); not the 2D canvas, whose wire
-/// (`WebApp::frame`) carries no moves. Off by default, and while
-/// compositing.
+/// shifts exactly (`craft_ui_gpu`). The headless Canvas 2D wire
+/// (`WebApp::frame`) carries shifts only. Pixel moves are off by default
+/// and while compositing.
 pub fn set_pixel_moves(on: bool) {
     PIXEL_MOVES.with(|cell| cell.set(on));
     with(|graph| {

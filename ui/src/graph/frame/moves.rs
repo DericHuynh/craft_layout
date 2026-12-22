@@ -13,7 +13,46 @@
 
 use super::*;
 
+/// An ordinary rectangular clip with whole-pixel edges has no partially
+/// covered pixels. Fractional or rounded clips still use the region path.
+fn square_clip((b, radius): (Bounds, [f32; 4]), scale: f32) -> Option<IRect> {
+    if radius != [0.; 4] { return None; }
+    let edges = [b.x, b.y, b.right(), b.bottom()].map(|v| v * scale);
+    if edges.iter().any(|v| !v.is_finite() || *v != crate::math::round(*v)) { return None; }
+    Some(px_bounds(&b, 0., scale, 0))
+}
+
 impl Graph<'_> {
+    /// Handle a resize without moving the clip's children. Their own
+    /// changes are diffed independently, even in the exposed strip.
+    fn damage_clip_change(&mut self, el: El) -> bool {
+        let Some(data) = self.data(el) else { return false };
+        if data.scroll().is_some() || data.stale || data.effect_root || !self.compositor.dormant.is_empty()
+            || data.queued & (dirty::REGION | dirty::FORCE) != 0 || !Graph::visible(data) {
+            return false;
+        }
+        let Some(old) = data.segment.clip else { return false };
+        let Some(bounds) = layout_bounds(&self.tree, el) else { return false };
+        let new = clip_box(&bounds, data);
+        if old == new { return true; }
+        let (Some(old), Some(new)) = (square_clip(old, self.scale), square_clip(new, self.scale)) else { return false };
+        let (_, place, layer) = self.context_at(el);
+        if place.matrix.is_some() { return false; }
+        let own = entered(data, &place);
+        let (old, new) = (own.device(old), own.device(new));
+        for rect in damage::partition::clip_changes::<crate::memory::Heap>(old, new) {
+            // When shrinking, a strip outside the new clip would miss
+            // the shapes the clip now cuts. Include their inner edge so
+            // the normal widening walk can replay them in full.
+            let rect = if self.clips_cut { damage::intersection(&grown(&rect, 1), &damage::union(&old, &new)) } else { rect };
+            self.add_layer_damage(layer, rect);
+        }
+        // A descendant was not necessarily opaque at the old clip edge.
+        let frame = (self.frame + 1) as u32;
+        if let Some(data) = self.data_mut(el) { data.moved = frame; }
+        true
+    }
+
     /// Nodes the layout moved: their segments are stale, and a clip that
     /// moved moves what its children show.
     ///
@@ -32,7 +71,8 @@ impl Graph<'_> {
         // row carried twice (a scene shift counts no change of a row; a
         // pass's carries stay while another takes the moves) moved twice,
         // and is not slid.
-        let once: Vec<bool> = if carried.len() < 16 { Vec::new() } else {
+        let can_slide = carried.len() >= 16 && self.compositor.layers.is_empty() && self.compositor.dormant.is_empty() && !self.full_repaint;
+        let once: Vec<bool> = if !can_slide { Vec::new() } else {
             let mut seen = vec![0u8; carried.iter().map(|(el, _)| el.slot_index() + 1).max().unwrap_or(0)];
             for (el, _) in &carried { seen[el.slot_index()] = seen[el.slot_index()].saturating_add(1); }
             carried.iter().map(|(el, _)| seen[el.slot_index()] == 1 && self.tree.carried_alone(*el)).collect()
@@ -68,14 +108,28 @@ impl Graph<'_> {
             // Its layout rectangle changed (`class::LAYOUT`); only a clip's
             // region holds what its children show.
             let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
-            let region = self.data(el).is_some_and(clips);
+            let Some(data) = self.data(el) else { continue };
             // Its corner moved (and its size changed, or it would have
             // carried): its descendants moved with it, each at its offset
             // from it as before, so none is queued, and their old pixels
             // are where it was. Its extent, as of the frame, goes
             // (`dirty::FORCE`), as a carry's does.
-            let corner = self.tree.first_child(el).is_some() && self.data(el).is_some_and(|data| data.painted != 0 && data.at() != offset_px(&self.tree, el));
-            let force = if corner { dirty::FORCE } else { 0 };
+            let children = self.tree.first_child(el).is_some();
+            let corner = children && data.painted != 0 && data.at() != offset_px(&self.tree, el);
+            // A leaf has no child paint to clip. A composited scroller's
+            // children paint into their own tiles, so resizing its clip
+            // alone need not damage the parent's entire scrollport. The
+            // segment diff still covers the scroller's own decorations.
+            // On demotion update_layers restores both footprints.
+            let clipping = children && clips(data);
+            let placed = framed() && !corner && data.painted != 0;
+            // A new box changes the pivot of the transform applied to
+            // descendants, including a fixed child whose layout did not
+            // move. Effect roots apply their transform in the compositor.
+            let transform = children && (rotates(data) || (!data.effect_root && data.style.transform.is_some()));
+            let force = if transform { dirty::FORCE | dirty::SUBTREE } else if corner { dirty::FORCE } else { 0 };
+            let region = clipping && !(placed && !transform
+                && (self.compositor.scroll_of(el).is_some() || self.damage_clip_change(el)));
             self.invalidate_with(el, (if region { flags } else { flags & !dirty::REGION }) | dirty::MOVED | force);
             // Gap rules follow the children.
             if let Some(parent) = self.parent(el)
@@ -95,23 +149,24 @@ impl Graph<'_> {
             let layered = self.compositor.layers.iter().chain(&self.compositor.dormant).any(|layer| layer.el == el || self.is_below(layer.el, el));
             if layered {
                 let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
+                // Carrying a framed scroller moves its clip on the canvas,
+                // but no descendant clip moves relative to its tiles.
+                // Independent changes still contribute their own flags.
+                let local = framed() && self.compositor.scroll_of(el).is_some();
                 let mut stack: Vec<El> = self.children(el).into_iter().collect();
                 while let Some(c) = stack.pop() {
-                    let region = self.data(c).is_some_and(clips);
+                    let region = !local && self.tree.first_child(c).is_some() && self.data(c).is_some_and(clips);
                     self.invalidate_with(c, (if region { flags } else { flags & !dirty::REGION }) | dirty::MOVED);
                     stack.extend(self.children(c));
                 }
                 continue;
             }
-            if let Some(parent) = self.parent(el)
-                && self.data(parent).is_some_and(|data| data.style.gap_rules.iter().any(Option::is_some))
-            {
-                let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
-                self.invalidate_with(parent, flags & !dirty::REGION);
-            }
             far = far.max(i64::from(dx.unsigned_abs().max(dy.unsigned_abs())));
-            // After its move is queued, keeping `MOVED`: only damage grows.
-            self.invalidate_with(el, dirty::FORCE | dirty::MOVED);
+            // The loop above already queued this row and checked its
+            // parent's gap rules. A moving corner already damaged its ink.
+            if !self.data(el).is_some_and(|data| data.queued & dirty::FORCE != 0) {
+                self.invalidate_with(el, dirty::FORCE | dirty::MOVED);
+            }
         }
         if far > 0 && !self.stale.is_empty() {
             self.scroll_epoch += 1;
@@ -446,7 +501,7 @@ impl Graph<'_> {
             self.add_layer_damage(None, all);
             return;
         };
-        for r in less(vec![all], &lands) {
+        for r in damage::partition::outside::<crate::memory::Heap>(all, &lands) {
             self.add_layer_damage(None, r);
         }
     }
@@ -479,7 +534,7 @@ impl Graph<'_> {
         let port = damage::intersection(&inner.interior, &self.viewport_px());
         let Some(lands) = self.move_pixels(el, &inner, port, by, &[]) else { return false };
         // Its clip region less what moved in: what comes into view.
-        for r in less(vec![inner.clip], &lands) {
+        for r in damage::partition::outside::<crate::memory::Heap>(inner.clip, &lands) {
             self.add_layer_damage(None, r);
         }
         true
@@ -522,7 +577,7 @@ impl Graph<'_> {
             return None;
         }
         let holes: Vec<IRect> = others.iter().flat_map(|&other| [other, shifted(other, by)]).collect();
-        let lands = less(vec![dst], &holes);
+        let lands = damage::partition::outside::<crate::memory::Heap>(dst, &holes);
         // Destinations stay disjoint, and few.
         const PIECES: usize = 8;
         if lands.is_empty() || lands.len() > PIECES || lands.iter().any(|d| self.moves.iter().any(|m| damage::intersects(&m.dst(), d))) {

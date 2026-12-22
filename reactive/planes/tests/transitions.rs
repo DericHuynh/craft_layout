@@ -1,5 +1,4 @@
-//! Holds (Solid 2.0's transitions), rule by rule: ported from
-//! craft_reactive's `tests/async_spec.rs` (rule ids from Solid's docs).
+//! Holds use rule IDs from Solid 2.0's transition documentation.
 //! A tick is a transaction. "Outside rules" is a read with `&mut Cx`. A
 //! resource read outside rules shows its committed answer (`shown`: `None`
 //! before the first); an effect over one with no answer waits.
@@ -472,9 +471,8 @@ fn a_held_input_reads_as_written_so_no_update_is_lost() {
 }
 
 /// D-23, RFC 05: `is_pending` is a probe: an effect showing a spinner runs
-/// again when the verdict changes and is not itself held. (As
-/// craft_reactive's: a probe runs again on any change of the probed cell; a
-/// derive in front keeps the verdict changes.)
+/// again when the verdict changes and is not itself held. Probes rerun
+/// on any change. A derive keeps only changes to the verdict.
 #[test]
 fn d23_is_pending_does_not_hold_its_reader() {
     let server = Server::default();
@@ -494,7 +492,7 @@ fn d23_is_pending_does_not_hold_its_reader() {
     });
 }
 
-/// Deviation (as craft_reactive's, from F-10): writes are visible within
+/// Deviation from F-10. Writes are visible within
 /// their own tick; holds start at its end, so a reader evaluated inside
 /// the tick keeps what it computed there, one first read after it is held.
 #[test]
@@ -604,4 +602,82 @@ fn a_cell_disposed_while_held_is_not_committed() {
         server.answer(cx, 202, "c2");
         assert_eq!(cx.latest(c).map(|s| s.as_str()), Some("c2"));
     });
+}
+
+/// Every labelled graph on four resources, every order of completion.
+/// Construct edges as real shared readers. Traverse them independently
+/// after each wake, checking both the visible and the held answers.
+#[test]
+fn holds_publish_exactly_the_finished_connected_components() {
+    const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+    for mask in 0..64 {
+        let mut adjacent = [0u8; 4];
+        for (k, (a, b)) in EDGES.into_iter().enumerate() {
+            if mask & (1 << k) != 0 {
+                adjacent[a] |= 1 << b;
+                adjacent[b] |= 1 << a;
+            }
+        }
+        let mut component = [0u8; 4];
+        for (i, visited) in component.iter_mut().enumerate() {
+            let mut stack = vec![i];
+            while let Some(j) = stack.pop() {
+                if *visited & (1 << j) == 0 {
+                    *visited |= 1 << j;
+                    stack.extend((0..4).filter(|&k| adjacent[j] & (1 << k) != 0));
+                }
+            }
+        }
+        let server = Server::default();
+        root(|cx| {
+            let versions: [_; 4] = std::array::from_fn(|_| cx.input(0u32));
+            let resources: [Resource<String>; 4] = std::array::from_fn(|i| {
+                let s = server.clone();
+                cx.resource(move |cx| 4 * cx[versions[i]] + i as u32, move |key| s.fetch(key))
+            });
+            cx.flush();
+            for i in 0..4 { server.answer(cx, i, "0"); }
+            let observations = Rc::new(RefCell::new(Vec::new()));
+            for (k, (a, b)) in EDGES.into_iter().enumerate() {
+                if mask & (1 << k) == 0 { continue; }
+                let (left, right) = (resources[a], resources[b]);
+                let seen = observations.clone();
+                cx.effect(move |cx| (cx[left].clone(), cx[right].clone()), move |_, pair| {
+                    assert_eq!(pair.0, pair.1, "torn edge {a}-{b} in {mask:06b}");
+                    seen.borrow_mut().push((a, b, pair.0));
+                });
+            }
+            cx.flush();
+            for round in 1..=24u32 {
+                observations.borrow_mut().clear();
+                cx.transaction(|cx| { for version in versions { cx[version] = round; } });
+                let mut remaining = vec![0, 1, 2, 3];
+                let mut rank = (round - 1) as usize;
+                let mut pending = 0b1111u8;
+                let (old, new) = ((round - 1).to_string(), round.to_string());
+                while !remaining.is_empty() {
+                    let idx = rank % remaining.len();
+                    rank /= remaining.len();
+                    let next = remaining.remove(idx);
+                    pending &= !(1 << next);
+                    server.answer(cx, 4 * round + next as u32, &new);
+                    for (i, resource) in resources.into_iter().enumerate() {
+                        let ready = component[i] & pending == 0;
+                        let expected = if ready { &new } else { &old };
+                        assert_eq!(shown(cx, resource).as_ref(), Some(expected),
+                            "edges {mask:06b}, order {round}, pending {pending:04b}, resource {i}");
+                        if pending & (1 << i) == 0 {
+                            assert_eq!(cx.latest(resource.cell()), Some(&new));
+                        }
+                    }
+                    for (k, (a, b)) in EDGES.into_iter().enumerate() {
+                        let expected = mask & (1 << k) != 0 && component[a] & pending == 0;
+                        let deliveries = observations.borrow().iter()
+                            .filter(|(i, j, v)| (*i, *j) == (a, b) && v == &new).count();
+                        assert_eq!(deliveries, usize::from(expected), "delivery {a}-{b}, edges {mask:06b}, round {round}, pending {pending:04b}, seen {:?}", observations.borrow());
+                    }
+                }
+            }
+        });
+    }
 }

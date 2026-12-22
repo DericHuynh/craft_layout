@@ -1,128 +1,100 @@
-//! craft_planes' holds (`src/tasks.rs`, `commit_ready`): the async cells
-//! of open holds (in flight, or holding an answer not committed) group by
-//! meeting downstreams (one derivation reads both), and a group commits its
-//! landed answers only when none of it is in flight.
-//!
-//! Proved, of a grouping by labels (each cell's label lowered to its
-//! neighbours' until nothing changes):
-//! - two cells whose downstreams meet get the same commit decision: answers
-//!   read together reveal together (an effect over both never sees a mix);
-//! - no cell commits while a cell of its group is in flight.
+//! Graph-level consequences of the exact contract of the shipped grouping loop.
+//! Compile the very same module as tasks::commit_ready uses.
+#![allow(unexpected_cfgs, dead_code)]
+#![feature(proc_macro_hygiene)]
+#![no_std]
+extern crate alloc;
+#[path = "../src/hold_groups.rs"]
+pub mod hold_groups;
+
+use hold_groups::*;
 use vstd::prelude::*;
 
 verus! {
 
-/// Cells `a` and `b` meet (a derivation reads both): the pairs given.
-pub open spec fn meets(pairs: Seq<(usize, usize)>, a: int, b: int) -> bool {
-    exists|k: int| 0 <= k < pairs.len() && ((pairs[k].0 == a && pairs[k].1 == b) || (pairs[k].0 == b && pairs[k].1 == a))
+/// An explicit witness, including the length-zero walk [a].
+pub open spec fn walk(pairs: Seq<(usize, usize)>, path: Seq<int>, a: int, b: int) -> bool {
+    &&& path.len() > 0
+    &&& path[0] == a && path.last() == b
+    &&& forall|i: int| 0 <= i < path.len() - 1 ==> meets(pairs, #[trigger] path[i], path[i+1])
 }
 
-/// Labels at rest: every meeting pair agrees.
-pub open spec fn settled(label: Seq<usize>, pairs: Seq<(usize, usize)>) -> bool {
-    forall|k: int| 0 <= k < pairs.len() ==> label[pairs[k].0 as int] == label[pairs[k].1 as int]
+pub open spec fn reachable(pairs: Seq<(usize, usize)>, a: int, b: int) -> bool {
+    exists|path: Seq<int>| walk(pairs, path, a, b)
 }
 
-/// A cell's group is busy: some cell with its label is in flight.
-pub open spec fn busy(label: Seq<usize>, flight: Seq<bool>, a: int) -> bool {
-    exists|f: int| 0 <= f < label.len() && flight[f] && label[f] == label[a]
-}
-
-/// The sum of the labels (each lowering takes it down).
-pub open spec fn weight(label: Seq<usize>) -> int
-    decreases label.len()
+proof fn extend(pairs: Seq<(usize, usize)>, a: int, b: int, c: int)
+    requires reachable(pairs, a, b), meets(pairs, b, c),
+    ensures reachable(pairs, a, c),
 {
-    if label.len() == 0 { 0 } else { weight(label.drop_last()) + label.last() as int }
-}
-
-proof fn lemma_weight_lower(label: Seq<usize>, i: int, v: usize)
-    requires 0 <= i < label.len(), v < label[i],
-    ensures weight(label.update(i, v)) < weight(label),
-    decreases label.len()
-{
-    let u = label.update(i, v);
-    if i == label.len() - 1 {
-        assert(u.drop_last() =~= label.drop_last());
-    } else {
-        lemma_weight_lower(label.drop_last(), i, v);
-        assert(u.drop_last() =~= label.drop_last().update(i, v));
+    let path = choose|path: Seq<int>| walk(pairs, path, a, b);
+    let next = path.push(c);
+    assert forall|i: int| 0 <= i < next.len() - 1 implies
+        meets(pairs, #[trigger] next[i], next[i+1]) by {
+        if i < path.len() - 1 { assert(meets(pairs, path[i], path[i+1])); }
     }
+    assert(walk(pairs, next, a, c));
 }
 
-proof fn lemma_weight_nonneg(label: Seq<usize>)
-    ensures weight(label) >= 0,
-    decreases label.len()
+proof fn stays_in_cut(pairs: Seq<(usize, usize)>, path: Seq<int>, a: int, b: int, side: ISet<int>)
+    requires walk(pairs, path, a, b), closed(pairs, side),
+    ensures side.contains(a) == side.contains(b),
+    decreases path.len(),
 {
-    if label.len() > 0 { lemma_weight_nonneg(label.drop_last()); }
-}
-
-/// Groups the cells (`n` of them) by the meeting pairs: each starts with
-/// its own label; a pair that disagrees lowers the higher to the lower.
-pub fn group(n: usize, pairs: &Vec<(usize, usize)>) -> (label: Vec<usize>)
-    requires forall|k: int| 0 <= k < pairs.len() ==> pairs[k].0 < n && pairs[k].1 < n,
-    ensures label.len() == n, settled(label@, pairs@),
-{
-    let mut label: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < n
-        invariant label.len() == i, i <= n,
-        decreases n - i
-    {
-        label.push(i);
-        i += 1;
-    }
-    let mut changed = true;
-    while changed
-        invariant
-            label.len() == n,
-            forall|k: int| 0 <= k < pairs.len() ==> pairs[k].0 < n && pairs[k].1 < n,
-            !changed ==> settled(label@, pairs@),
-        decreases weight(label@) + if changed { 1int } else { 0 }
-    {
-        changed = false;
-        let ghost start = weight(label@);
-        proof { lemma_weight_nonneg(label@); }
-        let mut k = 0;
-        while k < pairs.len()
-            invariant
-                label.len() == n, k <= pairs.len(),
-                forall|q: int| 0 <= q < pairs.len() ==> pairs[q].0 < n && pairs[q].1 < n,
-                !changed ==> weight(label@) == start,
-                changed ==> weight(label@) < start,
-                !changed ==> forall|q: int| 0 <= q < k ==> label[pairs[q].0 as int] == label[pairs[q].1 as int],
-            decreases pairs.len() - k
-        {
-            let (a, b) = pairs[k];
-            if label[a] < label[b] {
-                proof { lemma_weight_lower(label@, b as int, label[a as int]); }
-                let v = label[a];
-                label.set(b, v);
-                changed = true;
-            } else if label[b] < label[a] {
-                proof { lemma_weight_lower(label@, a as int, label[b as int]); }
-                let v = label[b];
-                label.set(a, v);
-                changed = true;
-            }
-            k += 1;
+    if path.len() > 1 {
+        let prefix = path.drop_last();
+        let x = prefix.last();
+        assert forall|i: int| 0 <= i < prefix.len() - 1 implies
+            meets(pairs, #[trigger] prefix[i], prefix[i+1]) by {
+            assert(meets(pairs, path[i], path[i+1]));
         }
-        proof { lemma_weight_nonneg(label@); }
+        stays_in_cut(pairs, prefix, a, x, side);
+        assert(meets(pairs, path[path.len() - 2], path[path.len() - 1]));
+        let k = choose|k: int| 0 <= k < pairs.len() &&
+            ((pairs[k].0 == x && pairs[k].1 == b) || (pairs[k].0 == b && pairs[k].1 == x));
+        assert(side.contains(pairs[k].0 as int) == side.contains(pairs[k].1 as int));
     }
-    label
 }
 
-/// Answers read together reveal together: meeting cells get the same
-/// decision; none commits while its group has a cell in flight.
-pub proof fn lemma_reveal_together(label: Seq<usize>, pairs: Seq<(usize, usize)>, flight: Seq<bool>, a: int, b: int)
-    requires
-        settled(label, pairs), flight.len() == label.len(),
-        0 <= a < label.len(), 0 <= b < label.len(), meets(pairs, a, b),
-    ensures
-        busy(label, flight, a) == busy(label, flight, b),
-        flight[a] ==> busy(label, flight, b),
+/// No bound on the number of hops. Neither edge direction nor pair
+/// order matters. This also handles isolated vertices and self-loops.
+pub proof fn cut_iff_walk(pairs: Seq<(usize, usize)>, a: int, b: int)
+    ensures connected(pairs, a, b) <==> reachable(pairs, a, b),
 {
-    let k = choose|k: int| 0 <= k < pairs.len() && ((pairs[k].0 == a && pairs[k].1 == b) || (pairs[k].0 == b && pairs[k].1 == a));
-    assert(label[a] == label[b]);
-    if flight[a] { assert(busy(label, flight, b)); }
+    if reachable(pairs, a, b) {
+        let path = choose|path: Seq<int>| walk(pairs, path, a, b);
+        assert forall|side: ISet<int>| #[trigger] closed(pairs, side) implies
+            side.contains(a) == side.contains(b) by {
+            stays_in_cut(pairs, path, a, b, side);
+        }
+    } else {
+        let side = ISet::new(|v: int| reachable(pairs, a, v));
+        assert forall|k: int| 0 <= k < pairs.len() implies
+            side.contains(#[trigger] pairs[k].0 as int) == side.contains(pairs[k].1 as int) by {
+            let (u, v) = (pairs[k].0 as int, pairs[k].1 as int);
+            if reachable(pairs, a, u) { extend(pairs, a, u, v); }
+            if reachable(pairs, a, v) { extend(pairs, a, v, u); }
+        }
+        assert(closed(pairs, side));
+        assert(walk(pairs, seq![a], a, a));
+        assert(side.contains(a) && !side.contains(b));
+    }
+}
+
+/// Finishing work can only release more answers on a fixed graph.
+/// Changing the in-flight status of *any* unreachable set has no effect.
+pub proof fn independent_progress(pairs: Seq<(usize, usize)>, before: Seq<bool>, after: Seq<bool>, i: int)
+    requires
+        before.len() == after.len(), 0 <= i < before.len(),
+        forall|j: int| 0 <= j < after.len() && #[trigger] reachable(pairs, i, j) && after[j] ==> before[j],
+    ensures !blocked(pairs, before, i) ==> !blocked(pairs, after, i),
+{
+    if blocked(pairs, after, i) {
+        let j = choose|j: int| 0 <= j < after.len() && after[j] && connected(pairs, i, j);
+        cut_iff_walk(pairs, i, j);
+        assert(before[j]);
+        assert(blocked(pairs, before, i));
+    }
 }
 
 } // verus!

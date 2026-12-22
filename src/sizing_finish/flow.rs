@@ -731,8 +731,8 @@ pub(crate) trait FlowShareModel: FinishModel {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FlowAccess: IntrinsicRows + block::Model<Self::Id> + FlowShareModel {
-    type MarkedScan<'a>: LineSource<Id = Self::Id, Metric = f32> where Self: 'a;
-    type FreshScan<'a>: LineSource<Id = Self::Id, Metric = f32> where Self: 'a;
+    type MarkedScan<'a>: Copy + LineSource<Id = Self::Id, Metric = f32> where Self: 'a;
+    type FreshScan<'a>: Copy + LineSource<Id = Self::Id, Metric = f32> where Self: 'a;
     type LineRecords<'a>: wrap_metrics::LineRecordAccess<Id = Self::Id> where Self: 'a;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(layout =>

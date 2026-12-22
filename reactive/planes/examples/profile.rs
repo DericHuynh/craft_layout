@@ -1,4 +1,4 @@
-//! One workload of the prototype, for callgrind: `PROFILE=scalar|diamond|chain|insert`.
+//! Profile a Craft graph workload with callgrind using `PROFILE=scalar|diamond|chain|insert`.
 use std::hint::black_box;
 fn main() {
     let which = std::env::var("PROFILE").unwrap_or_default();

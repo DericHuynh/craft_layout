@@ -42,7 +42,7 @@ fn an_empty_list_shows_its_empty_state() {
 
 #[test]
 fn pairs_key_rows_by_the_pairs_key() {
-    let app = Harness::rx(300.0, 300.0, |_| for_each(|_| [(10u32, "a"), (20, "b")]).pairs().row(|Row { cx, item, .. }| {
+    let app = Harness::rx(300.0, 300.0, |_| for_each(|_| [(10u32, "a"), (20, "b")]).pairs().row(|Row { item, .. }| {
         text(move |cx| Text::data(format!("value {}", cx[item]))).into()
     }));
     assert_eq!(app.texts(), ["value a", "value b"]);

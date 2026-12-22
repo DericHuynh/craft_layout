@@ -350,10 +350,9 @@ impl Graph<'_> {
         if *data.sets_text != sets_text {
             change = change.and(data.sets_text.set(sets_text));
         }
-        // Its inherited attributes follow the edit of its inputs (before
-        // `note`, which may lower it): kept if its own value is unchanged,
-        // else resolved again in its subtree (`style::attribute::edited`).
-        // The scene resolves it from its style (`scene::Resolved`).
+        // Publish the new inputs before `note`, which may lower the element.
+        // The scene propagates inherited styles until its resolved value
+        // stops changing (`scene::Resolved`).
         self.tree.own_changed(el);
         self.layout_dirty = true;
         if screen_sized && !self.overlays.screen_sized.contains(&el) {

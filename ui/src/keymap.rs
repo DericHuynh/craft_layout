@@ -33,8 +33,28 @@ use crate::name::{Name, NameId, intern};
 use core::cell::RefCell;
 use crate::open_enum;
 
+/// Derive the command's accessible label, optional icon and default shortcut.
+///
+/// ```
+/// use craft_ui::{components::IconName, prelude::*};
+/// #[messages]
+/// enum Msg { #[text("Rename")] Rename }
+///
+/// #[derive(Clone, PartialEq, Eq, Hash, Debug, Action)]
+/// enum Edit {
+///     #[action(label = Msg::Rename, icon = IconName::Pencil, shortcut = "f2")]
+///     Rename,
+/// }
+/// ```
+pub use craft_macros::Action;
+
 /// A command an element can run, bound to keys in the keymap.
-pub trait Action: Name {}
+pub trait Action: Name {
+    /// Installed once when the command is used. Rebinding or unbinding
+    /// remains authoritative when another control later uses the action.
+    fn default_shortcut(&self) -> Option<Shortcut> { None }
+}
+
 
 /// The kit's own commands, bound to their usual keys by default. Rebind them
 /// with [`rebind`].
@@ -456,6 +476,8 @@ const fn named_key(part: &[u8]) -> Option<Key> {
 /// of a shortcut wins over the kit's.
 struct Keymap {
     bindings: Vec<(Shortcut, NameId)>,
+    // A default belongs to a command, not to each button that presents it.
+    declared: alloc::collections::BTreeSet<NameId>,
 }
 
 impl Keymap {
@@ -492,12 +514,27 @@ impl Keymap {
             bindings.push(kit(Shortcut::new(key).alt(), word));
             bindings.push(kit(Shortcut::new(key).command(), line));
         }
-        Keymap { bindings }
+        Keymap { bindings, declared: Default::default() }
     }
 }
 
 crate::local::app_local! {
     static KEYMAP: RefCell<Keymap> = RefCell::new(Keymap::kit());
+}
+
+/// Intern a command and install its optional default once per keymap.
+/// Explicit user bindings win even when added before mounting the control.
+pub(crate) fn action_name(action: &impl Action) -> NameId {
+    let name = intern(action);
+    if let Some(shortcut) = action.default_shortcut() {
+        KEYMAP.with(|keymap| {
+            let mut map = keymap.borrow_mut();
+            if map.declared.insert(name) && !map.bindings.iter().any(|(_, other)| *other == name) {
+                map.bindings.insert(0, (shortcut, name));
+            }
+        });
+    }
+    name
 }
 
 /// Run `action` when `shortcut` is pressed (in addition to its other
@@ -509,7 +546,7 @@ pub fn bind(shortcut: Shortcut, action: impl Action) {
 
 /// Bind `action` to exactly `shortcuts`, removing its other bindings.
 pub fn rebind(action: impl Action, shortcuts: impl IntoIterator<Item = Shortcut>) {
-    let action = intern(&action);
+    let action = action_name(&action);
     KEYMAP.with(|keymap| {
         let mut keymap = keymap.borrow_mut();
         keymap.bindings.retain(|(_, bound)| *bound != action);
@@ -530,7 +567,7 @@ pub fn reset() {
 /// The shortcut `action` is bound to most recently: what menus and
 /// tooltips display.
 pub fn shortcut_for(action: impl Action) -> Option<Shortcut> {
-    shortcut_of(intern(&action))
+    shortcut_of(action_name(&action))
 }
 
 /// The actions bound to a key press, newest binding first.

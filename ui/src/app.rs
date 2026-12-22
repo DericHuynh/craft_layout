@@ -87,6 +87,26 @@ enum RoleName<'a> {
     Text(&'a str),
 }
 
+impl RoleTarget<'_> {
+    // Preserve the test's lookup mode. A message query should still work
+    // in another locale, and a literal query should still check spelling.
+    fn query(self) -> String {
+        match self.name {
+            RoleName::Message(id) => alloc::format!("Role::{:?}.named({})", self.role, crate::name::name_text(id)),
+            RoleName::Text(name) => alloc::format!("Role::{:?}.labeled({name:?})", self.role),
+        }
+    }
+}
+
+impl Target<'_> {
+    pub(crate) fn diagnostic(&self) -> String {
+        match self {
+            Self::Role(query) => query.query(),
+            other => alloc::format!("{other:?}"),
+        }
+    }
+}
+
 /// As a step reads in a trace: its ARIA role and name, `checkbox "Item 2"`
 /// (a message's name by its id, `button @Save`).
 impl core::fmt::Display for RoleTarget<'_> {
@@ -385,10 +405,11 @@ impl Harness {
 
     /// Why nothing matches `target`: what is there instead, so a test
     /// that misses says what it would have found.
-    fn miss(target: &Target<'_>) -> String {
+    pub(crate) fn miss(target: &Target<'_>) -> String {
         settle();
         let why = graph::with(|graph| Self::diagnose(graph, target)).unwrap_or_default();
-        if why.is_empty() { alloc::format!("no element matches {target:?}") } else { alloc::format!("no element matches {target:?}: {why}") }
+        let query = target.diagnostic();
+        if why.is_empty() { alloc::format!("no element matches {query}") } else { alloc::format!("no element matches {query}: {why}") }
     }
 
     /// A test's mistake, `why`: in `cargo test` a panic at the caller's
@@ -446,9 +467,17 @@ impl Harness {
                     None => alloc::format!("{:?}", n.name),
                 }).collect();
                 let named = |n: &&crate::a11y::A11yNode| match name { RoleName::Message(m) => n.label_message == Some(*m), RoleName::Text(t) => n.name == *t };
-                let same_name: Vec<String> = nodes.iter().filter(named).map(|n| alloc::format!("{:?}", n.role)).collect();
+                let mut alternatives = Vec::new();
+                for node in nodes.iter().filter(named) {
+                    if !alternatives.contains(&node.role) {
+                        alternatives.push(node.role);
+                    }
+                }
                 let mut out = alloc::format!("{role:?}s are named {}", listed(same_role.into_iter()));
-                if !same_name.is_empty() { out.push_str(&alloc::format!("; that name is on {}", listed(same_name.into_iter()))) }
+                if !alternatives.is_empty() {
+                    let queries = alternatives.into_iter().map(|role| RoleTarget { role, name: *name }.query());
+                    out.push_str(&alloc::format!(". Matching queries for that name: {}", listed(queries)));
+                }
                 out
             }
         }
@@ -590,7 +619,10 @@ impl Harness {
     #[track_caller]
     pub fn text<'t>(&self, target: impl Into<Target<'t>>) -> String {
         let target = target.into();
-        self.try_text(target.clone()).unwrap_or_else(|| Self::missed(&target, String::new()))
+        match self.try_text(target) {
+            Some(text) => text,
+            None => Self::missed(&target, String::new()),
+        }
     }
 
     /// The text of the element `target` names, if there is one.
@@ -610,8 +642,10 @@ impl Harness {
         self.window.enter();
         let target = target.into();
         let Some(el) = Self::find_in(&target, None).and_then(|f| f.0) else { return Self::missed(&target, String::new()) };
-        self.accessibility().into_iter().find(|n| n.element == el).and_then(|n| n.value_text)
-            .unwrap_or_else(|| Self::failed(alloc::format!("{target:?} has no value: it is not a field"), String::new()))
+        match self.accessibility().into_iter().find(|n| n.element == el).and_then(|n| n.value_text) {
+            Some(value) => value,
+            None => Self::failed(alloc::format!("{} has no value: it is not a field", target.diagnostic()), String::new()),
+        }
     }
 
     /// Move the pointer over `target`.

@@ -176,10 +176,13 @@ The checks use `--no-cheating`. The supplied logs used Verus
   The overwrite lemma shows that dropping an intermediate clear preserves
   both the final leaves and the dirty set for any preceding batch.
   The reducer must be a pure associative function. Operand order matters.
-- [Sparse map sums](verus/map_folds.rs) prove both final copies and the
-  total equal a fresh result for any covering work list, including duplicates
-  and false positives. The executable model uses i64 values, i128 sums
-  and at most 2^32−1 slots. Absent slots contribute zero.
+- [Sparse map sums](verus/map_folds.rs) build the dirty set from valid
+  edits with the [production word queue](src/map_fold_pending.rs). The
+  batch theorem derives coverage, preserves notifications that arrive
+  during a drain, and proves both cached members and an `i64` sum agree
+  with fresh evaluation. It bounds contributions to the `i32` range,
+  assumes stable resolved values and requires notifications for changed
+  subscribers. The dense and sparse reference identities use wider sums.
 - [Midpoint addressing](src/fold_address.rs) and [rank descent](src/rank_step.rs)
   include the actual Rust computations in the verification root. Proofs
   cover the bit mapping, same-page bounds for both children at the first

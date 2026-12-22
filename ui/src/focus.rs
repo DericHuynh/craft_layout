@@ -18,8 +18,12 @@ use crate::view::ElementRef;
 /// The interaction in use when a focus scope closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Modality {
+    /// A key press, such as Tab or an arrow key.
     Keyboard,
+    /// A mouse press or touch.
     Pointer,
+    /// Focus or activation from the host or assistive technology.
+    /// Also the initial state before any interaction.
     #[default]
     Virtual,
 }
@@ -27,7 +31,9 @@ pub enum Modality {
 /// The focus a closing scope would return to and the current interaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RestoreContext {
+    /// Where [`Restore::Default`] would send focus, if a target is available.
     pub default_target: Option<crate::view::ElementRef>,
+    /// The interaction in use when the scope closes.
     pub modality: Modality,
 }
 

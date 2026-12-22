@@ -143,7 +143,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         macro_rules! on_server { ($cx:ident) => { $cx[list.value].as_ref().is_some_and(|items| items.contains(&$cx[item])) } }
         rx::row().items_center().gap_2().py_1()
             .style_with(move |cx, s| s.opacity(if on_server!(cx) { 1.0 } else { 0.5 }))
-            .child(rx::icon(IconName::Check).size(Axes::BOTH, px(14.0)).style_with(move |cx, s| if on_server!(cx) { s.text_color(rgb(0x16a34a)) } else { s.text_color(colors().muted_foreground) }))
+            .child(rx::icon(IconName::CircleCheck).size_4().style_with(move |cx, s| if on_server!(cx) { s.text_color(colors().success) } else { s.text_color(colors().muted_foreground) }))
             .child(rx::div().text_sm().child(rx::text(move |cx| Text::data(cx[item].clone()))))
             .into()
     }));
@@ -152,12 +152,13 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(rx::show(move |cx| cx[saving]).then_element(|_| spinner().size(Axes::BOTH, px(14.0))))
             .child(caption(rx::text(move |cx| if cx[saving] { M::Saving } else { M::Synced })))))
         .child(rows)
-        .child(rx::row().items_end().gap_2()
-            .child(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(M::WhatToAdd).label(M::NewItem).on_submit(move |cx| add(cx))).flex_1())
-            .child(Button::new(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
+        .child(rx::row().items_center().gap_2()
+            .child(rx::div().min_w_0().flex_1().child(TextInput::new(draft).id(Rx::Draft)
+                .placeholder(M::WhatToAdd).label(M::NewItem).with_size(Size::Large).on_submit(move |cx| add(cx))))
+            .child(Button::new(M::Add).id(Rx::Add).icon(IconName::Plus).primary().with_size(Size::Large).on_click(add)))
         .child(Switch::new(fails).id(Rx::Fails).label(M::ServerFails))
         .child(rx::show(move |cx| cx[rejected].is_some()).then_element(move |_| rx::row().items_center().gap_2()
-            .child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(14.0)).text_color(rgb(0xdc2626)))
+            .child(rx::icon(IconName::CircleAlert).size_4().text_color(colors().danger))
             .child(rx::div().text_sm().child(rx::text(move |cx| M::Rejected(cx[rejected].clone().unwrap_or_default()))))))
         .child(caption(rx::label(M::ActionNote)))
 }
@@ -184,13 +185,14 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let ranked = move |cx: &rx::Ctx<'b>| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
     let rows = rx::div().gap_1().child(for_each(ranked).key(|p: &(String, u32)| p.0.clone()).row_element(move |rx::Row { cx, item, index, .. }| {
         let name = cx.untracked(item).0.clone();
-        rx::row().items_center().gap_3().py_1()
-            .child(rx::div().w(px(28.0)).text_sm().font_bold()
-                .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
+        rx::row().items_center().gap_2().px_2().py_1p5().rounded_md()
+            .style_with(move |cx, s| if cx[index] == 0 { s.bg(colors().primary.opacity(0.10)) } else { s })
+            .child(rx::div().w(px(28.0)).text_sm().font_semibold().tabular_nums()
+                .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground).font_semibold() } else { s.text_color(colors().muted_foreground) })
                 .child(rx::text(move |cx| M::Rank(cx[index] as u32 + 1))))
             .child(Avatar::new().name(Text::data(&name)).with_size(Size::Small))
-            .child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&name))).flex_1())
-            .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Points(cx[item].1))))
+            .child(rx::label(Text::data(&name)).text_sm().font_medium().min_w_0().flex_1())
+            .child(rx::text(move |cx| M::Points(cx[item].1)).text_sm().font_medium().tabular_nums())
     }));
     card()
         .child(card_title(M::IndexTitle, Button::new(M::Shuffle).id(Rx::Shuffle).outline().with_size(Size::Small).on_click(shuffle)))
@@ -206,11 +208,12 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let bars = cx.input(3usize);
     let stars = rx::row().items_center().gap_1().child(rx::for_each(|_| 0..5usize).row_element(move |rx::Row { cx, item, .. }| {
         let i = *cx.untracked(item);
-        rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
+        rx::button().id(Rx::Star(i)).size_8().items_center().justify_center().rounded_md()
+            .hover(|s| s.bg(colors().accent))
             .aria_label(M::Rating(i + 1))
             .on(Click, move |cx, _| cx[rating] = i + 1)
             .child(rx::icon(IconName::Star).size(Axes::BOTH, px(22.0))
-                .style_with(move |cx, s| if i < cx[rating] { s.text_color(rgb(0xf59e0b)) } else { s.text_color(colors().border) }))
+                .style_with(move |cx, s| if i < cx[rating] { s.text_color(colors().warning) } else { s.text_color(colors().muted_foreground) }))
     }));
     let skeletons = rx::div().gap_2().child(rx::for_each(move |cx| 0..cx[bars]).row(|rx::Row { cx, item, .. }| {
         let i = *cx.untracked(item);
@@ -238,13 +241,18 @@ fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         if broken { Err(Text::from(M::Unavailable)) } else { Ok(Text::from(M::Profile(attempt))) }
     });
     let pending = profile.pending;
-    let body = rx::show(move |cx| cx[profile.value].clone().unwrap_or_else(|| Ok(Text::from(M::Fetching)))).then_element(|rx::Row { item, .. }| rx::row().items_center().gap_2()
-            .child(rx::icon(IconName::CircleCheck).size(Axes::BOTH, px(16.0)).text_color(rgb(0x16a34a)))
-            .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone())))).otherwise_element(move |rx::Row { item, .. }| rx::div().gap_2()
+    let value = profile.value;
+    let body = rx::show(move |cx| cx[value].clone().unwrap_or_else(|| Ok(Text::from(M::Fetching))))
+        .then_element(move |rx::Row { item, .. }| rx::row().items_center().gap_2()
+            .child(rx::show(move |cx| cx[value].is_some())
+                .then_element(|_| rx::icon(IconName::CircleCheck).size_4().text_color(colors().success)))
+            .child(rx::text(move |cx| cx[item].clone()).text_sm()))
+        .otherwise_element(move |rx::Row { item, .. }| rx::div().gap_2()
             .child(rx::row().items_center().gap_2()
-                .child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(16.0)).text_color(rgb(0xdc2626)))
-                .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone()))))
-            .child(rx::row().child(Button::new(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1))));
+                .child(rx::icon(IconName::CircleAlert).size_4().text_color(colors().danger))
+                .child(rx::text(move |cx| cx[item].clone()).text_sm()))
+            .child(rx::row().child(Button::new(M::Retry).id(Rx::Retry).outline().with_size(Size::Small)
+                .loading_by(pending).on_click(move |cx| cx[attempt] += 1))));
     card()
         .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending]).then_element(|_| spinner().size(Axes::BOTH, px(14.0)))))
         .child(body)
@@ -259,8 +267,9 @@ fn settled_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let measured = cx.input(None::<f32>);
     cx.on_settled(move |cx| { let width = cx[bounds].width; cx[measured] = Some(width); });
     card()
-        .child(card_title(M::SettledTitle, rx::div()))
-        .child(rx::div().id(Rx::Measured).h(px(36.0)).rounded_md().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0xec4899))).bounds(bounds))
+        .child(card_title(M::SettledTitle, rx::View::empty()))
+        .child(rx::div().id(Rx::Measured).h(px(36.0)).rounded_md()
+            .bg(linear_gradient(90.0, colors().primary, colors().info)).bounds(bounds))
         .child(rx::div().text_sm().font_medium().child(rx::text(move |cx| match cx[measured] {
             Some(width) => Text::from(M::MeasuredAt(round(width) as u32)),
             None => Text::from(M::NotYet),

@@ -216,6 +216,13 @@ pub struct TreeNavigationState<'b, K: 'static> {
     ancestors: Option<craft_planes::Members<K, BTreeSet<K>, crate::rx::Brand<'b>>>,
 }
 
+impl<'b, K: 'static> crate::rx::DragPreview<'b> for Tree<'b, K> {
+    type Item = K;
+    fn preview_slot(&mut self) -> &mut Option<crate::rx::drag::PreviewContent<'b, K>> {
+        self.dnd.get_or_insert_with(Default::default).preview_slot()
+    }
+}
+
 impl<'b, K: Ord + Clone + 'static> TreeNavigationState<'b, K> {
     /// The row's item key.
     pub fn key(&self) -> &K { &self.key }

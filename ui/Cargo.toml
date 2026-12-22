@@ -10,6 +10,9 @@ publish = false
 [workspace]
 
 [features]
+auto-reload = ["std", "craft_planes/auto-reload", "craft_macros/auto-reload"]
+# Native debug hot patches. Scene and reactive rules share a single connection.
+hot-reload = ["std", "craft_scene/hot-reload", "craft_planes/hot-reload"]
 # Capture dependencies and export interactive HTML from a headless window.
 inspector = ["std"]
 default = ["std", "font-inter"]
@@ -18,7 +21,7 @@ default = ["std", "font-inter"]
 # (`WebApp::check_frames`) and layout split over threads.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std", "craft_syntax?/std", "jiff/std", "jiff/tz-system", "jiff/tzdb-zoneinfo"]
+std = ["harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std", "craft_syntax?/std", "jiff/std", "jiff/tz-system", "jiff/tzdb-zoneinfo"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
@@ -72,7 +75,6 @@ craft_syntax = { path = "../syntax", default-features = false, optional = true }
 craft_diff = { path = "../diff", default-features = false, optional = true }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.
 craft_macros = { path = "../reactive/macros" }
-slotmap = { version = "1.0", default-features = false }
 libm = "0.2"
 # Text: HarfBuzz shaping, font metrics and outlines, UAX #14 line breaks.
 harfrust = { version = "0.12", default-features = false, features = ["libm"] }

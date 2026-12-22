@@ -42,7 +42,6 @@ impl Strings<TaskMsg> for German {
             TaskMsg::Due { .. } => "Fällig am {date}",
             TaskMsg::Assigned { .. } => "{who} hat {count} Aufgaben",
             TaskMsg::Open(_) => "{0} offen",
-            _ => return message.english(),
         };
         craft_ui::strings::strip_isolates(&craft_ui::strings::fill(template, &message.__args())).0
     }

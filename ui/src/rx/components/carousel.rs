@@ -132,6 +132,10 @@ impl<'b> crate::rx::Component<'b> for Carousel<'b> {
                         _ => {}
                     }
                 })
+                .on(crate::rx::DragCancel, move |cx, _| {
+                    dragging.set(false);
+                    cx[drag] = None;
+                })
                 .child(track);
             let arrow = move |forward: bool| {
                 let (icon, label) = match (vertical, forward) {

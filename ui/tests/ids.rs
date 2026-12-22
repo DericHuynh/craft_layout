@@ -2,7 +2,7 @@
 //! paths of typed names, id scopes, kit parts under their owner, and the
 //! duplicate check.
 
-use craft_ui::rx::components::{Button, Dialog, DropdownMenu};
+use craft_ui::rx::components::{Button, Dialog, DropdownMenu, MenuBar};
 use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -92,6 +92,30 @@ fn submenu_parts_are_named_under_their_own_triggers() {
     let export = share.child(Part::Item(0)).child(Part::Content);
     assert!(app.exists(menu) && app.exists(share) && app.exists(export));
     assert!(!craft_ui::debug::take_warnings().iter().any(|w| w.contains("duplicate id")));
+}
+
+#[test]
+fn menu_bar_panels_follow_their_titles_when_switching_menus() {
+    let _ = craft_ui::debug::take_warnings();
+    let mut app = Harness::rx(400., 300., |_| {
+        MenuBar::new().id(Issues::Row(7))
+            .menu(Text::untranslated("File"), |m| m.item(Text::untranslated("New"), |_| {}))
+            .menu(Text::untranslated("Edit"), |m| m.item(Text::untranslated("Undo"), |_| {}))
+            .into()
+    });
+    let bar = Id::new(Issues::Row(7));
+    let file = bar.child(Part::Item(0));
+    let edit = bar.child(Part::Item(1));
+    app.click("File");
+    assert!(app.exists(file.child(Part::Content)) && app.exists("New"));
+    app.press(Key::Right);
+    assert!(app.exists(edit.child(Part::Content)) && app.exists("Undo"));
+    app.advance(craft_ui::motion::Motion::Fast.ms() + 1.);
+    assert!(!app.exists(file.child(Part::Content)) && app.exists(edit.child(Part::Content)));
+    app.hover(edit).hover(file);
+    assert!(app.exists(file.child(Part::Content)) && app.exists("New"));
+    let warnings = craft_ui::debug::take_warnings();
+    assert!(!warnings.iter().any(|w| w.contains("duplicate id")), "{warnings:?}");
 }
 
 #[test]

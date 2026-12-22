@@ -164,22 +164,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let edits = inbox.take();
         let n = edits.len();
         if n == 0 { return 0; }
-        self.g.get_mut().depth += 1;
         // The edits not run yet, dropped unrun if one panics.
         struct Rest<M: Mode, B: Brand>(Vec<*mut Head<M, B>>, usize);
         impl<M: Mode, B: Brand> Drop for Rest<M, B> {
             // SAFETY: each taken once.
             fn drop(&mut self) { for &p in &self.0[self.1..] { unsafe { ((*p).take)(p, None) } } }
         }
-        let mut rest = Rest(edits, 0);
-        while rest.1 < rest.0.len() {
-            let p = rest.0[rest.1];
-            rest.1 += 1;
-            // SAFETY: taken once, run once.
-            unsafe { ((*p).take)(p, Some(self)) }
-        }
-        self.g.get_mut().depth -= 1;
-        if self.g.get_mut().depth == 0 { self.flush(); }
+        self.transaction(|cx| {
+            let mut rest = Rest(edits, 0);
+            while rest.1 < rest.0.len() {
+                let p = rest.0[rest.1];
+                rest.1 += 1;
+                // SAFETY: taken once, run once.
+                unsafe { ((*p).take)(p, Some(cx)) }
+            }
+        });
         n
     }
 }

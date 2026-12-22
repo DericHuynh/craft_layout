@@ -53,6 +53,7 @@ impl PartialEq for Flashing {
 /// A fresh full paint: every element's segment computed anew, and the
 /// frame's units in paint order.
 pub(crate) struct FullPaint {
+    scale: f32,
     pub segments: Vec<(El, Segment)>,
     pub units: Vec<ModelUnit>,
     /// The first element whose extent does not cover what the walk's
@@ -62,6 +63,8 @@ pub(crate) struct FullPaint {
     /// (`WalkScope`), the canvas's (the root layer's) first, then each
     /// layer's in its own space, by the id its tiles are kept under.
     pub scoped: Option<Scoped>,
+    /// The last verified walk for each layer whose tiles are asleep.
+    sleeping: Vec<(u32, Vec<ModelUnit>)>,
     /// The tiles each layer held after the frame this paint checked (by
     /// layer id): only their pixels show, and a tile held anew starts
     /// clear.
@@ -70,6 +73,24 @@ pub(crate) struct FullPaint {
     /// included): a unit whose element's shift changed moved (the flash
     /// premise's moves).
     pub origins: Vec<(El, (i32, i32))>,
+}
+
+impl FullPaint {
+    /// A dormant layer keeps its pixels even though it has no walk in
+    /// this frame. Remember exactly the previous checked pixels, never
+    /// the current tree: on wake the ordinary damage checks must still
+    /// account for all edits made while the layer was dormant.
+    pub(crate) fn retain_sleepers(&mut self, graph: &Graph, before: &mut Self) {
+        for layer in &graph.compositor.dormant {
+            let id = layer.id;
+            let Some(index) = before.tiles.iter().position(|(key, _)| *key == id) else { continue };
+            let active = before.scoped.iter_mut().flat_map(|s| s.layers.iter_mut());
+            if let Some((_, units)) = active.chain(&mut before.sleeping).find(|(key, _)| *key == id) {
+                self.sleeping.push((id, core::mem::take(units)));
+                self.tiles.push(before.tiles.swap_remove(index));
+            }
+        }
+    }
 }
 
 /// The units each layer paints, as `FullPaint::scoped` holds them.
@@ -132,7 +153,7 @@ impl Graph<'_> {
         // layers, segments are as the compositor keeps them, and the
         // scoped walks below check what each layer paints.
         let roots = if self.compositor.layers.is_empty() { self.flatten_effects() } else { Vec::new() };
-        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new(), origins: Vec::new() };
+        let mut paint = FullPaint { scale: self.scale, segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, sleeping: Vec::new(), tiles: Vec::new(), origins: Vec::new() };
         let body = self.body;
         let place = Place::root(self.viewport_px());
         // The tree holds still while it walks: transforms are kept.
@@ -165,7 +186,7 @@ impl Graph<'_> {
                 inherited = inherited.child(data);
             }
         }
-        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new(), origins: Vec::new() };
+        let mut paint = FullPaint { scale: self.scale, segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, sleeping: Vec::new(), tiles: Vec::new(), origins: Vec::new() };
         let place = scope.first_place(self.viewport_px());
         self.full_paint_node(scope.start, &inherited, &place, &mut paint, Some(scope));
         paint.units
@@ -218,8 +239,8 @@ impl Graph<'_> {
         scene.ops.push(PaintOp::Shift { x: mine.shift.0, y: mine.shift.1 });
         let mut local = Scene::default();
         for index in 0..segment.ops.len() {
-            super::append_op(&mut scene, &segment, index, at);
-            super::append_op(&mut local, &segment, index, at);
+            super::append_op(&mut scene, &segment, index, at, mine.offset(self.scale));
+            super::append_op(&mut local, &segment, index, at, (0.0, 0.0));
         }
         let scene = scene.resolved(self.scale);
         let chain = clip_chain(&place.clips);
@@ -543,7 +564,9 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
     let layer_units = |paint: &'_ FullPaint, id: u32| -> Option<Vec<ModelUnit>> { paint.scoped.as_ref()?.layers.iter().find(|(lid, _)| *lid == id).map(|(_, units)| units.clone()) };
     for layer in &frame.layers {
         let Some(new) = layer_units(after, layer.id) else { return Err(format!("layer {} has a frame but no walk", layer.id)) };
-        let old = layer_units(before, layer.id).unwrap_or_else(|| empty.clone());
+        let old = layer_units(before, layer.id)
+            .or_else(|| before.sleeping.iter().find(|(id, _)| *id == layer.id).map(|(_, units)| units.clone()))
+            .unwrap_or_else(|| empty.clone());
         let passes: Vec<Scene> = layer.passes.iter().map(|pass| pass.resolved(graph.scale)).collect();
         let held = before.tiles.iter().find(|(id, _)| *id == layer.id).map_or(&[][..], |(_, tiles)| &tiles[..]);
         check_units(graph, &old, &new, &layer.damage, &passes, &[], false, Some((held, &layer.tiles))).map_err(|e| {
@@ -594,7 +617,7 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
     let (flat, root) = (shows(&after.units), shows(&scoped.root));
     if let Some(before) = before.filter(|_| !frame.full) {
         let anew: Vec<IRect> = frame.composite.iter().chain(&frame.damage).copied().collect();
-        if let Some((x, y)) = changed_outside(&shows(&before.units), &flat, &anew, Some(canvas), None) {
+        if let Some((x, y)) = changed_outside(&shows(&before.units), &flat, &anew, Some(canvas), None, after.scale) {
             return Err(format!("pixel ({x}, {y}) of the flat frame changed outside the rectangles composited anew ({anew:?})"));
         }
     }
@@ -700,7 +723,7 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
     let judge = |el: El, flag: Option<bool>| {
         if moved.contains(&el) { flashing_now(el, Some(&root_moved)) } else { flag.unwrap_or_else(|| flashing_now(el, None)) }
     };
-    match changed_outside(&old, &new, &lit, None, Some(&judge)) {
+    match changed_outside(&old, &new, &lit, None, Some(&judge), after.scale) {
         Some((x, y)) => {
             let ops = |units: &[&ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units.iter().copied(), x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
             Err(format!("pixel ({x}, {y}) changed but no flash covers it: {:?} then {:?} (flashes {flashes:?})", ops(&old), ops(&new)))
@@ -709,12 +732,32 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
     }
 }
 
+/// A clip resized outside the cell does not change what is drawn in it.
+/// Require identical paint, order and placement. A differing clip must
+/// leave *every* pixel of this cell whole on both sides. Do not infer
+/// coverage from a single sample point or a rotated clip's bounding box.
+fn same_cell(
+    a: &(Option<u32>, Vec<&ModelUnit>), b: &(Option<u32>, Vec<&ModelUnit>), cell: IRect, scale: f32,
+) -> bool {
+    let whole = |(shift, op): &((i32, i32), PaintOp)| match op {
+        PaintOp::PushClip { bounds, radius, .. } if *radius == [0.; 4] =>
+            damage::includes_rect(&super::shifted(super::clip_interior(bounds, radius, scale), *shift), &cell),
+        _ => false,
+    };
+    a.0 == b.0 && a.1.len() == b.1.len() && a.1.iter().zip(&b.1).all(|(&old, &new)| {
+        old == new || (old.op == new.op && old.glyph == new.glyph && old.local == new.local
+            && old.color == new.color && old.shift == new.shift && old.chain.len() == new.chain.len()
+            && old.chain.iter().zip(new.chain.iter()).all(|(ca, cb)|
+                matches!(ca.1, PaintOp::PushClip { .. }) && (ca == cb || whole(ca) && whole(cb))))
+    })
+}
+
 /// A pixel outside `lit` whose stack differs between `old` and `new`, if
 /// any (within `within`, when given), searched cell by cell over the
 /// unmatched units' footprints.
 /// `judge`: only the units it says flash count (by element, and for a
 /// new unit its own flag).
-fn changed_outside(old: &[&ModelUnit], new: &[&ModelUnit], lit: &[IRect], within: Option<IRect>, judge: Option<&dyn Fn(El, Option<bool>) -> bool>) -> Option<(i32, i32)> {
+fn changed_outside(old: &[&ModelUnit], new: &[&ModelUnit], lit: &[IRect], within: Option<IRect>, judge: Option<&dyn Fn(El, Option<bool>) -> bool>, scale: f32) -> Option<(i32, i32)> {
     let (old_free, new_free) = unmatched(old, new);
     let olds = old.iter().zip(&old_free).filter(|(unit, free)| **free && judge.is_none_or(|judge| judge(unit.flashing.1, None)));
     let news = new.iter().zip(&new_free).filter(|(unit, free)| **free && judge.is_none_or(|judge| judge(unit.flashing.1, Some(unit.flashing.0))));
@@ -735,10 +778,13 @@ fn changed_outside(old: &[&ModelUnit], new: &[&ModelUnit], lit: &[IRect], within
         xs.dedup();
         ys.sort_unstable();
         ys.dedup();
-        for &y in &ys[..ys.len() - 1] {
+        for pair in ys.windows(2) {
+            let (y, y1) = (pair[0], pair[1]);
             let (old_row, new_row) = (band(old, y), band(new, y));
-            for &x in &xs[..xs.len() - 1] {
-                if within.is_none_or(|r| contains(&r, x, y)) && !lit.iter().any(|rect| contains(rect, x, y)) && stack(old_row.iter().copied(), x, y) != stack(new_row.iter().copied(), x, y) {
+            for pair in xs.windows(2) {
+                let (x, x1) = (pair[0], pair[1]);
+                if within.is_none_or(|r| contains(&r, x, y)) && !lit.iter().any(|rect| contains(rect, x, y))
+                    && !same_cell(&stack(old_row.iter().copied(), x, y), &stack(new_row.iter().copied(), x, y), IRect { x0: x, y0: y, x1, y1 }, scale) {
                     return Some((x, y));
                 }
             }
@@ -794,13 +840,13 @@ fn check_units(graph: &Graph, old: &[ModelUnit], new: &[ModelUnit], damage_rects
             let outside = less(vec![footprint], &mut frame.damage.iter().copied().chain(frame.moves.iter().map(|m| m.dst())));
             for piece in outside {
                 match tiles {
-                    None => check_cells(&old_shown, &new_shown, &piece)?,
+                    None => check_cells(&old_shown, &new_shown, &piece, graph.scale)?,
                     // A layer: only the pixels of tiles it kept.
                     Some((held, now)) => {
                         for tile in now.iter().filter(|t| held.contains(t)).map(|&t| tile_rect(t)) {
                             let part = damage::intersection(&piece, &tile);
                             if !damage::is_empty(&part) {
-                                check_cells(&old_shown, &new_shown, &part)?;
+                                check_cells(&old_shown, &new_shown, &part, graph.scale)?;
                             }
                         }
                     }
@@ -812,7 +858,7 @@ fn check_units(graph: &Graph, old: &[ModelUnit], new: &[ModelUnit], damage_rects
         if let Some((held, now)) = tiles {
             for tile in now.iter().filter(|t| !held.contains(t)).map(|&t| tile_rect(t)) {
                 for piece in less(vec![tile], &mut frame.damage.iter().copied()) {
-                    check_cells(&[], &new_shown, &piece).map_err(|e| format!("new tile {tile:?}: {e}"))?;
+                    check_cells(&[], &new_shown, &piece, graph.scale).map_err(|e| format!("new tile {tile:?}: {e}"))?;
                 }
             }
         }
@@ -847,7 +893,7 @@ fn tile_rect((x, y): (i32, i32)) -> IRect {
 
 /// Within `piece`, outside the damage, compare the stacks of every cell the
 /// units' edges cut it into.
-fn check_cells(old: &[&ModelUnit], new: &[&ModelUnit], piece: &IRect) -> Result<(), String> {
+fn check_cells(old: &[&ModelUnit], new: &[&ModelUnit], piece: &IRect, scale: f32) -> Result<(), String> {
     let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
     for unit in old.iter().chain(new) {
         if !damage::intersects(&unit.footprint, piece) {
@@ -862,11 +908,13 @@ fn check_cells(old: &[&ModelUnit], new: &[&ModelUnit], piece: &IRect) -> Result<
     xs.dedup();
     ys.sort_unstable();
     ys.dedup();
-    for &y in &ys[..ys.len() - 1] {
+    for pair in ys.windows(2) {
+        let (y, y1) = (pair[0], pair[1]);
         let (old_row, new_row) = (band(old, y), band(new, y));
-        for &x in &xs[..xs.len() - 1] {
+        for pair in xs.windows(2) {
+            let (x, x1) = (pair[0], pair[1]);
             let (a, b) = (stack(old_row.iter().copied(), x, y), stack(new_row.iter().copied(), x, y));
-            if a != b {
+            if !same_cell(&a, &b, IRect { x0: x, y0: y, x1, y1 }, scale) {
                 return Err(format!("pixel ({x}, {y}) outside the damage changes: {a:?} vs {b:?}"));
             }
         }

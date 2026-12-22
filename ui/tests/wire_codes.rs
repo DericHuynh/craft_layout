@@ -1,5 +1,5 @@
 //! The web host's wire codes come from the Rust enums: this reads
-//! `web/craft-canvas.js` and checks its tables against `Key::wire_code`,
+//! the input host and headless decoder tables and checks them against `Key::wire_code`,
 //! `PaintOp::wire_code` and `PathCommand::wire_code`. Each Rust side is an
 //! exhaustive match (here, on the `exhaustive` views), so a new variant is a
 //! compile error until it has a code, and a code the JavaScript disagrees
@@ -11,9 +11,8 @@ use craft_ui::render::{PaintOp, PathCommand};
 use craft_ui::web::op;
 use std::collections::BTreeMap;
 
-fn js() -> String {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/web/craft-canvas.js")).unwrap()
-}
+const INPUT: &str = include_str!("../web/craft-canvas.js");
+const PAINT: &str = include_str!("../web/craft-headless.js");
 
 /// `NAME = 1, OTHER = 2` and `Name: 1,` pairs in `text`.
 fn numbers(text: &str, separator: char) -> BTreeMap<String, u32> {
@@ -30,7 +29,7 @@ fn numbers(text: &str, separator: char) -> BTreeMap<String, u32> {
 
 /// The text between `start` and the next `end`, after `start`.
 fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
-    let from = text.find(start).unwrap_or_else(|| panic!("no {start:?} in craft-canvas.js")) + start.len();
+    let from = text.find(start).unwrap_or_else(|| panic!("no {start:?} in the web host or decoder")) + start.len();
     let to = text[from..].find(end).unwrap() + from;
     &text[from..to]
 }
@@ -61,10 +60,10 @@ fn browser_name(key: &Key) -> Option<String> {
 
 #[test]
 fn key_codes_match_the_canvas_host() {
-    let js = js();
-    let named = numbers(between(&js, "const NAMED_KEYS = {", "};"), ':');
-    let f_base: u32 = between(&js, "NAMED_KEYS[`F${n}`] = ", " + n").trim().parse().unwrap();
-    let char_key = u32::from_str_radix(&between(&js, "const CHAR_KEY = 0x", ";").replace('_', ""), 16).unwrap();
+    let js = INPUT;
+    let named = numbers(between(js, "const NAMED_KEYS = {", "};"), ':');
+    let f_base: u32 = between(js, "NAMED_KEYS[`F${n}`] = ", " + n").trim().parse().unwrap();
+    let char_key = u32::from_str_radix(&between(js, "const CHAR_KEY = 0x", ";").replace('_', ""), 16).unwrap();
     assert_eq!(char_key, CHAR_KEY);
     let mut keys = vec![Key::Enter, Key::Escape, Key::Tab, Key::Backspace, Key::Delete, Key::Space, Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::ContextMenu, Key::Char('q'), Key::Char('é')];
     keys.extend((1..=24).map(Key::F));
@@ -82,9 +81,9 @@ fn key_codes_match_the_canvas_host() {
 
 #[test]
 fn paint_op_codes_match_the_canvas_host() {
-    let js = js();
-    let ops = numbers(between(&js, "const DAMAGE = 1,", "\n").trim_end_matches(';'), '=');
-    let ops = { let mut ops = ops; ops.insert("DAMAGE".into(), between(&js, "const DAMAGE = ", ",").trim().parse().unwrap()); ops };
+    let js = PAINT;
+    let ops = numbers(between(js, "const DAMAGE = 1,", "\n").trim_end_matches(';'), '=');
+    let ops = { let mut ops = ops; ops.insert("DAMAGE".into(), between(js, "const DAMAGE = ", ",").trim().parse().unwrap()); ops };
     assert_eq!(ops.get("DAMAGE"), Some(&op::DAMAGE));
     let sample = |op: &PaintOp| match op.as_exhaustive() {
         exhaustive::PaintOpRef::Shift { .. } => "SHIFT",
@@ -121,9 +120,9 @@ fn paint_op_codes_match_the_canvas_host() {
 
 #[test]
 fn path_command_codes_match_the_canvas_host() {
-    let js = js();
+    let js = PAINT;
     // The decoder's `case N: path.moveTo(…)` lines name each code's command.
-    let canvas_call = |code: u32| between(&js, &format!("case {code}: path."), "(").to_string();
+    let canvas_call = |code: u32| between(js, &format!("case {code}: path."), "(").to_string();
     for (command, call) in [
         (PathCommand::MoveTo(0.0, 0.0), "moveTo"),
         (PathCommand::LineTo(0.0, 0.0), "lineTo"),
@@ -132,7 +131,7 @@ fn path_command_codes_match_the_canvas_host() {
     ] {
         assert_eq!(canvas_call(command.wire_code()), call, "{command:?}");
     }
-    let svg = |code: u32| between(&js, &format!("case {code}: d += "), ";").to_string();
+    let svg = |code: u32| between(js, &format!("case {code}: d += "), ";").to_string();
     assert!(svg(PathCommand::Close.wire_code()).contains('Z'), "Close draws `Z`");
     assert!(js.contains(&format!("case {}:", PathCommand::ArcTo(0.0, 0.0, false, false, 0.0, 0.0).wire_code())));
 }

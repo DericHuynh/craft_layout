@@ -1,12 +1,12 @@
 // Feeds frames craft_ui writes (and corrupted copies of them) to
-// web/craft-canvas.js's decoder, with a canvas that records nothing, and
+// web/craft-headless.js's decoder, with a canvas that records nothing, and
 // checks it agrees with craft_ui's verified frame grammar (`wire`): it
 // accepts exactly the frames the grammar accepts, and reads each accepted
 // frame command for command as the grammar parses it.
 //
 //   node ui/tests/wire.mjs <corpus.json>   (written by tests/repaint.rs)
 import { readFileSync } from 'node:fs';
-import { drawFrame } from '../web/craft-canvas.js';
+import { drawFrame } from '../web/craft-headless.js';
 
 const corpus = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 // A 2D context whose every method does nothing.

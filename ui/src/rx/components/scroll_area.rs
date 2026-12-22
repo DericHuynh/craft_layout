@@ -168,6 +168,7 @@ fn bar<'b>(vertical: bool, offset: super::Bound<'b, (f32, f32)>, range: crate::r
                 event.stop_propagation();
             });
         let grip = div().rounded_full()
+            .on(crate::rx::DragCancel, move |cx, _| cx[dragging] = None)
             .on(crate::rx::Hover, move |cx, &on| cx[thumb_hovered] = on)
             .on(crate::rx::Drag, move |cx, event| {
                 use crate::events::DragPhase;
@@ -181,7 +182,8 @@ fn bar<'b>(vertical: bool, offset: super::Bound<'b, (f32, f32)>, range: crate::r
             .style_with(move |cx, s| {
                 let Some(t) = thumb(cx) else { return s.invisible() };
                 let thick = if cx[thumb_hovered] || cx[dragging].is_some() { THICK } else { THIN };
-                let s = s.bg(if cx[thumb_hovered] { colors.scrollbar_thumb_hover } else { colors.scrollbar_thumb });
+                let s = s.bg(if cx[thumb_hovered] || cx[dragging].is_some() { colors.scrollbar_thumb_hover } else { colors.scrollbar_thumb });
+                let s = if cx[dragging].is_some() { s.outline(1.0, colors.ring).shadow_sm() } else { s };
                 if vertical { s.w(crate::style::px(thick)).h(crate::style::px(t.length)) } else { s.h(crate::style::px(thick)).w(crate::style::px(t.length)) }
             })
             // Along the track at the offset, against the area's edge.

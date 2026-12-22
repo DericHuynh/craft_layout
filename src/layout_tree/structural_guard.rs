@@ -217,6 +217,8 @@ pub(crate) fn reserve_entries<A: InsertionArena>(arena: &mut A, additional: usiz
     arena.try_reserve_slots(additional)
 }
 
+// Return rejected inputs intact. A caller-supplied payload may have an
+// unwinding destructor, which must run outside the no-unwind transaction.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
@@ -224,16 +226,17 @@ pub(crate) fn reserve_entries<A: InsertionArena>(arena: &mut A, additional: usiz
         Ok(key) => final(arena).live_count() == old(arena).live_count() + 1
             && !old(arena).entries().contains_key(key)
             && final(arena).entries() == old(arena).entries().insert(key, value),
-        Err(error) => error == TreeError::Capacity
+        Err((error, rejected)) => error == TreeError::Capacity && rejected == value
             && final(arena).live_count() == old(arena).live_count()
             && final(arena).entries() == old(arena).entries(),
     },
     no_unwind
 ))]
-pub(crate) fn insert_entry<A: InsertionArena>(arena: &mut A, value: A::Value) -> Result<A::Key, TreeError> {
+pub(crate) fn insert_entry<A: InsertionArena>(arena: &mut A, value: A::Value)
+    -> Result<A::Key, (TreeError, A::Value)> {
     match reserve_entries(arena, 1) {
         Ok(()) => Ok(arena.insert_reserved(value)),
-        Err(error) => Err(error),
+        Err(error) => Err((error, value)),
     }
 }
 
@@ -251,15 +254,17 @@ pub(crate) open spec fn optional_entries<A: InsertionModel>(arena: &Option<A>) -
     ensures match result {
         Ok(key) => !optional_entries(old(arena)).contains_key(key)
             && optional_entries(final(arena)) == optional_entries(old(arena)).insert(key, value),
-        Err(error) => error == TreeError::Capacity && optional_entries(final(arena)) == optional_entries(old(arena)),
+        Err((error, rejected)) => error == TreeError::Capacity && rejected == value
+            && optional_entries(final(arena)) == optional_entries(old(arena)),
     },
     no_unwind
 ))]
-pub(crate) fn insert_optional_entry<A: InsertionArena>(arena: &mut Option<A>, value: A::Value) -> Result<A::Key, TreeError> {
+pub(crate) fn insert_optional_entry<A: InsertionArena>(arena: &mut Option<A>, value: A::Value)
+    -> Result<A::Key, (TreeError, A::Value)> {
     if arena.is_none() { *arena = Some(A::empty_slots()); }
     match arena {
         Some(arena) => insert_entry(arena, value),
-        None => Err(TreeError::Capacity),
+        None => Err((TreeError::Capacity, value)),
     }
 }
 
@@ -300,27 +305,29 @@ pub(crate) trait BindContext<K>: ContextModel<K> {
                 _ => false,
             }
         },
-        Err(error) => error == TreeError::Capacity && final(nodes).live_count() == old(nodes).live_count()
+        Err((error, rejected, payload)) => error == TreeError::Capacity
+            && rejected == value && payload == context
+            && final(nodes).live_count() == old(nodes).live_count()
             && final(nodes).entries() == old(nodes).entries()
             && optional_entries(final(contexts)) == optional_entries(old(contexts)),
     },
     no_unwind
 ))]
 pub(crate) fn insert_record<A, C>(nodes: &mut A, contexts: &mut Option<C>, value: A::Value, context: Option<C::Value>)
-    -> Result<(A::Key, Option<C::Key>), TreeError>
+    -> Result<(A::Key, Option<C::Key>), (TreeError, A::Value, Option<C::Value>)>
 where
     A: InsertionArena,
     C: InsertionArena,
     A::Value: BindContext<C::Key>,
 {
     if let Err(error) = reserve_entries(nodes, 1) {
-        return Err(error);
+        return Err((error, value, context));
     }
     let (value, context_key) = match context {
         Some(payload) => {
             let key = match insert_optional_entry(contexts, payload) {
                 Ok(key) => key,
-                Err(error) => return Err(error),
+                Err((error, payload)) => return Err((error, value, Some(payload))),
             };
             (value.bind_context(key), Some(key))
         }
@@ -493,4 +500,52 @@ fn path_is_complete<A: MoveParents>(
     Ghost(complete_path(store.links(), path@, parent, live))
 }
 
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    struct Token<'a>(&'a Cell<usize>);
+    impl Drop for Token<'_> {
+        fn drop(&mut self) { self.0.set(self.0.get() + 1); }
+    }
+    impl ContextModel<()> for Token<'_> {}
+    impl BindContext<()> for Token<'_> {
+        fn bind_context(self, _: ()) -> Self { self }
+    }
+
+    // Fail first on the node reservation, then on the context reservation.
+    struct Arena<'a> { full: bool, item: Option<Token<'a>> }
+    impl<'a> InsertionModel for Arena<'a> {
+        type Key = ();
+        type Value = Token<'a>;
+    }
+    impl InsertionArena for Arena<'_> {
+        fn empty_slots() -> Self { Self { full: false, item: None } }
+        fn count(&self) -> usize { usize::from(self.item.is_some()) }
+        fn try_reserve_slots(&mut self, _: usize) -> Result<(), TreeError> {
+            if self.full { Err(TreeError::Capacity) } else { Ok(()) }
+        }
+        fn insert_reserved(&mut self, value: Self::Value) { self.item = Some(value); }
+    }
+
+    #[test]
+    fn rejected_record_returns_both_inputs_without_installing_or_dropping_them() {
+        for nodes_full in [true, false] {
+            let drops = Cell::new(0);
+            let mut nodes = Arena { full: nodes_full, item: None };
+            let mut contexts = Some(Arena { full: !nodes_full, item: None });
+            let (error, node, context) = insert_record(
+                &mut nodes, &mut contexts, Token(&drops), Some(Token(&drops)),
+            ).unwrap_err();
+            assert_eq!(error, TreeError::Capacity);
+            assert!(nodes.item.is_none() && contexts.as_ref().unwrap().item.is_none());
+            assert_eq!(drops.get(), 0);
+            drop((node, context));
+            assert_eq!(drops.get(), 2);
+        }
+    }
 }

@@ -67,6 +67,16 @@ pub(crate) struct Row { table: u32, slot: u32 }
 impl Row {
     pub(crate) const NONE: Row = Row { table: 0, slot: 0 };
     pub(super) fn new(table: u32, slot: u32) -> Row { Row { table, slot } }
+
+    /// A preview is mounted outside its source row. Preserve the capture
+    /// both for its builder and for bindings that run after it returns.
+    pub(super) fn preview<'c>(self, build: impl FnOnce() -> View<'c>) -> View<'c> {
+        if self == Self::NONE { return build(); }
+        let mut contexts = super::context::captured();
+        Rc::make_mut(&mut contexts).push((core::any::TypeId::of::<Row>(), Rc::new(self)));
+        let view = super::context::with_contexts(contexts.clone(), build);
+        View(Inner::Contexts(contexts, Box::new(view)))
+    }
 }
 
 crate::local::ui_local! {
@@ -156,7 +166,10 @@ impl<K: Ord + Clone + 'static, V: 'static> Item<'_, K, V> {
         let slot = match self.fixed {
             Some(slot) => slot,
             None => {
-                let row = CURRENT.with(|c| c.get());
+                let mut row = current();
+                if row.table != self.rows.table {
+                    row = super::context::with_context::<Row, _>(|r| *r).unwrap_or(Row::NONE);
+                }
                 assert!(row.table == self.rows.table, "a template's item read outside its rows' rules (read it in a closure, not while building)");
                 row.slot
             }
@@ -216,8 +229,8 @@ pub(super) struct Site<'b> {
     names: [Option<crate::name::NameId>; 3],
     text: Option<SiteOf<'b, super::Text, TextAt>>,
     own_theme: Option<crate::theme::RxTheme>,
-    /// Its conditions' tests, and whether one is a `has`.
-    tests: Option<(Rc<[crate::condition::Condition]>, bool)>,
+    /// Style conditions and their shared input dependencies.
+    tests: Option<super::layout::Track>,
     /// A static style that reads tokens: resolved again when the theme
     /// changes.
     themed: Option<Rc<StyleRefinement>>,
@@ -254,13 +267,14 @@ fn unshareable(view: &View<'_>) -> Option<&'static str> {
     match &view.0 {
         Inner::Empty => None,
         Inner::Many(views) => views.iter().find_map(unshareable),
+        Inner::Styled(style, _) if style.component_motion().is_some() => Some("a transition"),
         Inner::Styled(_, view) => unshareable(view),
         Inner::Element(e) => {
-            if e.transition.is_some() { return Some("a transition"); }
+            if e.transition.is_some() || e.style.component_motion().is_some() { return Some("a transition"); }
             if e.id.is_some() { return Some("an id"); }
             if e.bounds.is_some() || e.node_ref.is_some() { return Some("its bounds or node read"); }
             if matches!(e.text, Some(super::element::TextRule::Borrowed(_))) { return Some("borrowed text"); }
-            if !e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none() && o.restore_target.is_none() && o.restore_callback.is_none()) { return Some("an anchored or dismissable overlay"); }
+            if !e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none() && o.initial_focus.is_none() && o.restore_target.is_none() && o.restore_callback.is_none()) { return Some("an anchored or dismissable overlay"); }
             if e.scrolling.is_some() { return Some("scrolling"); }
             if !e.drawing.as_ref().is_none_or(|d| d.canvas.is_none() && d.flash.is_none()) { return Some("a canvas or flash"); }
             e.children.iter().find_map(unshareable)
@@ -275,23 +289,51 @@ pub(super) fn own_rows(view: &View<'_>, at: &'static core::panic::Location<'stat
     super::holes::TemplateHoles { own_rows: Some(at), unshareable: unshareable(view), ..Default::default() }
 }
 
+/// One window pointer can capture at most one of this template's sources.
+/// No per-row registration, even for templates with several source sites.
+#[derive(Default)]
+pub(super) struct Capture(core::cell::Cell<Option<(Row, HandlerId<()>)>>);
+
+impl Capture {
+    pub(super) fn begin(&self, row: Row, clear: HandlerId<()>) { self.0.set(Some((row, clear))); }
+    pub(super) fn end(&self) { self.0.set(None); }
+
+    fn retire(&self, cx: &mut Ctx<'_>, row: Row) {
+        // Also invalidate a press that has not crossed the drag slop yet.
+        // A recycled virtual row keeps its element and slot.
+        graph::peek(|g| {
+            let Some(source) = g.pointer.drag.as_ref().map(|d| d.source) else { return };
+            if g.data(source).and_then(|d| d.extra()?.row) == Some(row) {
+                g.cancel_pointer_interaction();
+                g.pointer.pressed.clear();
+            }
+        });
+        // Closing after settle would let the preview's pending bindings
+        // read the missing key. Close its branch in this very transaction,
+        // including when the drop itself removed the row.
+        if let Some((owner, clear)) = self.0.get() && owner == row {
+            cx.call(local(clear), &());
+        }
+    }
+}
+
 /// `view`'s sites, their rules sites of row table `table` (`rows` its id)
 /// in `cx`'s scope.
-fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out: &mut Vec<Site<'b>>) {
+fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out: &mut Vec<Site<'b>>, capture: &mut Option<&'b Capture>) {
     match view.0 {
         Inner::Empty => {}
-        Inner::Many(views) => for view in views { compile(cx, table, rows, view, out) },
-        Inner::Styled(style, view) => compile(cx, table, rows, view.styled_tops(&style), out),
-        Inner::Element(element) => out.push(site(cx, table, rows, *element)),
+        Inner::Many(views) => for view in views { compile(cx, table, rows, view, out, capture) },
+        Inner::Styled(style, view) => compile(cx, table, rows, view.styled_tops(&style), out, capture),
+        Inner::Element(element) => out.push(site(cx, table, rows, *element, capture)),
         _ => unreachable!("a shareable view"),
     }
 }
 
-fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
+fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>, capture: &mut Option<&'b Capture>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
     let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, mut conditions, names, style: mut base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children, wraps: _ } = element;
     let Semantics { role, label, description, role_description, live, href, value, value_text, controls, label_source, description_source, details_source, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
-    let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
+    let Overlay { modal, inert, drag, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
     let layout = crate::style::scoped_layout();
     let own_theme = subtree_theme();
@@ -339,8 +381,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
         graph::peek(|graph| graph.intern_layers(list.clone())).unwrap_or_else(|| list.into())
     });
     let tests = (!conditions.is_empty()).then(|| {
-        let has = conditions.iter().any(|(c, _)| c.terms().iter().any(|k| matches!(k, crate::condition::Kind::Has(_))));
-        (conditions.iter().map(|(c, _)| c.clone()).collect::<Rc<[_]>>(), has)
+        super::layout::Track::conditions(conditions.iter().map(|(c, _)| c.clone()).collect())
     });
     let conditions = super::template::conditions(conditions.into_iter().map(|(_, r)| r).collect());
     let themed = base.uses_theme() || !reactive.is_empty() || conditions.iter().any(|r| r.uses_theme());
@@ -406,13 +447,17 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     for (bit, f) in app_states { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::StateBit(bit, on))); }
     for (state, f) in flags { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::State(state, on))); }
     let semantics = (role.is_some() || label.is_some() || href.is_some() || description.is_some() || role_description.is_some() || declared != Default::default()).then_some((role, label, href, (description, role_description), declared));
-    let handlers = (!handlers.is_empty()).then(|| {
+    let handlers = (!handlers.is_empty() || drag.is_some()).then(|| {
         let mut bound = crate::events::Handlers::default();
         for bind in handlers { bind(&mut bound, cx, None); }
+        if let Some(source) = drag {
+            let capture = *capture.get_or_insert_with(|| cx.alloc(Capture::default()));
+            source.attach(cx, &mut bound, Some(capture));
+        }
         Rc::new(bound)
     });
     let mut sites = Vec::new();
-    for child in children { compile(cx, table, rows, child, &mut sites); }
+    for child in children { compile(cx, table, rows, child, &mut sites, capture); }
     Site { kind, made_at, made, layers, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites, own, fixed_text, message }
 }
 
@@ -461,9 +506,8 @@ fn instantiate(cx: &mut Ui<'_>, sites: &[Site<'_>], parent: El, row: Row, tops: 
                 (extra.peer, extra.container) = (site.names[1], site.names[2]);
             });
         }
-        let holding = site.tests.as_ref().map(|(tests, has)| {
-            if *has { graph::with(|graph| graph.watch_has(el)); }
-            super::layout::track_new(cx, el, super::layout::Track::Conditions(tests.clone()), super::layout::pick_conditions, 0)
+        let holding = site.tests.as_ref().map(|tests| {
+            super::layout::track_new(cx, el, tests.clone(), super::layout::pick_conditions, 0)
         });
         if let Some(base) = &site.themed {
             let themed = crate::graph::Themed { base: base.clone(), theme: site.own_theme.clone(), layout: site.layout };
@@ -493,7 +537,7 @@ fn instantiate(cx: &mut Ui<'_>, sites: &[Site<'_>], parent: El, row: Row, tops: 
             }
         }
         if site.focusable { graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.focusable = true }); }
-        if let Some(kind) = site.modal { graph::send(Command::FocusScope(el, kind)); }
+        if let Some(kind) = site.modal { graph::send(Command::FocusScope(el, kind, None)); }
         if let Some((data, mirrored, stroke_width, fill)) = site.icon {
             graph::with(|graph| graph.set_icon(el, Some(crate::graph::IconPaint { data, mirrored, stroke_width, fill })));
         }
@@ -529,11 +573,13 @@ struct Rekeys<'b, K: 'static, V: 'static> {
     rows: &'b Rows<K>,
     table: Table<'b>,
     source: Keyed<'b, K, V>,
+    capture: Option<&'b Capture>,
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Rekey<'b, K> for Rekeys<'b, K, V> {
     fn rekey(&self, cx: &mut Ctx<'b>, old: &K, new: K) -> bool {
         let Some(slot) = self.rows.slot_of(old) else { return false };
+        if let Some(capture) = self.capture { capture.retire(cx, Row::new(self.rows.table, slot)); }
         let source = self.source;
         let row = self.rows.insert(slot, new.clone());
         cx.rekey_row(self.table, row.slot, |cx| { let _ = cx.get(source, &new); });
@@ -556,17 +602,20 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
             // The style the list was given goes on each row's top sites.
             let view = match super::context::view_style() { Some(style) => view.styled_tops(&style), None => view };
             let mut sites = Vec::new();
-            compile(cx, table, rows.table, view, &mut sites);
+            let mut capture = None;
+            compile(cx, table, rows.table, view, &mut sites, &mut capture);
             if super::holes::recording() { super::holes::note(analyse(&sites)); }
             let checked = super::holes::checking().then(|| super::holes::Checked::new(&analyse(&sites)));
             let sites: &'b [Site<'b>] = &**cx.alloc(sites);
-            let rekeys: &'b dyn Rekey<'b, K> = cx.alloc(Rekeys { rows, table, source });
+            // Keep the table, keys and optional capture in one shared owner.
+            // Per-row cleanup needs only its address, even on a non-draggable list.
+            let rekeys: &'b Rekeys<'b, K, V> = cx.alloc(Rekeys { rows, table, source, capture });
             return list(Box::new(move |super::regions::Row { cx, item, .. }| {
                 let key = cx.untracked(item).clone();
                 let checked = checked.clone();
                 View(Inner::Placed(Box::new(move |cx: &mut Ui<'_>, parent: El| {
-                    let slot = cx.add_row(table, |cx| { let _ = cx.get(source.within(), &key); });
-                    let row = rows.insert(slot, key);
+                    let slot = cx.add_row(rekeys.table, |cx| { let _ = cx.get(rekeys.source.within(), &key); });
+                    let row = rekeys.rows.insert(slot, key);
                     let mut tops = Vec::new();
                     instantiate(cx, sites, parent, row, Some(&mut tops));
                     if let Some(checked) = &checked { checked.add(row.slot, &tops); }
@@ -574,11 +623,12 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
                     // Held as long as the row: no room to grow.
                     let tops = tops.into_boxed_slice();
                     cx.on_cleanup(move |cx| {
+                        if let Some(capture) = rekeys.capture { capture.retire(cx, row); }
                         // SAFETY: the table's scope ends after its rows.
-                        cx.end_row(unsafe { erase::<_, Table<'_>>(table) }, row.slot);
+                        cx.end_row(unsafe { erase::<_, Table<'_>>(rekeys.table) }, row.slot);
                         for el in tops { graph::send(Command::Remove(el)); }
                         if let Some(checked) = &checked { checked.remove(row.slot); }
-                        rows.remove(row);
+                        rekeys.rows.remove(row);
                     });
                 })))
             }), Some(rekeys));

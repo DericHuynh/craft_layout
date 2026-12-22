@@ -100,8 +100,8 @@ mod overlays;
 mod inputs;
 mod pool;
 use crate::invalidation::class;
-use crate::memory::RustVec;
-use crate::style::attribute::{self, Cache, Inherit};
+#[cfg(any(feature = "std", test))]
+use crate::{memory::RustVec, style::attribute::{self, Cache, Inherit}};
 use inputs::Watched;
 pub(crate) use inputs::Change;
 pub use frame::{Frame, PixelMove};
@@ -218,6 +218,8 @@ pub(crate) struct WindowState {
     pub overlay: El,
     pub viewport: Xy<f32>,
     pub layout_dirty: bool,
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    pub(crate) code_version: u64,
     /// Exposed elements by accessibility id, and the next id to hand out.
     pub(crate) a11y_ids: alloc::collections::BTreeMap<u64, El>,
     pub(crate) next_a11y: u64,
@@ -325,8 +327,11 @@ pub(crate) struct WindowState {
     flash_scopes: Vec<El>,
     /// Frames painted.
     frame: u64,
-    /// The next frame repaints everything.
+    /// Rebuild every segment and repaint the canvas.
     full_repaint: bool,
+    /// Resizing discarded the canvas, but the segment cache is still valid
+    /// for elements whose inputs did not change.
+    canvas_cleared: bool,
     /// Device pixels per logical pixel.
     pub(crate) scale: f32,
     /// Whether paint's frames were the elements' corners when it last
@@ -420,6 +425,12 @@ mod tests {
         with(|g| {
             assert!(g.data(title).unwrap().rtl());
             assert!(g.data(row).unwrap().rtl());
+            let mut cached = g.style_resolver();
+            for el in [title, row] {
+                let expected = g.layout_rules_walk(el);
+                assert_eq!(cached(el).0, expected);
+                assert_eq!(g.data(el).unwrap().resolved.as_ref().unwrap().layout_rules(), expected);
+            }
             for id in [Ids::List, Ids::Row(1)] {
                 assert!(!g.data(g.find_id(Id::new(id)).unwrap()).unwrap().rtl());
             }
@@ -483,18 +494,34 @@ mod tests {
             })).into()
         });
         h.frame();
-        let deep = || with(|graph| graph.find_id(Id::new(Ids::D(1))).map(|el| graph.resolved_text(el).color)).flatten();
-        let outer = deep().unwrap();
+        // Keep the reference cache between frames. Check both the early
+        // cutoff and eviction, then compare the cache and the live scene
+        // with a fresh walk from the root.
+        let mut cache = hashbrown::HashMap::new();
+        let mut deep = |changed: Option<bool>| with(|graph| {
+            let el = graph.find_id(Id::new(Ids::D(1)))?;
+            let style = super::rules::TextStyle(graph);
+            if let Some(changed) = changed {
+                let edited = graph.find_id(Id::new(Ids::D(0))).unwrap();
+                assert_eq!(super::attribute::edited(&style, &mut cache, edited), changed);
+                assert_eq!(cache.contains_key(&el), !changed);
+            }
+            let text = super::attribute::resolve::<super::RustVec, _, _>(&style, &mut cache, el);
+            assert_eq!(text, graph.resolved_text_walk(el));
+            assert_eq!(text, graph.data(el).unwrap().text_style());
+            Some(text.color)
+        }).flatten();
+        let outer = deep(None).unwrap();
         // The color it inherits anyway, set on the element itself: its
         // resolved style is the same.
         inner.set(Some(0x112233));
         h.frame();
-        assert_eq!(deep(), Some(outer));
+        assert_eq!(deep(Some(false)), Some(outer));
         // Another color: the subtree follows.
         inner.set(Some(0x445566));
         h.frame();
-        assert_eq!(deep(), Some(rgb(0x445566).into()));
-        assert_ne!(deep(), Some(outer));
+        assert_eq!(deep(Some(true)), Some(rgb(0x445566).into()));
+        assert_ne!(deep(None), Some(outer));
         // Removed: it is gone.
         let el = with(|graph| graph.find_id(Id::new(Ids::D(1)))).flatten().unwrap();
         shown.set(false);
@@ -727,7 +754,7 @@ pub(crate) struct Focus {
     /// Open focus scopes, oldest first, with the previous focus and its visibility.
     pub(crate) modals: Vec<(El, Option<El>, bool, FocusScope)>,
     /// A modal that just opened: focus moves into it once it is built.
-    pub(crate) modal_focus: Option<(El, bool)>,
+    pub(crate) modal_focus: Option<(El, bool, Option<crate::name::NameId>)>,
     /// Each landmark focus was in, with the element it was last on there:
     /// where F6 takes focus back to (`crate::focus`).
     pub(crate) landmark_last: Vec<(El, El)>,
@@ -737,6 +764,7 @@ pub(crate) struct Focus {
 
 #[derive(Default)]
 pub(crate) struct FocusScopeSetup {
+    pub(crate) initial_focus: Option<crate::name::NameId>,
     pub(crate) kind: Option<FocusScope>,
     pub(crate) restore_to: Option<El>,
     pub(crate) restore_with: Option<crate::focus::RestoreCallback>,

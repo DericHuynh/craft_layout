@@ -12,19 +12,34 @@
 use super::*;
 
 impl Graph<'_> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    pub(crate) fn refresh_code(&mut self) {
+        let version = craft_planes::hot::render_version();
+        if version != self.code_version {
+            self.code_version = version;
+            self.layout_dirty = true;
+            self.paint_dirty = true;
+            self.full_repaint = true;
+        }
+    }
+
     /// The window is now `width` × `height`: what reads its size (screen
     /// lengths, `env::Env::Window`) is told, and scrolls count as moved.
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
         if self.viewport != Xy::new(width, height) {
             self.scroll_epoch += 1;
-            // A new viewport invalidates every distance measured against the old
-            // edges. Rebase the queue without adding fictitious scroll travel.
-            self.scroll_travel = 0;
-            self.stale.viewport_changed();
+            // The demand rectangle extends one viewport in each direction.
+            // Its furthest edge advances by at most twice the device size
+            // increase. Charge that distance instead of waking every row on
+            // each one-pixel resize. Shrinking cannot bring a row closer.
+            let before = self.viewport_px();
+            self.viewport = Xy::new(width, height);
+            let after = self.viewport_px();
+            let growth = (after.x1 - before.x1).max(after.y1 - before.y1).max(0);
+            self.scroll_travel += 2 * i64::from(growth);
             { let t = &mut self.tree.touched; t.all = t.watched; }
             crate::rx::env::changed(crate::rx::env::Env::Window);
         }
-        self.viewport = Xy::new(width, height);
         WINDOW_SIZE.with(|s| s.set(self.viewport));
         scene::viewport(&mut self.tree, self.win.viewport);
         // Screen lengths are the only parameters that read the window; the
@@ -36,8 +51,11 @@ impl Graph<'_> {
             self.refresh_params(el);
         }
         self.layout_dirty = true;
-        // A resized canvas starts blank.
-        self.invalidate_all();
+        // A resized canvas starts blank. Layout moves, viewport readers
+        // and newly visible stale elements queue their own paint work.
+        // Leave any pending rebuild (e.g. a scale change) in force.
+        self.canvas_cleared = true;
+        self.paint_dirty = true;
     }
 
     /// Snap rectangle edges to a grid of `scale` device pixels per logical
@@ -47,6 +65,7 @@ impl Graph<'_> {
         self.pixel_scale = scale.and_then(|scale| craft_flat::declare::PixelScale::new(crate::math::factor(scale)));
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
         frame::set_frame_scale(self.scale);
+        self.stale.invalidate_distances();
         self.layout_dirty = true;
         self.invalidate_all();
     }

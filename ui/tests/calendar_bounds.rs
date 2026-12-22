@@ -55,3 +55,30 @@ fn partial_month_bounds_clip_cursor_navigation_and_ignore_disabled_picks() {
     app.press(Key::Enter);
     assert_eq!(&*seen.borrow(), &[day(2024, 8, 3), day(2025, 2, 3)]);
 }
+
+#[test]
+fn focus_and_pointer_pick_the_date_shown_in_an_adjacent_month_cell() {
+    let selected = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = selected.clone();
+    let mut app = Harness::rx(360.0, 410.0, move |cx| {
+        Calendar::new(cx.input(None::<Date>)).today(day(2026, 9, 17))
+            .on_select(move |_, picked| seen.set(*picked)).into()
+    });
+    app.focus(Role::Button.labeled("Thursday, October 1, 2026")).press(Key::Enter);
+    assert_eq!(selected.get(), Some(day(2026, 10, 1)));
+    app.click(Role::Button.labeled("Wednesday, September 30, 2026"));
+    assert_eq!(selected.get(), Some(day(2026, 9, 30)));
+}
+
+#[test]
+fn zero_padded_hours_in_twelve_hour_mode() {
+    use craft_ui::rx::components::{HourCycle, TimeField};
+    let mut app = Harness::rx(360.0, 140.0, |cx| {
+        TimeField::new(cx.input(None)).hour_cycle(HourCycle::H12).into()
+    });
+    app.focus(Role::SpinButton.labeled("Hour")).type_text("0130p");
+    let read = |name| app.accessibility().into_iter().find(|n| n.role == Role::SpinButton && n.name == name).unwrap().value.unwrap()[0];
+    assert_eq!(read("Hour"), 1.0);
+    assert_eq!(read("Minute"), 30.0);
+    assert_eq!(read("AM or PM"), 1.0);
+}

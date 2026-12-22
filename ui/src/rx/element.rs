@@ -10,6 +10,12 @@ use super::*;
 /// Text that follows cells: a rule giving a [`Text`](super::Text) in `cx`.
 pub type TextFn<'b> = Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>;
 
+// Dispatch while the callback still has its application type. By the time
+// a rule reaches a binding family, unrelated builders share one dyn Fn type.
+pub(super) fn boxed_rule<'b, T>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> Box<dyn Fn(&Ctx<'b>) -> T + 'b> {
+    Box::new(move |cx| craft_planes::hot::call(|| f(cx)))
+}
+
 /// A fixed text's rule: its words; a message's, translated again when the
 /// locale changes.
 pub(crate) fn fixed_text<'b>(text: super::Text) -> TextFn<'b> {
@@ -29,7 +35,7 @@ pub(crate) fn fixed_text<'b>(text: super::Text) -> TextFn<'b> {
 /// option label. Resolve it in the binding's current language as well.
 fn built_text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> TextFn<'b> {
     Box::new(move |cx| {
-        let text = f(cx).into();
+        let text: super::Text = craft_planes::hot::call(|| f(cx).into());
         if text.translates() {
             super::env::track(cx, super::env::Env::Settings);
             super::env::track(cx, super::env::Env::App);
@@ -89,6 +95,18 @@ pub struct View<'b>(pub(crate) Inner<'b>);
 pub trait IntoView<'b> {
     /// This value as a view, ready to be a child.
     fn into_view(self) -> View<'b>;
+
+    /// Hide this view without losing its mounted state. A fixed true
+    /// flag leaves the view unchanged. For lazy mounting use `show`.
+    fn visible_if(self, shown: impl super::components::IntoFlag<'b>) -> View<'b>
+    where Self: Sized {
+        let view = self.into_view();
+        match shown.into_flag() {
+            super::components::Prop::Const(true) => view,
+            super::components::Prop::Const(false) => view.hidden_unless(|_| false),
+            super::components::Prop::Rule(shown) => view.hidden_unless(shown),
+        }
+    }
 }
 
 
@@ -433,10 +451,78 @@ pub(crate) struct Semantics<'b> {
     pub(crate) declared: crate::a11y::Declared,
 }
 
+/// A data drag owns a preview only while captured. Keep these builders off
+/// ordinary elements, and the pointer position separate from the payload.
+#[derive(Default)]
+pub(super) struct DragSource<'b> {
+    data: Vec<Box<dyn Fn(&Ctx<'b>) -> crate::events::DragData + 'b>>,
+    preview: Option<super::drag::PreviewContent<'b, crate::events::DragData>>,
+}
+
+impl<'b> super::drag::DragPreview<'b> for Element<'b> {
+    type Item = crate::events::DragData;
+
+    fn preview_slot(&mut self) -> &mut Option<super::drag::PreviewContent<'b, Self::Item>> {
+        &mut self.overlay_part().drag.get_or_insert_with(Default::default).preview
+    }
+}
+
+impl<'b> DragSource<'b> {
+    pub(super) fn attach(
+        self, cx: &mut Ui<'b>, handlers: &mut crate::events::Handlers<'static>,
+        capture: Option<&'b super::template::Capture>,
+    ) {
+        use crate::events::SourceDrag;
+        let DragSource { data, preview } = self;
+        if data.is_empty() { return; }
+        let parent = cx.this();
+        let custom = preview.is_some();
+        let active = cx.alloc(core::cell::Cell::new(None::<(Child<'b>, (f32, f32))>));
+        let point = cx.input((0.0, 0.0));
+        let clear = cx.handler(move |cx, _: &()| {
+            if let Some((child, _)) = active.take() {
+                if let Some(capture) = capture { capture.end(); }
+                cx.dispose(child);
+            }
+        });
+        let handler = cx.handler(move |cx, event: &SourceDrag| {
+            if let Some(slot) = &event.start {
+                for offer in &data { slot.set(offer(cx)); }
+                // A template shares this handler between rows. Capture the
+                // pressed element, never a hit under the moving pointer.
+                // Show the displayed name, not private data such as paths.
+                let Some((source, bounds, title)) = graph::with(|g| {
+                    let source = g.pointer.drag.as_ref()?.source;
+                    Some((source, g.bounds(source)?, if custom { String::new() } else { g.text_content(source) }))
+                }).flatten() else { return };
+                if !crate::events::after_pointer_press(clear) { return; }
+                let (size, (dx, dy)) = super::drag::preview_geometry(bounds, event.from, custom);
+                cx[point] = (event.point.0 - dx, event.point.1 - dy);
+                let row = super::template::current();
+                // Give just the gesture a scope. A retiring row can dispose
+                // its preview's bindings before any read of the removed key.
+                let (child, ()) = super::scope_raw(cx, parent, |scoped| {
+                    let sub = super::sub(scoped).nested();
+                    let content = preview.as_ref().zip(slot.0.borrow().as_ref()).map(|(render, item)|
+                        row.preview(|| render(sub, core::slice::from_ref(item))));
+                    let layer = super::drag::preview_layer(point.within(), content, Text::data(title), Some(size));
+                    super::mount::mount_view(sub, layer, source);
+                });
+                active.set(Some((child, (dx, dy))));
+                if let Some(capture) = capture { capture.begin(row, clear); }
+            } else if let Some((_, (dx, dy))) = active.get() {
+                cx[point] = (event.point.0 - dx, event.point.1 - dy);
+            }
+        });
+        handlers.drag = Some(Box::new(move |event| call(handler, event)));
+    }
+}
+
 /// Being an overlay or a focus scope: where it is placed, what dismisses it, when it is inert. An element has this part only when one of its builders set
 /// it.
 #[derive(Default)]
 pub(crate) struct Overlay<'b> {
+    pub(super) drag: Option<Box<DragSource<'b>>>,
     /// Where it is placed in the overlay layer: next to an element, or in
     /// the window's center.
     pub(crate) anchor: Option<(Option<Input<'b, Option<crate::view::ElementRef>>>, crate::graph::Placement, f32)>,
@@ -445,6 +531,7 @@ pub(crate) struct Overlay<'b> {
     /// Whether it is a focus scope: focus enters it when it opens and
     /// returns when it goes; `true` keeps Tab inside (a modal).
     pub(crate) modal: Option<crate::graph::FocusScope>,
+    pub(crate) initial_focus: Option<crate::name::NameId>,
     pub(crate) restore_target: Option<Input<'b, Option<crate::view::ElementRef>>>,
     pub(crate) restore_callback: Option<crate::focus::RestoreCallback>,
     /// What an outside press or Escape does (an overlay's).
@@ -661,7 +748,7 @@ pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> Element
 pub fn text_of<'b>(f: impl for<'a> Fn(&'a Ctx<'b>) -> &'a str + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;
-    element.text = Some(TextRule::Borrowed(Box::new(f)));
+    element.text = Some(TextRule::Borrowed(Box::new(move |cx| craft_planes::hot::call(|| f(cx)))));
     element
 }
 
@@ -830,9 +917,12 @@ impl<'b> Element<'b> {
     }
     /// A drag source: a press on it moved past a few pixels starts a drag
     /// carrying `f`'s data (it is in `State::Dragging` meanwhile), dropped
-    /// where the pointer is released (`.on(Dropped, ..)`).
-    pub fn drag_data(self, f: impl Fn(&Ctx<'b>) -> crate::events::DragData + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, slot: &crate::events::DragSlot| slot.set(f(cx))); h.drag.push(Box::new(move |slot| call(id, slot))) })
+    /// where the pointer is released (`.on(Dropped, ..)`). By default the
+    /// preview shows the source's visible text. Customize it with
+    /// [`DragPreview::drag_preview`](super::drag::DragPreview::drag_preview).
+    pub fn drag_data(mut self, f: impl Fn(&Ctx<'b>) -> crate::events::DragData + 'b) -> Self {
+        self.overlay_part().drag.get_or_insert_with(Default::default).data.push(Box::new(f));
+        self
     }
     pub(super) fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
         self.handlers.push(Box::new(move |handlers, cx, _| bind(handlers, cx)));
@@ -840,7 +930,10 @@ impl<'b> Element<'b> {
     }
     /// Paint this element with `paint`, given its size; it repaints when a
     /// cell it reads changes (read [`time`] to animate).
-    pub fn paint(mut self, paint: impl Fn(&Ctx<'b>, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self { self.drawing_part().canvas = Some(Box::new(paint)); self }
+    pub fn paint(mut self, paint: impl Fn(&Ctx<'b>, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self {
+        self.drawing_part().canvas = Some(Box::new(move |cx, canvas, bounds| craft_planes::hot::call(|| paint(cx, canvas, bounds))));
+        self
+    }
     /// A style while `condition` holds: a state (`State::Hover`,
     /// `State::group(Card, State::Hover)`), a preference
     /// (`env::Pref(Density::Compact)`), a container's size
@@ -926,6 +1019,12 @@ impl<'b> Element<'b> {
     pub fn restoring_focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Restore); self }
     /// Once focus enters, keep it within this scope without treating the rest of the page as a modal background.
     pub fn containing_focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Contain); self }
+    /// Prefer a control with this ID inside the opening scope. If absent,
+    /// hidden or disabled the normal first Tab stop receives focus.
+    pub fn initial_focus(mut self, target: impl crate::name::Names<crate::name::kind::Id>) -> Self {
+        self.overlay_part().initial_focus = Some(crate::name::intern(&target));
+        self
+    }
     /// Where a focus scope returns focus on closing, if this node is still
     /// mounted and visible. Otherwise it uses its opener.
     pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.overlay_part().restore_target = Some(target); self }
@@ -970,16 +1069,16 @@ impl<'b> Element<'b> {
     pub fn flash_updates(self, on: bool) -> Self { self.flash_updates_with(move |_| on) }
     /// `flash_updates`, following `f`: a settings toggle can turn it on and
     /// off.
-    pub fn flash_updates_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.drawing_part().flash = Some(Box::new(f)); self }
+    pub fn flash_updates_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.drawing_part().flash = Some(boxed_rule(f)); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).
-    pub fn tab_stop(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.tab_stop = Some(Box::new(f)); self }
+    pub fn tab_stop(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.tab_stop = Some(boxed_rule(f)); self }
     /// Its role for assistive technology (`Role::Button`, …).
     pub fn role(mut self, role: crate::a11y::Role) -> Self { self.semantics_part().role = Some(role); self }
     /// The address a link goes to, for assistive technology.
     pub fn href(mut self, href: &str) -> Self { self.semantics_part().href = Some(String::from(href)); self }
     /// A range's value, minimum and maximum (a progress bar, a slider),
     /// following `f`.
-    pub fn aria_value(mut self, f: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b) -> Self { self.semantics_part().value = Some(Box::new(f)); self }
+    pub fn aria_value(mut self, f: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b) -> Self { self.semantics_part().value = Some(boxed_rule(f)); self }
     /// Its value as assistive technology reads it, following cells (a
     /// combobox's chosen item).
     pub fn aria_value_text<T: Into<super::Text>>(self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
@@ -1147,7 +1246,7 @@ impl<'b> Element<'b> {
     /// following cells: an option of a list whose items come and go, or
     /// a windowed list's row that a scroll gives another key. `None`
     /// leaves the tree to count them from its siblings.
-    pub fn aria_set_position_with(mut self, f: impl Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b) -> Self { self.semantics_part().set_position_rule = Some(Box::new(f)); self }
+    pub fn aria_set_position_with(mut self, f: impl Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b) -> Self { self.semantics_part().set_position_rule = Some(boxed_rule(f)); self }
     /// Where it stands in a tree or a grid ([`Structure`](crate::a11y::Structure)),
     /// declared once: a column header's place.
     pub fn aria_structure(mut self, structure: crate::a11y::Structure) -> Self { self.semantics_part().declared.structure = structure; self }
@@ -1155,7 +1254,7 @@ impl<'b> Element<'b> {
     /// level, a windowed table row's place among all the rows
     /// (`aria-rowindex`) and their count, a cell's column, how a column
     /// header sorts (`aria-sort`).
-    pub fn aria_structure_with(mut self, f: impl Fn(&Ctx<'b>) -> crate::a11y::Structure + 'b) -> Self { self.semantics_part().structure_rule = Some(Box::new(f)); self }
+    pub fn aria_structure_with(mut self, f: impl Fn(&Ctx<'b>) -> crate::a11y::Structure + 'b) -> Self { self.semantics_part().structure_rule = Some(boxed_rule(f)); self }
     /// A control a keyboard operates (`Role::operated_by_keyboard`) that
     /// does not take focus, because `why`: a combobox whose text field takes
     /// it. The audit asks every such control to take focus or say why not
@@ -1216,9 +1315,10 @@ impl<'b> Element<'b> {
     /// assistive technology also hears) or the app's own (`impl Names<kind::State>`),
     /// for `.when(state, ..)` conditions here and in groups and peers.
     pub fn state(mut self, key: impl crate::name::Names<crate::name::kind::State> + 'static, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        let rule = boxed_rule(f);
         match (&key as &dyn core::any::Any).downcast_ref::<crate::a11y::State>() {
-            Some(state) => self.flags.push((*state, Box::new(f))),
-            None => self.app_states.push((crate::condition::state_bit(&key), Box::new(f))),
+            Some(state) => self.flags.push((*state, rule)),
+            None => self.app_states.push((crate::condition::state_bit(&key), rule)),
         }
         self
     }
@@ -1228,7 +1328,7 @@ impl<'b> Element<'b> {
     pub fn transition(mut self, props: crate::motion::Props, motion: crate::motion::Motion) -> Self { self.transition = Some((props, motion)); self }
     /// Inert while `f` holds: it and what is in it take no pointer, focus
     /// or reading (an overlay on its way out).
-    pub fn inert(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.overlay_part().inert = Some(Box::new(f)); self }
+    pub fn inert(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.overlay_part().inert = Some(boxed_rule(f)); self }
     /// Checked while `f` holds.
     pub fn checked(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Checked, f) }
     /// Neither checked nor unchecked while `f` holds (some of a group):
@@ -1332,7 +1432,7 @@ impl<'b> Element<'b> {
     /// Style that follows cells: `f` gets the style so far and returns it
     /// changed, and re-runs when what it reads changes.
     pub fn style_with(mut self, f: impl Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b) -> Self {
-        self.reactive.push(Box::new(f));
+        self.reactive.push(Box::new(move |cx, style| craft_planes::hot::call(|| f(cx, style))));
         self
     }
     /// Its look made again by `make` where its style is computed, once the

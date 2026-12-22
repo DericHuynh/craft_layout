@@ -68,6 +68,30 @@ mod aspect_ratio {
             code_says(&[".contain()"]),
         ].concat());
     }
+
+    /// The picture shrinks in place and can fill the frame again.
+    #[test]
+    fn containing_the_picture_keeps_it_centered() {
+        use craft_ui::prelude::Harness;
+        for (name, width, height) in SIZES {
+            craft_ui::trace::section(0, name);
+            let mut app = Harness::rx(width, height, story_page(Story::AspectRatio));
+            let picture = |app: &Harness| {
+                let bounds = app.bounds("#Ids::Subject");
+                let stage = app.bounds("#Ids::Stage");
+                let (x, y) = bounds.center();
+                (bounds.width, bounds.height, x - stage.x, y - stage.y)
+            };
+            let (w, h, x, y) = picture(&app);
+            app.click("#Arg::Contain").advance(400.);
+            let (small_w, small_h, cx, cy) = picture(&app);
+            assert!(small_w > 0. && small_w < w && small_h > 0. && small_h < h);
+            assert!((cx - x).abs() <= 1. && (cy - y).abs() <= 1.);
+            app.click("#Arg::Contain").advance(400.);
+            let (restored_w, restored_h, _, _) = picture(&app);
+            assert_eq!((restored_w, restored_h), (w, h));
+        }
+    }
 }
 
 mod collapsible {
@@ -155,7 +179,15 @@ mod collapsible {
     #[test]
     fn without_its_chevron() {
         play(Story::Collapsible, [
-            vec![s("click:#Arg::Indicator", "Drop the chevron").check(C::checked("#Arg::Indicator", false))],
+            vec![
+                see("The trigger has a chevron").check(C::icons("@Order details", 1)),
+                s("click:#Arg::Indicator", "Drop the chevron")
+                    .check(C::checked("#Arg::Indicator", false))
+                    .check(C::icons("@Order details", 0)),
+                s("click:Order details", "The trigger still opens the panel")
+                    .check(C::expanded("Order details", true))
+                    .check(C::icons("@Order details", 0)),
+            ],
             code_says(&[".show_indicator(false)"]),
         ].concat());
     }

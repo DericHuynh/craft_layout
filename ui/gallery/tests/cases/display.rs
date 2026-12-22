@@ -1619,6 +1619,44 @@ mod table {
     }
 
     #[test]
+    fn select_all_tracks_selectable_search_results() {
+        play(Story::Table, vec![
+            s("click:#Arg::Disabled", "Disable Enterprise"),
+            s("click:@Select all rows", "Check every enabled row")
+                .check(C::checked("Select all rows", true)).check(C::text("#Ids::Subject", "3 checked")),
+            s("click:#Arg::Search", "Search the checked table"),
+            s("type:ent", "Only disabled Enterprise matches")
+                .check(C::shows("Enterprise")).check(C::structure("Plans", "2 rows"))
+                .check(C::says("Select all rows", "disabled")).check(C::checked("Select all rows", false)),
+            s("type:z", "No plans match, so the header still has nothing to select")
+                .check(C::shows("No plans yet")).check(C::checked("Select all rows", false))
+                .check(C::says("Select all rows", "disabled")),
+            s("key:ctrl-a", "Select the whole search"),
+            s("key:Backspace", "The three previous checks return")
+                .check(C::checked("Select all rows", true)).check(C::never_says("Select all rows", "disabled"))
+                .check(C::text("#Ids::Subject", "3 checked")),
+        ]);
+    }
+
+    #[test]
+    fn reorder_respects_search_sort_and_empty() {
+        play(Story::Table, vec![
+            s("click:#Arg::Search", "Filter the plans"),
+            s("type:pr", "Two plans match").check(C::structure("Plans", "3 rows")),
+            s("click:#Arg::Reorder", "Enable drag sorting without dropping the search")
+                .check(C::hides("Hobby")).check(C::hides("Team")).check(C::structure("Plans", "3 rows")),
+            s("click:@Plan", "Sort the matches alphabetically").check(C::structure("Plan", "sorted ascending")),
+            s("click:Enterprise", "Check the first match").check(C::text("#Ids::Subject", "1 checked")),
+            s("key:Down", "The next sorted match is Pro").check(C::text("#Ids::Value", "On Pro")),
+            s("click:#Arg::Empty", "Hide the draggable rows")
+                .check(C::shows("No plans yet")).check(C::checked("Select all rows", false)),
+            s("click:#Arg::Empty", "Restore the filtered rows, sort, and selection")
+                .check(C::structure("Plans", "3 rows")).check(C::structure("Plan", "sorted ascending"))
+                .check(C::text("#Ids::Subject", "1 checked")),
+        ]);
+    }
+
+    #[test]
     fn rows_reorder_by_drag() {
         play(Story::Table, vec![
             s("click:#Arg::Reorder", "Drag to reorder"),

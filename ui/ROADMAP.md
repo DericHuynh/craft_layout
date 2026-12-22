@@ -264,11 +264,12 @@ only for its props.
 - [x] **Stable toolchain.** `rust-toolchain.toml` pins stable 1.100.1 and
   no crate uses a nightly feature; the suites build and pass on it (CI
   runs them with the CI item below).
-- [x] **The gallery builds without GPU.** `cargo build --release --target
-  wasm32-unknown-unknown` in `gallery/` (no `gpu` feature) builds a
-  `no_std` module (7.25 MB) that draws with the 2D canvas; `index.html`
-  takes the GPU path only when the module exports it. Float rounding goes
-  through `libm`, as `f32::round` is `std`-only.
+- [x] **The gallery builds without GPU for headless tests.**
+  `cargo build --release --target wasm32-unknown-unknown` in `gallery/`
+  builds a `no_std` module for the headless Canvas 2D harness. Float
+  rounding goes through `libm`, as `f32::round` is `std`-only. For the
+  interactive gallery, `gallery/build.sh` enables the `gpu` feature and
+  the page requires WebGPU.
 - [ ] **Wasm under 3 MB** (now 7.75 MB after `wasm-opt -Oz` with the GPU
   renderer and the component tests; 6.31 MB without the tests, the
   `component-tests` feature; the GPU renderer is 0.5 MB. It was 4.99 MB

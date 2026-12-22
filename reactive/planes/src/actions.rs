@@ -1,4 +1,4 @@
-//! Async work beyond cells (`std` feature), craft_reactive's: tasks (a
+//! Async work beyond cells (`std` feature) includes tasks (a
 //! future and what to do with its output), resources (an async cell asking
 //! a question, reloaded on demand), boundaries (`loading`, `catch`), and
 //! actions with optimistic writes undone when the action ends.
@@ -12,6 +12,7 @@
 use super::*;
 use crate::tasks::SlotWaker;
 use core::future::Future;
+use core::pin::Pin;
 use core::task::{Context, Poll};
 use alloc::sync::Arc;
 
@@ -19,9 +20,32 @@ use alloc::sync::Arc;
 pub(crate) const TASKS: u32 = u32::MAX - 2;
 
 /// A task's poll: whether it finished (its output delivered).
-type Job<M, B> = Box<dyn FnMut(&mut Cx<M, B>, &mut Context<'_>) -> bool>;
+type Job<M, B> = Pin<Box<dyn PollJob<Cx<M, B>>>>;
 
-struct JobRec<M: Mode, B: Brand> { generation: u32, poll: Option<Job<M, B>> }
+trait PollJob<C> {
+    fn poll(self: Pin<&mut Self>, cx: &mut C, ctx: &mut Context<'_>) -> bool;
+}
+
+// Pin the producer and callback together in the scheduler's one allocation.
+struct Producer<P, F>(P, F);
+impl<C, P, F: FnMut(Pin<&mut P>, &mut C, &mut Context<'_>) -> bool> PollJob<C> for Producer<P, F> {
+    fn poll(self: Pin<&mut Self>, cx: &mut C, ctx: &mut Context<'_>) -> bool {
+        // SAFETY: only the producer is structurally pinned. We never move
+        // it out, expose an unpinned reference to it, or override Drop.
+        unsafe {
+            let this = self.get_unchecked_mut();
+            (this.1)(Pin::new_unchecked(&mut this.0), cx, ctx)
+        }
+    }
+}
+
+struct JobRec<M: Mode, B: Brand> {
+    generation: u32,
+    owner: (u32, u32),
+    action: Option<(u32, u32)>,
+    poll: Option<Job<M, B>>,
+    waker: Arc<SlotWaker>,
+}
 
 /// An optimistic write's undo: its entry taken off its cell's overlay.
 type Undo<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
@@ -38,7 +62,7 @@ pub(crate) struct Acts<M: Mode, B: Brand> {
     acts: Vec<ActRec<M, B>>,
     acts_free: Vec<u32>,
     /// The action whose `start` or `done` runs.
-    current: Option<u32>,
+    current: Option<(u32, u32)>,
     /// Resources' reload counters (what `reset` looks for), each with its
     /// resource's cell.
     reloads: BTreeMap<Id, Id>,
@@ -50,11 +74,42 @@ pub(crate) struct Acts<M: Mode, B: Brand> {
 }
 
 impl<M: Mode, B: Brand> Acts<M, B> {
+    // A callback may cancel its action and immediately reuse the slot.
+    fn current(&self) -> Option<u32> {
+        let (index, generation) = self.current?;
+        let rec = &self.acts[index as usize];
+        (rec.live && rec.generation == generation).then_some(index)
+    }
+
     /// Whether a live action declared what it changes.
     pub(crate) fn acts_declared(&self) -> bool { self.acts.iter().any(|r| r.live && !r.affects.is_empty()) }
     /// Whether an action waits on an answer.
     pub(crate) fn waits_on_answers(&self) -> bool { !self.reload_waits.is_empty() }
     pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
+}
+
+// Forgotten on successful return. During unwinding restore the enclosing
+// action and retire only the generations still belonging to this frame.
+struct AbortOnPanic<'a, M: Mode, B: Brand> {
+    cx: &'a mut Cx<M, B>,
+    outer: Option<(u32, u32)>,
+    job: Option<(u32, u32)>,
+    action: Option<(u32, u32)>,
+}
+
+impl<M: Mode, B: Brand> Drop for AbortOnPanic<'_, M, B> {
+    fn drop(&mut self) {
+        self.cx.g.get_mut().acts.current = self.outer;
+        if let Some((i, generation)) = self.job {
+            self.cx.drop_job(i, generation);
+        }
+        if let Some((i, generation)) = self.action {
+            let rec = &self.cx.g.get_mut().acts.acts[i as usize];
+            if rec.live && rec.generation == generation {
+                self.cx.end_action(i, false);
+            }
+        }
+    }
 }
 
 /// A task ([`Cx::task`]): to cancel it. A stale one does nothing.
@@ -85,8 +140,14 @@ impl<T, B: Brand> Resource<T, B> {
     pub fn cell(self) -> Async<T, B> { self.cell }
 }
 
+#[cfg(feature = "diagnostics")]
+impl<T, B: Brand, C: Brand> DiagnosticTarget<C> for Resource<T, B> where B: Under<C> {
+    fn diagnostic_id<M: Mode>(self, cx: &Cx<M, C>) -> u64 { self.cell.of(cx) }
+}
+
 impl<T, B: Brand, C: Brand> Handle<C> for Resource<T, B> where B: Under<C> {
     fn raw(self) -> u64 { self.cell.id }
+    fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.cell.stamp), root); }
 }
 
 crate::__lens_place!(write [T, H: Brand] Resource<T, H>);
@@ -100,10 +161,10 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Resource<T, H>> for Cx<M, B> {
 /// An optimistic cell: its source, or the newest optimistic write over it
 /// (an overlay of writes, each by its owner: an action, or a
 /// transaction).
-pub struct Optimistic<T, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { cell: Derived<T, B, Stamp>, overlay: Input<Vec<(u64, T)>, B, Stamp> }
+pub struct Optimistic<T, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { cell: Derived<T, B, Stamp>, overlay: Input<Vec<(u64, T)>, B, Stamp>, owner: (u32, u32) }
 impl<'r, 's, 'p, T> Optimistic<T, Fresh<'r, 's, 'p>> {
     /// This handle in a scope within its own (as [`Input::within`]).
-    pub fn within<'t, 'q>(self) -> Optimistic<T, Fresh<'r, 't, 'q>> where 's: 't { Optimistic { cell: self.cell.within(), overlay: self.overlay.within() } }
+    pub fn within<'t, 'q>(self) -> Optimistic<T, Fresh<'r, 't, 'q>> where 's: 't { Optimistic { cell: self.cell.within(), overlay: self.overlay.within(), owner: self.owner } }
 }
 impl<T, B: Brand> Clone for Optimistic<T, B> { fn clone(&self) -> Self { *self } }
 impl<T, B: Brand> Copy for Optimistic<T, B> {}
@@ -113,8 +174,14 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Optimistic<T, H>> for Cx<M, B> {
     fn index(&self, o: Optimistic<T, H>) -> &T { &self[o.cell] }
 }
 
+#[cfg(feature = "diagnostics")]
+impl<T, B: Brand, C: Brand> DiagnosticTarget<C> for Optimistic<T, B> where B: Under<C> {
+    fn diagnostic_id<M: Mode>(self, cx: &Cx<M, C>) -> u64 { self.cell.of(cx) }
+}
+
 impl<T, B: Brand, C: Brand> Handle<C> for Optimistic<T, B> where B: Under<C> {
     fn raw(self) -> u64 { self.cell.id }
+    fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.cell.stamp), root); }
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
@@ -124,19 +191,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// [`poll_ready`](Self::poll_ready)) and delivers its output as
     /// `done(cx, output)`, in a transaction of its own. Streams, timers
     /// and fetches are compositions: a task whose `done` writes an input
-    /// and starts the next task.
-    pub fn task<T, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, future: Fut, done: impl FnOnce(&mut Self, T) + Holds<M> + Outlives<B>) -> Task<B> { self.task_in(future, done) }
+    /// and starts the next task. Disposing its scope cancels a pending
+    /// task without calling `done`.
+    pub fn task<T, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, future: Fut, done: impl FnOnce(&mut Self, T) + Holds<M> + Outlives<B>) -> Task<B> {
+        self.task_in(future, done, None)
+    }
 
     /// `task`, its bounds checked by the caller.
-    fn task_in<T, Fut: Future<Output = T>>(&mut self, future: Fut, done: impl FnOnce(&mut Self, T)) -> Task<B> {
-        let mut fut = Box::pin(future);
+    fn task_in<T, Fut: Future<Output = T>>(&mut self, future: Fut, done: impl FnOnce(&mut Self, T), action: Option<(u32, u32)>) -> Task<B> {
         let mut done = Some(done);
-        let job: Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_> = Box::new(move |cx, ctx| match fut.as_mut().poll(ctx) {
-            Poll::Ready(v) => { if let Some(d) = done.take() { d(cx, v) } true }
-            Poll::Pending => false,
-        });
+        let job = Box::pin(Producer(future, move |fut: Pin<&mut Fut>, cx: &mut Self, ctx: &mut Context<'_>| {
+            match fut.poll(ctx) {
+                Poll::Ready(v) => { if let Some(d) = done.take() { d(cx, v) } true }
+                Poll::Pending => false,
+            }
+        }));
         // SAFETY: the future and callback satisfy the bounds of task_in.
-        unsafe { self.schedule(job) }
+        unsafe { self.schedule(job, action) }
     }
 
     /// Deliver every item, one per turn. Wake again after Ready(Some):
@@ -147,10 +218,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         mut item: impl FnMut(&mut Self, S::Item) + Holds<M> + Outlives<B>,
         closed: impl FnOnce(&mut Self) + Holds<M> + Outlives<B>,
     ) -> Task<B> {
-        let mut stream = Box::pin(source);
         let mut closed = Some(closed);
-        let job: Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_> = Box::new(move |cx, ctx| {
-            match stream.as_mut().poll_next(ctx) {
+        let job = Box::pin(Producer(source, move |stream: Pin<&mut S>, cx: &mut Self, ctx: &mut Context<'_>| {
+            match stream.poll_next(ctx) {
                 Poll::Pending => false,
                 Poll::Ready(Some(value)) => {
                     item(cx, value);
@@ -162,25 +232,46 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     true
                 }
             }
-        });
+        }));
         // SAFETY: subscribe checks Holds and Outlives on all three captures.
-        let task = unsafe { self.schedule(job) };
-        let (slot, generation) = (task.index, task.generation);
-        self.cleanup_in_scope(Box::new(move |cx| { cx.drop_job(slot,generation); }));
-        task
+        unsafe { self.schedule(job, None) }
     }
 
     // SAFETY: callers must check Holds and Outlives on every capture.
-    unsafe fn schedule(&mut self, job: Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_>) -> Task<B> {
+    unsafe fn schedule(&mut self, job: Pin<Box<dyn PollJob<Self> + '_>>, action: Option<(u32, u32)>) -> Task<B> {
+        self.assert_building_live();
+        let owner = self.building();
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound changes.
-        let job: Job<M, B> = unsafe { core::mem::transmute::<Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_>, Job<M, B>>(job) };
-        let a = &mut self.g.get_mut().acts;
+        let job: Job<M, B> = unsafe { core::mem::transmute::<Pin<Box<dyn PollJob<Self> + '_>>, Job<M, B>>(job) };
+        let g = self.g.get_mut();
+        let a = &mut g.acts;
         let index = match a.jobs_free.pop() {
-            Some(i) => { a.jobs[i as usize].poll = Some(job); i }
-            None => { a.jobs.push(JobRec { generation: 0, poll: Some(job) }); a.jobs.len() as u32 - 1 }
+            Some(i) => {
+                let rec = &mut a.jobs[i as usize];
+                // A producer may retain a Waker long after cancellation.
+                // Only retag the allocation when we are its sole owner.
+                Arc::make_mut(&mut rec.waker).run = rec.generation;
+                rec.owner = owner;
+                rec.action = action;
+                rec.poll = Some(job);
+                i
+            }
+            None => {
+                let i = a.jobs.len() as u32;
+                let waker = Arc::new(SlotWaker { wakes: g.tasks.wakes.clone(), x: id(TASKS, i), run: 0 });
+                a.jobs.push(JobRec { generation: 0, owner, action, poll: Some(job), waker });
+                i
+            }
         };
         let generation = a.jobs[index as usize].generation;
         let t = Task { index, generation, stamp: B::stamp(self.root_id()) };
+        // The first poll can flush an effect that disposes this scope.
+        // Register before polling. Actions own their own rollback cleanup.
+        if let Some((i, _)) = action {
+            self.g.get_mut().acts.acts[i as usize].task = Some((index, generation));
+        } else if owner.0 != crate::scope::ROOT {
+            self.cleanup_in_scope(Box::new(move |cx| { cx.drop_job(index, generation); }));
+        }
         self.poll_job(index, generation);
         t
     }
@@ -206,21 +297,38 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Polls task `i` of `generation` (a stale wake does nothing): in a
     /// transaction; finished, its slot goes.
     pub(crate) fn poll_job(&mut self, i: u32, generation: u32) -> bool {
-        let a = &mut self.g.get_mut().acts;
-        let Some(rec) = a.jobs.get_mut(i as usize) else { return false };
-        if rec.generation != generation { return false; }
-        // Taken out while it runs (its `done` may start tasks, or cancel it).
-        let Some(mut job) = rec.poll.take() else { return false };
-        let waker = core::task::Waker::from(Arc::new(SlotWaker { wakes: self.g.get_mut().tasks.wakes.clone(), x: id(TASKS, i), run: generation }));
-        let mut ctx = Context::from_waker(&waker);
-        let finished = self.transaction(|cx| job(cx, &mut ctx));
-        let a = &mut self.g.get_mut().acts;
-        let rec = &mut a.jobs[i as usize];
-        if rec.generation == generation {
-            if finished { rec.generation = rec.generation.wrapping_add(1); a.jobs_free.push(i); } else { rec.poll = Some(job); }
+        let Some(rec) = self.gr().acts.jobs.get(i as usize) else { return false };
+        if rec.generation != generation || rec.poll.is_none() { return false; }
+        let owner = rec.owner;
+        if !self.owner_live(owner) {
+            self.drop_job(i, generation);
+            return false;
         }
-        {
-        }
+        // The host may poll a child from the root, or a root from a child.
+        // Keep both the callback and the producer's destructor in its owner
+        // frame, even if delivery disposes the scope or unwinds.
+        self.with_owner(owner, |cx| {
+            let a = &mut cx.g.get_mut().acts;
+            let rec = &mut a.jobs[i as usize];
+            let action = rec.action;
+            let outer = a.current;
+            let waker = core::task::Waker::from(rec.waker.clone());
+            let mut job = rec.poll.take().unwrap();
+            let guard = AbortOnPanic { cx, outer, job: Some((i, generation)), action };
+            let mut ctx = Context::from_waker(&waker);
+            let finished = guard.cx.transaction(|cx| job.as_mut().poll(cx, &mut ctx));
+            let a = &mut guard.cx.g.get_mut().acts;
+            let rec = &mut a.jobs[i as usize];
+            if rec.generation == generation {
+                if finished {
+                    rec.generation = rec.generation.wrapping_add(1);
+                    a.jobs_free.push(i);
+                } else {
+                    rec.poll = Some(job);
+                }
+            }
+            core::mem::forget(guard);
+        });
         true
     }
 
@@ -231,6 +339,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// fetch cancelling the older; the last answer stays readable while a
     /// new one is in flight ([`is_pending`](Self::is_pending)).
     /// [`reload`](Self::reload) asks the same question again.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn resource<S: PartialEq + Clone + Shares<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, source: impl Fn(&Cx<M, B>) -> S + Holds<M> + Outlives<B>, fetch: impl Fn(S) -> Fut + Holds<M> + Outlives<B>) -> Resource<T, B> {
         let question = self.derive_in(source);
         let reload = self.input_in(0u64);
@@ -286,7 +395,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// cells: an error boundary's retry.
     pub fn reset<H: Handle<B>>(&mut self, h: H) {
         let mut seen = alloc::collections::BTreeSet::new();
-        let mut stack = alloc::vec![h.raw()];
+        let mut stack = alloc::vec![self.handle_id(h)];
         let mut found = Vec::new();
         {
             let g = self.gr();
@@ -299,7 +408,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
         // Quiet: outside actions not held (an error boundary's retry);
         // inside one held, not pending (as `reload`).
-        let inside = self.g.get_mut().acts.current.is_some();
+        let inside = self.g.get_mut().acts.current().is_some();
         for &(_, c) in &found { let t = &mut self.g.get_mut().tasks; if inside { t.silent.insert(c); } else { t.quiet.insert(c); } }
         self.transaction(|cx| for &(x, _) in &found { cx.bump(x) });
         // The fetches start now.
@@ -312,7 +421,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Input counter `x` (a `u64`) plus one: its readers run again.
     fn bump(&mut self, x: Id) {
-        let v = unsafe { (&mut *self.input_vals::<u64>(x)).get_unchecked_mut(slot_of(x) as usize) };
+        let v = unsafe { self.input_mut::<u64>(x) };
         *v = v.wrapping_add(1);
         self.changed(x);
     }
@@ -353,31 +462,37 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// newest shows, and an action's end takes off its own.
     ///
     /// [`set_optimistic`]: Self::set_optimistic
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn optimistic<T: PartialEq + Clone + Shares<M> + Outlives<B>>(&mut self, source: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Optimistic<T, B> {
         let overlay = self.input_in(Vec::<(u64, T)>::new());
         let o = overlay.id;
         let cell = self.derive_in(move |cx| {
             cx.read_counter(o);
             // SAFETY: `o` is this cell's overlay, an input of `Vec<(u64, T)>`.
-            let ov = unsafe { (&*cx.input_vals::<Vec<(u64, T)>>(o)).get_unchecked(slot_of(o) as usize) };
+            let ov = unsafe { cx.input_ref::<Vec<(u64, T)>>(o) };
             match ov.last() { Some((_, v)) => v.clone(), None => source(cx) }
         });
-        Optimistic { cell, overlay }
+        Optimistic { cell, overlay, owner: self.building() }
     }
 
     /// Shows `value` in `cell` until the running action ends. Only inside
     /// an action (its `start` or `done`): outside one nothing would end it.
     pub fn set_optimistic<T: PartialEq + 'static, H: Under<B>>(&mut self, cell: Optimistic<T, H>, value: T) {
         let o = cell.overlay.of(self);
+        let target = cell.owner;
+        assert!(self.owner_live(target), "optimistic target has ended");
         let a = &self.g.get_mut().acts;
-        let Some(i) = a.current else { panic!("`set_optimistic` outside an action: nothing would end it (write the source, or run it in `cx.action`)") };
+        let Some(i) = a.current() else { panic!("`set_optimistic` outside an action: nothing would end it (write the source, or run it in `cx.action`)") };
         let owner = 1 + ((i as u64) << 32 | a.acts[i as usize].generation as u64);
-        let ov = unsafe { (&mut *self.input_vals::<Vec<(u64, T)>>(o)).get_unchecked_mut(slot_of(o) as usize) };
+        let ov = unsafe { self.input_mut::<Vec<(u64, T)>>(o) };
         ov.retain(|e| e.0 != owner);
         ov.push((owner, value));
         self.changed(o);
         let undo: Box<dyn FnOnce(&mut Self) + '_> = Box::new(move |cx: &mut Self| {
-            let ov = unsafe { (&mut *cx.input_vals::<Vec<(u64, T)>>(o)).get_unchecked_mut(slot_of(o) as usize) };
+            // A longer-lived action can outlive a target from a child.
+            // The overlay may already be retired or its slot reused.
+            if !cx.owner_live(target) { return; }
+            let ov = unsafe { cx.input_mut::<Vec<(u64, T)>>(o) };
             let n = ov.len();
             ov.retain(|e| e.0 != owner);
             if ov.len() != n { cx.changed(o); }
@@ -398,29 +513,36 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// [`optimistic`]: Self::optimistic
     /// [`join_action`]: Self::join_action
     pub fn action<T, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, start: impl FnOnce(&mut Self) -> Fut, done: impl FnOnce(&mut Self, T) + Holds<M> + Outlives<B>) -> Action<B> {
+        self.assert_building_live();
         let a = &mut self.g.get_mut().acts;
         let index = match a.acts_free.pop() {
             Some(i) => { let r = &mut a.acts[i as usize]; r.live = true; r.open = 1; i }
             None => { a.acts.push(ActRec { generation: 0, live: true, open: 1, undos: Vec::new(), task: None, affects: Vec::new() }); a.acts.len() as u32 - 1 }
         };
         let generation = a.acts[index as usize].generation;
-        let outer = a.current.replace(index);
-        let fut = self.transaction(start);
-        self.g.get_mut().acts.current = outer;
-        let t = self.task_in(fut, move |cx, v| {
-            let outer = cx.g.get_mut().acts.current.replace(index);
-            done(cx, v);
-            cx.g.get_mut().acts.current = outer;
-            cx.leave(index, generation);
-        });
-        let a = &mut self.g.get_mut().acts;
-        let rec = &mut a.acts[index as usize];
-        if rec.generation == generation && rec.live { rec.task = Some((t.index, t.generation)); }
         let action = Action { index, generation, stamp: B::stamp(self.root_id()) };
-        // Made in a scope: cancelled with it.
-        let stop: Box<dyn FnOnce(&mut Self) + '_> = Box::new(move |cx: &mut Self| cx.cancel_action(action));
-        // SAFETY: it holds only an action's numbers; only the bound changes.
-        self.cleanup_in_scope(unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + '_>, crate::scope::Cleanup<M, B>>(stop) });
+        // A start callback or its flush may dispose the scope before the
+        // producer is scheduled. Install rollback before either can run.
+        if self.g.get_mut().sc.building != crate::scope::ROOT {
+            self.cleanup_in_scope(Box::new(move |cx| cx.cancel_action_at(index, generation)));
+        }
+        let key = (index, generation);
+        let outer = self.g.get_mut().acts.current.replace(key);
+        let guard = AbortOnPanic { cx: self, outer, job: None, action: Some(key) };
+        let fut = guard.cx.transaction(start);
+        let a = &mut guard.cx.g.get_mut().acts;
+        a.current = outer;
+        let rec = &a.acts[index as usize];
+        let live = rec.live && rec.generation == generation;
+        core::mem::forget(guard);
+        if live {
+            self.task_in(fut, move |cx, v| {
+                let outer = cx.g.get_mut().acts.current.replace(key);
+                done(cx, v);
+                cx.g.get_mut().acts.current = outer;
+                cx.leave(index, generation);
+            }, Some(key));
+        }
         action
     }
 
@@ -429,7 +551,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// [`leave_action`](Self::leave_action). Outside actions, `None`.
     pub fn join_action(&mut self) -> Option<Joined> {
         let a = &mut self.g.get_mut().acts;
-        let index = a.current?;
+        let index = a.current()?;
         let rec = &mut a.acts[index as usize];
         rec.open += 1;
         Some(Joined { index, generation: rec.generation })
@@ -442,11 +564,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// optimistic writes are undone. An action that ended is left alone.
     pub fn cancel_action(&mut self, action: Action<B>) {
         B::check(action.stamp, self.root_id());
+        self.cancel_action_at(action.index, action.generation);
+    }
+
+    fn cancel_action_at(&mut self, index: u32, generation: u32) {
         let a = &mut self.g.get_mut().acts;
-        let Some(rec) = a.acts.get_mut(action.index as usize) else { return };
-        if rec.generation != action.generation || !rec.live { return; }
+        let Some(rec) = a.acts.get_mut(index as usize) else { return };
+        if rec.generation != generation || !rec.live { return; }
         if let Some((i, g)) = rec.task.take() { self.drop_job(i, g); }
-        self.end_action(action.index);
+        self.end_action(index, true);
     }
 
     fn leave(&mut self, index: u32, generation: u32) {
@@ -454,10 +580,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let rec = &mut a.acts[index as usize];
         if rec.generation != generation || !rec.live { return; }
         rec.open -= 1;
-        if rec.open == 0 { self.end_action(index); }
+        if rec.open == 0 { self.end_action(index, true); }
     }
 
-    fn end_action(&mut self, index: u32) {
+    fn end_action(&mut self, index: u32, deliver: bool) {
         let a = &mut self.g.get_mut().acts;
         let rec = &mut a.acts[index as usize];
         rec.live = false;
@@ -469,10 +595,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         a.acts_free.push(index);
         // Its writes undone, and what it declared no longer pending, in one
         // transaction.
-        self.transaction(|cx| {
+        let undo = |cx: &mut Self| {
             for u in undos { u(cx) }
             if declared { cx.wake_probes() }
-        });
+        };
+        // Never run user effects while unwinding. Their marks remain
+        // pending for the next successful transaction or explicit flush.
+        if deliver { self.transaction(undo); } else { undo(self); }
     }
 
     /// The cells live actions declared they change (`affects`).
@@ -483,9 +612,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// until the action ends (Solid 2.0's `affects`; a `reload` alone is
     /// quiet). Outside an action it panics: nothing would end it.
     pub fn affects<H: Handle<B>>(&mut self, h: H) {
-        let x = h.raw();
+        let x = self.handle_id(h);
         let a = &mut self.g.get_mut().acts;
-        let Some(i) = a.current else { panic!("`affects` outside an action: nothing would end it") };
+        let Some(i) = a.current() else { panic!("`affects` outside an action: nothing would end it") };
         a.acts[i as usize].affects.push(x);
         self.transaction(|cx| cx.wake_probes());
     }

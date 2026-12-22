@@ -14,10 +14,46 @@ pub(super) fn expand(mut f: ItemFn, requested: Option<Lifetime>) -> syn::Result<
         return Err(Error::new_spanned(&sig.output, "#[view] supplies the View return type; omit the return type or the attribute"));
     }
     let scope = scope(sig, requested)?;
+    let narrow = bound_models(sig, &scope)?;
+    f.block.stmts.splice(..0, narrow);
     sig.output = parse_quote!(-> ::craft_ui::rx::View<#scope>);
     Returns.visit_block_mut(&mut f.block);
     convert_tail(&mut f.block);
     Ok(quote!(#f))
+}
+
+// A view's Bind<T> can come from the root or from a nested model.
+// Generate fresh parameters for its actual root type and its parent's
+// scope, and reborrow the handles for exactly the output scope. The
+// outlives constraint is checked by Rust even when a branch is dynamic.
+fn bound_models(sig: &mut Signature, scope: &Lifetime) -> syn::Result<Vec<Stmt>> {
+    let mut narrow = Vec::new();
+    for (i, arg) in sig.inputs.iter_mut().enumerate() {
+        let FnArg::Typed(arg) = arg else { continue };
+        let Type::Path(path) = &*arg.ty else { continue };
+        let Some(segment) = path.path.segments.last() else { continue };
+        if segment.ident != "Bind" || path.qself.is_some() { continue; }
+        // Keep qualified user types such as protocol::Bind<T> untouched.
+        let segments = &path.path.segments;
+        if segments.len() != 1 && !(segments.len() == 3
+            && segments[0].ident == "craft_ui" && segments[1].ident == "rx") { continue; }
+        let PathArguments::AngleBracketed(args) = &segment.arguments else { continue };
+        let Some(GenericArgument::Type(model)) = args.args.first() else { continue };
+        if args.args.len() != 1 { continue; }
+        let syn::Pat::Ident(var) = arg.pat.as_ref() else {
+            return Err(Error::new_spanned(&arg.pat, "give a bound model a parameter name"));
+        };
+        let name = &var.ident;
+        let lt = Lifetime::new(&format!("'__craft_parent_{i}"), name.span());
+        let root = quote::format_ident!("__CraftRoot{i}");
+        sig.generics.params.insert(0, parse_quote!(#lt: #scope));
+        sig.generics.params.push(parse_quote!(#root: 'static));
+        narrow.push(parse_quote! {
+            let #name: ::craft_ui::rx::ModelHandle<#scope, #model, #root> = #name.within();
+        });
+        *arg.ty = parse_quote!(::craft_ui::rx::ModelHandle<#lt, #model, #root>);
+    }
+    Ok(narrow)
 }
 
 // The lifetime inside Ui is the scope. The temporary &mut borrow can be

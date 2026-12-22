@@ -1,6 +1,6 @@
-//! Live heap bytes per thing, Dioxus' signals against craft_reactive and
-//! craft_planes, by a counting allocator, at two sizes (the difference over
-//! the extra things): `cargo run --release --features dioxus --example dioxus_memory`.
+//! Live bytes and allocations per item for Dioxus signals and Craft.
+//! Measure two sizes to cancel fixed costs.
+//! `cargo run --release --features dioxus --example dioxus_memory`.
 
 include!("common/dioxus.rs");
 
@@ -41,28 +41,24 @@ fn dioxus(n: usize, body: impl Fn(usize)) -> (isize, isize) {
     (e.0 - s.0, e.1 - s.1)
 }
 
-macro_rules! engine { ($root:path, $n:ident, $cx:ident, $body:block) => { per(|$n| $root(|$cx| { let s = snapshot(); $body; let e = snapshot(); (e.0 - s.0, e.1 - s.1) })) } }
+macro_rules! planes { ($n:ident, $cx:ident, $body:block) => { per(|$n| craft_planes::root(|$cx| { let s = snapshot(); $body; let e = snapshot(); (e.0 - s.0, e.1 - s.1) })) } }
 
-fn row(name: &str, d: (f64, f64), r: (f64, f64), p: (f64, f64)) {
-    println!("{name:<40} {:>7.1} B {:>4.1} al. {:>7.1} B {:>4.1} al. {:>7.1} B {:>4.1} al. {:>6.1}x", d.0, d.1, r.0, r.1, p.0, p.1, d.0 / p.0.max(0.01));
+fn row(name: &str, d: (f64, f64), p: (f64, f64)) {
+    println!("{name:<40} {:>7.1} B {:>4.1} al. {:>7.1} B {:>4.1} al. {:>9.1}x", d.0, d.1, p.0, p.1, d.0 / p.0.max(0.01));
 }
 
 fn main() {
-    println!("{:<40} {:>17} {:>17} {:>17} {:>7}", "live heap per thing", "dioxus", "craft_reactive", "craft_planes", "planes");
+    println!("{:<40} {:>17} {:>17} {:>10}", "live heap per item", "dioxus", "craft_planes", "dx/planes");
     row("signal / input u64",
-        per(|n| dioxus(n, |n| { let v: Vec<_> = (0..n as u64).map(Signal::new).collect(); std::mem::forget(v); })),
-        engine!(craft_reactive::root, n, cx, { let v: Vec<_> = (0..n as u64).map(|i| cx.input(i)).collect(); black_box(v); }),
-        engine!(craft_planes::root, n, cx, { let v: Vec<_> = (0..n as u64).map(|i| cx.input(i)).collect(); black_box(v); }));
+        per(|n| dioxus(n, |n| { let v: Vec<_> = (0..n as u64).map(Signal::new).collect(); black_box(v); })),
+        planes!(n, cx, { let v: Vec<_> = (0..n as u64).map(|i| cx.input(i)).collect(); black_box(v); }));
     row("memo over one signal (with it, read)",
         per(|n| dioxus(n, |n| for i in 0..n as u64 { let a = Signal::new(i); let m = Memo::new(move || a() + 1); black_box(m()); })),
-        engine!(craft_reactive::root, n, cx, { for i in 0..n as u64 { let x = cx.input(i); let d = cx.derive(move |cx| cx[x] + 1); black_box(cx[d]); } }),
-        engine!(craft_planes::root, n, cx, { for i in 0..n as u64 { let x = cx.input(i); let d = cx.derive(move |cx| cx[x] + 1); black_box(cx[d]); } }));
+        planes!(n, cx, { for i in 0..n as u64 { let x = cx.input(i); let d = cx.derive(move |cx| cx[x] + 1); black_box(cx[d]); } }));
     row("effect over one signal (with it, run)",
         per(|n| dioxus(n, |n| for i in 0..n as u64 { let a = Signal::new(i); effect(move || { black_box(a()); }); })),
-        engine!(craft_reactive::root, n, cx, { for i in 0..n as u64 { let x = cx.input(i); cx.effect(move |cx| cx[x], |_, v| { black_box(v); }); } cx.flush(); }),
-        engine!(craft_planes::root, n, cx, { for i in 0..n as u64 { let x = cx.input(i); cx.effect(move |cx| cx[x], |_, v| { black_box(v); }); } cx.flush(); }));
+        planes!(n, cx, { for i in 0..n as u64 { let x = cx.input(i); cx.effect(move |cx| cx[x], |_, v| { black_box(v); }); } cx.flush(); }));
     row("memos over one shared signal (/memo)",
         per(|n| dioxus(n, |n| { let a = Signal::new(1u64); for i in 0..n as u64 { let m = Memo::new(move || a() * i); black_box(m()); } })),
-        engine!(craft_reactive::root, n, cx, { let x = cx.input(1u64); for i in 0..n as u64 { let d = cx.derive(move |cx| cx[x] * i); black_box(cx[d]); } }),
-        engine!(craft_planes::root, n, cx, { let x = cx.input(1u64); for i in 0..n as u64 { let d = cx.derive(move |cx| cx[x] * i); black_box(cx[d]); } }));
+        planes!(n, cx, { let x = cx.input(1u64); for i in 0..n as u64 { let d = cx.derive(move |cx| cx[x] * i); black_box(cx[d]); } }));
 }

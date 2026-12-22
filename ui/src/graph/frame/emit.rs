@@ -192,7 +192,7 @@ impl Graph<'_> {
             }
             let at = segment.landing(graph.scale);
             for index in 0..segment.ops.len() {
-                append_op(scene, &segment, index, at);
+                append_op(scene, &segment, index, at, mine.offset(graph.scale));
             }
             let next_inherited = inherited.child(data);
             let next = child_place(&graph.tree, el, data, place, graph.scale);
@@ -455,7 +455,7 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
                         pass.ops.push(PaintOp::Shift { x: shift.0, y: shift.1 });
                         self.shifts[r] = Some(shift);
                     }
-                    append_op(pass, segment, index, at);
+                    append_op(pass, segment, index, at, place.offset(self.scale));
                 });
             }
         }

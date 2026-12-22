@@ -39,6 +39,11 @@ pub struct MouseMove;
 /// element or under it; a press that barely moves still clicks.
 #[derive(Clone, Copy, Debug)]
 pub struct Drag;
+/// A press on this element or a descendant was cancelled, e.g. by
+/// Escape during a drag, touch panning or the host losing capture.
+/// Use alongside `Drag` to discard transient UI without committing a drop.
+#[derive(Clone, Copy, Debug)]
+pub struct DragCancel;
 /// The pointer coming over it (`true`) or leaving it.
 #[derive(Clone, Copy, Debug)]
 pub struct Hover;
@@ -87,6 +92,7 @@ input_event!(MouseMove, PointerEvent, |h, cx, id| h.mouse_move.push(alloc::boxed
 input_event!(Wheel, WheelEvent, |h, cx, id| h.wheel.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
 input_event!(KeyDown, KeyEvent, |h, cx, id| h.key_down.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
 input_event!(Submit, (), |h, cx, id| h.submit.push(alloc::boxed::Box::new(move || super::element::call(id, &()))));
+input_event!(DragCancel, (), |h, cx, id| h.drag_cancel.push(alloc::boxed::Box::new(move || super::element::call(id, &()))));
 input_event!(Dropped, DropEvent, |h, cx, id| h.drop.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
 input_event!(Hover, bool, |h, cx, id| h.hover.push(alloc::boxed::Box::new(move |on| super::element::call(id, &on))));
 input_event!(Focus, bool, |h, cx, id| h.focus.push(alloc::boxed::Box::new(move |on| super::element::call(id, &on))));
@@ -125,6 +131,8 @@ impl<'b> On<'b> for Drag {
         element.bind(move |h, cx| {
             let from: &'b core::cell::Cell<Option<(f32, f32)>> = cx.alloc(core::cell::Cell::new(None));
             let f: &'b dyn Fn(&mut Ui<'b>, &DragEvent) = cx.alloc(f);
+            let cancel = cx.handler(move |_, _: &()| from.set(None));
+            h.drag_cancel.push(alloc::boxed::Box::new(move || super::element::call(cancel, &())));
             let drag = move |phase, e: &PointerEvent, at: (f32, f32)| DragEvent { phase, delta: (e.position.0 - at.0, e.position.1 - at.1), position: e.position, modifiers: e.modifiers };
             let down = cx.handler(move |cx, e: &PointerEvent| {
                 from.set(Some(e.position));
@@ -157,7 +165,7 @@ impl<'b, A: crate::keymap::Action> On<'b> for A {
     /// An action has no payload.
     type Payload = ();
     fn attach(self, element: Element<'b>, f: impl Fn(&mut Ui<'b>, &()) + 'b) -> Element<'b> {
-        let name = crate::name::intern(&self);
+        let name = crate::keymap::action_name(&self);
         element.bind(move |h, cx| { let id = cx.handler(move |cx, (): &()| f(cx, &())); h.actions.push((name, alloc::boxed::Box::new(move || super::element::call(id, &())))) })
     }
 }

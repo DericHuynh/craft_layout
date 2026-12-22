@@ -14,7 +14,7 @@
 //! the report.
 //!
 //! Timed with a clock (native builds), each step also has when it ran and
-//! an action how long it took and the engine's work ([`Work`]): layout
+//! an action how long it took and the engine's work ([`Work`](crate::debug::Work)): layout
 //! producers evaluated, elements repainted. [`Report::to_chrome_trace`]
 //! writes that as the Chrome trace event format, which
 //! [Perfetto](https://ui.perfetto.dev) and `chrome://tracing` open: a track
@@ -55,10 +55,15 @@ pub const SPEC_VERSION: &str = "0.3.0";
 /// How a test or step ended (CTRF's status).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
+    /// The test or step completed successfully.
     Passed,
+    /// A check failed or the test runner caught a panic.
     Failed,
+    /// The runner deliberately omitted the test or step.
     Skipped,
+    /// The test or step is awaiting a result.
     Pending,
+    /// The outcome falls outside the other CTRF categories.
     Other,
 }
 

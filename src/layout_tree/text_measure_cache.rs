@@ -63,6 +63,31 @@ spec fn safe_row(bucket: Bucket, expected: Expected) -> bool {
 }
 
 impl Cache {
+    // Project the insertion history visible to one owner, independently of
+    // lookup. An empty, stale or colliding row contributes no entries.
+    spec fn heights(&self, owner: u64) -> (Option<Height>, Option<Height>, Option<Height>) {
+        let at = owner as int % BUCKETS as int;
+        if at < self.rows.len() && self.rows@[at].owner == owner && self.rows@[at].epoch == self.epoch {
+            let row = self.rows@[at];
+            (row.first, row.second, row.third)
+        } else {
+            (None, None, None)
+        }
+    }
+
+    // A fallible allocation may extend the table partway, without installing
+    // the new reading. Existing rows remain observable even on that path.
+    pub(crate) closed spec fn after_miss(&self, next: &Self, owner: u64, width: u32, bits: u32) -> bool {
+        let at = owner as int % BUCKETS as int;
+        let installed = at < self.rows.len() || next.rows.len() == BUCKETS;
+        let prior = self.heights(owner);
+        &&& next.epoch == self.epoch && next.rows.len() >= self.rows.len()
+        &&& installed ==> next.heights(owner) == (Some(Height { width, bits }), prior.0, prior.1)
+        &&& installed ==> next.cached_height(owner, width) == Some(bits)
+        &&& forall |id: u64| !installed || id != owner ==> #[trigger] next.heights(id) ==
+            if installed && id as int % BUCKETS as int == at { (None, None, None) } else { self.heights(id) }
+    }
+
     pub(crate) closed spec fn cached_height(&self, owner: u64, width: u32) -> Option<u32> {
         let at = owner as int % BUCKETS as int;
         if at >= self.rows.len() {
@@ -141,6 +166,7 @@ fn check(slot: Option<Height>, width: u32) -> Option<u32> {
 impl Cache {
     #[cfg_attr(verus_keep_ghost, verus_spec(cache =>
         ensures forall |expected: Expected| cache.valid(expected),
+            forall |id: u64, width: u32| #[trigger] cache.cached_height(id, width).is_none(),
         no_unwind
     ))]
     pub(crate) fn new<M: VecMemory>() -> Self {
@@ -174,6 +200,8 @@ impl Cache {
         ensures final(self).valid(final(callback).expected()),
             final(callback).expected() == old(callback).expected(),
             bits == old(callback).expected()(owner, width),
+            old(self).cached_height(owner, width).is_none() ==>
+                old(self).after_miss(final(self), owner, width, bits),
             old(self).cached_height(owner, width).is_some() ==>
                 *final(self) == *old(self) && *final(callback) == *old(callback),
         no_unwind
@@ -194,6 +222,7 @@ impl Cache {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires old(self).valid(expected@), bits == expected@(owner, width),
         ensures final(self).valid(expected@),
+            old(self).after_miss(final(self), owner, width, bits),
         no_unwind
     ))]
     pub(crate) fn remember<M: FallibleVecMemory>(
@@ -205,7 +234,14 @@ impl Cache {
             let additional = BUCKETS - self.rows.len();
             if !M::try_reserve(&mut self.rows, additional) { return; }
             #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant self.valid(expected@),
+                invariant
+                    self.valid(expected@),
+                    at == owner as int % BUCKETS as int,
+                    at >= old(self).rows.len(),
+                    self.epoch == old(self).epoch,
+                    self.rows.len() >= old(self).rows.len(),
+                    forall |i: int| 0 <= i < self.rows.len() ==> #[trigger] self.rows@[i] ==
+                        if i < old(self).rows.len() { old(self).rows@[i] } else { EMPTY },
                 decreases BUCKETS - self.rows.len(),
             ))]
             while self.rows.len() < BUCKETS {
@@ -228,6 +264,8 @@ impl Cache {
         requires old(self).valid(before@),
             forall |id: u64, width: u32| id != owner ==> (#[trigger] before@(id, width)) == after@(id, width),
         ensures final(self).valid(after@),
+            forall |id: u64, width: u32| #[trigger] final(self).cached_height(id, width) ==
+                if id == owner { None } else { old(self).cached_height(id, width) },
         no_unwind
     ))]
     pub(crate) fn invalidate_node(
@@ -244,6 +282,7 @@ impl Cache {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires old(self).storage_valid(),
         ensures forall |expected: Expected| final(self).valid(expected),
+            forall |id: u64, width: u32| #[trigger] final(self).cached_height(id, width).is_none(),
         no_unwind
     ))]
     pub(crate) fn clear<M: VecMemory>(&mut self) {
@@ -260,6 +299,36 @@ impl Cache {
 mod tests {
     use super::*;
     use crate::vec_memory::RustVec;
+
+    #[test]
+    fn misses_rotate_three_words_and_invalidation_is_per_incarnation() {
+        let mut cache = Cache::new::<RustVec>();
+        let owner = 7;
+        let other = owner + 1;
+        let collision = owner + BUCKETS as u64;
+        let calls = std::cell::Cell::new(0);
+        let mut measure = |id: u64, width: u32| {
+            calls.set(calls.get() + 1);
+            width ^ id as u32
+        };
+        let widths = [0, (-0.0f32).to_bits(), u32::MAX, 42];
+        for width in widths {
+            assert_eq!(cache.query::<RustVec, _>(owner, width, &mut measure), width ^ owner as u32);
+        }
+        assert_eq!(cache.height(owner, widths[0]), None);
+        for &width in &widths[1..] {
+            assert_eq!(cache.query::<RustVec, _>(owner, width, &mut measure), width ^ owner as u32);
+        }
+        assert_eq!(calls.get(), 4);
+        cache.query::<RustVec, _>(other, 42, &mut measure);
+        cache.query::<RustVec, _>(collision, 42, &mut measure);
+        assert_eq!(cache.height(owner, 42), None);
+        cache.invalidate_node(owner);
+        assert_eq!(cache.height(collision, 42), Some(42 ^ collision as u32));
+        cache.invalidate_node(collision);
+        assert_eq!(cache.height(collision, 42), None);
+        assert_eq!(cache.height(other, 42), Some(42 ^ other as u32));
+    }
 
     #[test]
     fn invalidation_does_not_revive_old_entries_when_the_epoch_wraps() {

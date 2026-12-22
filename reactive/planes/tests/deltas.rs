@@ -1,6 +1,5 @@
 //! A projection given its source's changes (`Draft::changed`), and
-//! `changed_since`, against what reads the source whole. Ported from
-//! craft_reactive's `tests/deltas.rs` and its chains' tally test.
+//! `changed_since`, compared with reading the entire source.
 
 use craft_planes::{root, Cx, Draft, Keyed};
 use std::cell::{Cell, RefCell};
@@ -72,7 +71,7 @@ fn a_panicking_run_sees_its_changes_again() {
 }
 
 /// A rule that keeps its own index of a collected chain by its changes
-/// follows insertions (craft_reactive's chains: a tally over a collect).
+/// follows insertions.
 #[test]
 fn a_tally_over_a_collect_follows_insertions() {
     let state = Rc::new(RefCell::new((0u64, BTreeMap::<u32, u32>::new())));

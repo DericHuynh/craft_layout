@@ -25,6 +25,8 @@ use alloc::collections::BTreeMap;
 pub trait NamedAction: Action {
     /// The words it is shown by, as a button's label or a command's name.
     fn label(&self) -> Text;
+    /// Optional decoration shared by buttons, menus and commands.
+    fn icon(&self) -> Option<crate::components::IconName> { None }
 }
 
 #[derive(Default)]
@@ -77,7 +79,7 @@ impl<'b, A: Action, D: Into<Decision>, F: Fn(&Ctx<'b>) -> D + 'b> Authorized<'_,
     /// Panics if this window already has a live owner for the same action.
     pub fn run(self, run: impl Fn(&mut Ui<'b>) + 'b) -> A {
         let ActionBuilder { cx, action } = self.builder;
-        let name = crate::name::intern(&action);
+        let name = crate::keymap::action_name(&action);
         assert!(!matches!(target(name), Target::Authorized(_)), "duplicate authorized action {action:?}");
         let decide = self.decide;
         cx.enable(action.clone(), move |cx| decide(cx).into().allows());

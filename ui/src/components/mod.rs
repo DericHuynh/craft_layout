@@ -1,7 +1,5 @@
-//! What the kit's components share with apps: their variant enums, sizes,
-//! icons, notifications and the small logic the `rx` kit
-//! (`crate::rx::components`) builds on. The components themselves are
-//! `crate::rx::components`.
+//! Shared sizes, variants, icons and notifications. See [`crate::rx::components`]
+//! for control builders, their accessible roles and test lookups.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

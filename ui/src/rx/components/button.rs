@@ -8,18 +8,21 @@ use super::*;
 use crate::rx::{Sub};
 use crate::rx::{Input};
 
-/// A button: a label, a variant and a size, after the kit's `Button`.
+/// An action with a visible label. Use a message for translated text, or
+/// [`Text::untranslated`](crate::rx::Text::untranslated) for a fixed label.
+/// See [`ButtonGroup`] for a set of actions or selectable options.
 ///
-/// ```ignore
-/// Button::new("Save").primary().on_click(|cx| vm.save(cx))
+/// ```
+/// use craft_ui::{prelude::*, rx::components::Button};
+/// let _ = Button::new(KitMessage::Ok).primary().on_click(|_| {});
 /// ```
 ///
-/// Properties are methods and values are types, so a mistyped property or
-/// a value of the wrong kind stops the build at the call:
+/// The compiler flags a misspelled method or a value of the wrong type
+/// at the call site.
 ///
 /// ```compile_fail
-/// use craft_ui::rx::components::Button;
-/// let _ = Button::new("Save").primry();
+/// use craft_ui::rx::{Text, components::Button};
+/// let _ = Button::new(Text::untranslated("Save")).primry();
 /// ```
 ///
 /// ```compile_fail
@@ -66,6 +69,9 @@ pub struct Button<'b> {
 /// A button's rarer properties.
 #[derive(Default)]
 struct More<'b> {
+    /// Arbitrary views beside the caption. Ordinary icon buttons still use
+    /// the dedicated glyph path and never allocate these slots.
+    slots: Option<Box<ButtonSlots<'b>>>,
     /// A toggle button's state (`aria-pressed`).
     pressed: Option<super::Prop<'b, bool>>,
     /// The current item of its set (`aria-current`).
@@ -86,6 +92,27 @@ struct More<'b> {
     /// Another role than a button's: a radio of a toggle group that
     /// chooses one (its pressed state then `aria-checked`).
     role: Option<Role>,
+}
+
+#[derive(Default)]
+struct ButtonSlots<'b> {
+    leading: Option<View<'b>>,
+    trailing: Option<View<'b>>,
+}
+
+impl<'b> HasLeading<'b> for Button<'b> {
+    fn leading(mut self, content: impl IntoView<'b>) -> Self {
+        self.more.slots.get_or_insert_with(Default::default).leading = Some(content.into_view());
+        self.icon = None;
+        self
+    }
+}
+
+impl<'b> HasTrailing<'b> for Button<'b> {
+    fn trailing(mut self, content: impl IntoView<'b>) -> Self {
+        self.more.slots.get_or_insert_with(Default::default).trailing = Some(content.into_view());
+        self
+    }
 }
 
 impl Styled for Button<'_> {
@@ -122,12 +149,18 @@ impl<'b> Button<'b> {
     pub fn primary(self) -> Self { self.with_variant(ButtonVariant::Primary) }
     /// An icon before the label; with no label, an icon button, named by
     /// its icon's message. The kit's (`IconName`) or the app's own.
-    pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.icon = Some(crate::components::Glyph::of(&icon)); self }
+    pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self {
+        if let Some(slots) = &mut self.more.slots { slots.leading = None; }
+        self.icon = Some(crate::components::Glyph::of(&icon));
+        self
+    }
     /// While `f` holds, a spinner in place of its icon, and it does not
     /// click (an action in flight).
-    pub fn loading(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading = Some(super::Prop::Rule(Box::new(f))); self }
+    pub fn loading(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading_by(super::Prop::Rule(boxed_rule(f))) }
+    /// Follow the pending state of a field, input or derived value.
+    pub fn loading_by(mut self, state: impl super::IntoFlag<'b>) -> Self { self.loading = Some(state.into_flag()); self }
     /// A label that follows cells: `label_with(|cx| if cx[more] { M::Less } else { M::More })`.
-    pub fn label_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { self.label_with = Some(Box::new(move |cx| f(cx).into())); self }
+    pub fn label_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { self.label_with = Some(boxed_rule(move |cx| f(cx).into())); self }
     /// A chevron after the label: the button opens a menu.
     pub fn dropdown_caret(mut self) -> Self { self.caret = true; self }
     /// A tooltip, shown after the hover delay; an icon button's name.
@@ -152,10 +185,10 @@ impl<'b> Button<'b> {
     pub fn with_size(mut self, size: Size) -> Self { self.size = Some(size); self }
     /// Pressed while `f` holds: a toggle button, on or off
     /// (`aria-pressed`), drawn as selected while on.
-    pub fn pressed(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.more.pressed = Some(super::Prop::Rule(Box::new(f))); self }
+    pub fn pressed(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.more.pressed = Some(super::Prop::Rule(boxed_rule(f))); self }
     /// The current item of its set while `f` holds (`aria-current="page"`):
     /// the page shown, of a row of buttons that go to pages.
-    pub fn current(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.more.current = Some(super::Prop::Rule(Box::new(f))); self }
+    pub fn current(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.more.current = Some(super::Prop::Rule(boxed_rule(f))); self }
     /// Runs `f` when it is pressed and held (the mouse's main button or a
     /// finger) for [`LONG_PRESS_MS`](crate::events::LONG_PRESS_MS): a long
     /// press, which then does not also click. Never from the keyboard.
@@ -178,16 +211,16 @@ impl<'b> Button<'b> {
     /// field holds back.
     pub fn submit(mut self) -> Self { self.more.submit = true; self }
     /// Selected while `f` holds (a toggle group's chosen button).
-    pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
+    pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(boxed_rule(f))); self }
     /// Runs `f` when it is clicked.
-    pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
+    pub fn on_click(self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click_event(move |cx, _| f(cx)) }
     /// On click, runs `action` (`keymap::Action`) as its shortcut would:
     /// the nearest handler for it from this button up (`.on(action, ..)`).
     /// One action, many ways in: a key, a menu item, a palette command,
     /// this button.
     /// Disabled while the action is not available (`cx.enable`).
     pub fn action(mut self, action: impl crate::keymap::Action) -> Self {
-        let name = crate::name::intern(&action);
+        let name = crate::keymap::action_name(&action);
         self.on_click = Some(Box::new(move |_, _| crate::rx::queue_action(name)));
         self.action = Some(name);
         self
@@ -195,9 +228,38 @@ impl<'b> Button<'b> {
     /// A button named by its action's own words ([`NamedAction`](crate::rx::NamedAction))
     /// that runs it ([`action`](Self::action)).
     #[track_caller]
-    pub fn of(action: impl crate::rx::NamedAction) -> Self { Button::new(action.label()).action(action) }
+    pub fn of(action: impl crate::rx::NamedAction) -> Self {
+        let button = Button::new(action.label());
+        let button = if let Some(icon) = action.icon() { button.icon(icon) } else { button };
+        button.action(action)
+    }
+    /// Custom visual content with a required accessible name. Keeps the
+    /// normal button's keyboard activation, focus ring and disabled state.
+    /// Supply noninteractive content to avoid nesting controls.
+    #[track_caller]
+    pub fn custom(name: impl Into<crate::rx::Text>, content: impl IntoView<'b>) -> Self {
+        crate::rx::Accessible::accessibility_label(Button::blank().leading(content), name)
+    }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
-    pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
+    pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self {
+        self.on_click = Some(Box::new(move |cx, event| craft_planes::hot::call(|| f(cx, event))));
+        self
+    }
+}
+
+/// An action button named by the same localized label as its menu and
+/// palette entries. Actions without an icon keep their visible label.
+pub struct IconButton;
+
+impl IconButton {
+    /// Build a regular `Button` so variants, IDs and capabilities compose.
+    #[track_caller]
+    pub fn new<'b>(action: impl crate::rx::NamedAction) -> Button<'b> {
+        match action.icon() {
+            Some(icon) => Button::blank().icon(icon).tooltip(action.label()).action(action),
+            None => Button::new(action.label()).action(action),
+        }
+    }
 }
 
 capabilities!(Button, more.caps => Focusable, Pressable);
@@ -205,8 +267,8 @@ capabilities!(Button, more.caps => Focusable, Pressable);
 impl<'b> crate::rx::Component<'b> for Button<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = self;
-        let More { pressed, current, mut caps, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit, tooltip: timed } = more;
-        let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
+        let More { slots, pressed, current, mut caps, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit, tooltip: timed } = more;
+        let icon_only = slots.as_ref().is_none_or(|s| s.trailing.is_none()) && icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
         let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
         let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
         // Made again where its style is computed if the theme's
@@ -252,9 +314,19 @@ impl<'b> crate::rx::Component<'b> for Button<'b> {
         if let Some((path, mirrored)) = drawn {
             root = root.child(if spinning { View::from(crate::rx::show(move |cx| !loading.holds(cx)).then(move |_| crate::rx::glyph(path, mirrored).into())) } else { View::from(crate::rx::glyph(path, mirrored)) });
         }
+        let mut trailing = None;
+        if let Some(slots) = slots {
+            if let Some(leading) = slots.leading {
+                root = root.child(if spinning {
+                    div().style_with(move |cx, s| if loading.holds(cx) { s.hidden() } else { s }).child(leading).into()
+                } else { leading });
+            }
+            trailing = slots.trailing;
+        }
         // The label keeps to one line, as the old button's.
         if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
         else if let Some(text) = text.filter(|t| !t.is_empty()) { root = root.child(div().text_no_wrap().child(text.element())); }
+        if let Some(trailing) = trailing { root = root.child(trailing); }
         if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
         // An icon button always has a name: its tooltip's, else its icon's.
         match (icon_only, &tooltip, icon_name) {
@@ -292,6 +364,20 @@ impl<'b> crate::rx::Component<'b> for Button<'b> {
 pub struct Toggle<'b> { button: Button<'b>, checked: super::Binding<'b, bool> }
 
 /// Styles its button.
+impl<'b> HasLeading<'b> for Toggle<'b> {
+    fn leading(mut self, content: impl IntoView<'b>) -> Self {
+        self.button = self.button.leading(content);
+        self
+    }
+}
+
+impl<'b> HasTrailing<'b> for Toggle<'b> {
+    fn trailing(mut self, content: impl IntoView<'b>) -> Self {
+        self.button = self.button.trailing(content);
+        self
+    }
+}
+
 impl Styled for Toggle<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { self.button.style_mut() }
 }
@@ -315,15 +401,19 @@ impl<'b> crate::rx::Component<'b> for Toggle<'b> {
     }
 }
 
-/// Buttons joined edge to edge, after the kit's `ButtonGroup`. With
-/// `options`, a choice held in a cell (React Aria's `ToggleButtonGroup`):
-/// of one value of the app's type `V` ([`selected`](Self::selected)), a
-/// radio group of radios, the chosen one checked; or of any number of
-/// them ([`selected_all`](Self::selected_all)), a toolbar of toggle
-/// buttons, each chosen one pressed. Either way the arrow keys move focus
-/// between its buttons (a toolbar's, [`Toolbar`](super::Toolbar)), and
-/// disabled, every button in it is.
-/// `on_change` reports selected options as a slice in either selection mode.
+/// Buttons joined edge to edge. Use [`child`](Self::child) for independent
+/// actions and [`option`](Self::option) for values users can select.
+///
+/// * [`selected`](Self::selected) binds one `V`. Each option becomes a
+///   [radio](crate::a11y::Role::Radio) in a radio group. Test it with
+///   `app.radio(name).click().expect_state(State::Checked, true)`.
+/// * [`selected_all`](Self::selected_all) binds a `Vec<V>`. Options stay
+///   [buttons](crate::a11y::Role::Button) in a toolbar. Each press toggles
+///   one value. Use `app.button(name)` to target it.
+///
+/// In both selection modes, arrow keys move focus among enabled controls.
+/// `on_change` receives the chosen values as a slice in option order.
+#[doc(alias = "ToggleButtonGroup")]
 pub struct ButtonGroup<'b, V: 'static> {
     metadata: crate::rx::Metadata,
     buttons: Vec<(Option<V>, Button<'b>)>,
@@ -361,11 +451,11 @@ impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     /// A button that chooses `value`.
     pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
-    /// The cell holding the chosen value: the matching button shows selected.
+    /// Choose one value. Each [`option`](Self::option) exposes `Role::Radio`
+    /// and the matching option reports `State::Checked`.
     pub fn selected(mut self, value: impl super::IntoBinding<'b, V>) -> Self { self.choosing = Some(Choosing::One(value.into_binding())); self }
-    /// The cell holding the chosen values, any number of them: pressing an
-    /// option adds it or takes it away, and the cell keeps them in the
-    /// options' order.
+    /// Toggle multiple values. Each [`option`](Self::option) exposes
+    /// `Role::Button`. Pressing one updates the list in option order.
     pub fn selected_all(mut self, values: impl super::IntoBinding<'b, Vec<V>>) -> Self { self.choosing = Some(Choosing::Many(values.into_binding())); self }
     /// Every button in the primary color.
     pub fn primary(mut self) -> Self { self.variant = Some(ButtonVariant::Primary); self }

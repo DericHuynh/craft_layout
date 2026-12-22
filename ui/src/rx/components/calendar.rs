@@ -823,7 +823,11 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                     // without first sending arrow keys to the grid.
                     .on(crate::rx::Focus, move |cx, &focused| {
                         if focused && !blocked(cx) && let Some(day) = at(cx) && day != cx[active_day] {
-                            cx[cursor] = day;
+                            // Direct keyboard focus on a neighboring month's
+                            // day must follow it into that month. Pointer focus
+                            // waits for the click before moving the grid.
+                            if crate::events::focus_is_visible() { crate::rx::enter(cx, this, move |cx| move_day(cx, day)); }
+                            else { cx[cursor] = day; }
                         }
                     })
                     .aria_label_with(move |cx| {

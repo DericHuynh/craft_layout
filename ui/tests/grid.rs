@@ -563,3 +563,126 @@ fn grid_is_one_tab_stop_but_inner_controls_remain_exposed_and_keyboard_operable(
             .any(|n| n.role == Role::TextInput && n.focused)
     );
 }
+
+#[test]
+fn select_all_requires_a_visible_selectable_row() {
+    let mut app = Harness::rx(360., 280., |cx| {
+        let rows = cx.keyed::<u8, &'static str>();
+        cx.insert(rows, 1, "Ada");
+        cx.insert(rows, 2, "Ben");
+        let query = cx.input(String::new());
+        let table = Table::new(rows)
+            .label(t("Guests"))
+            .search(query)
+            .checked(cx.input(Vec::<u8>::new()))
+            .disabled(|_, k| *k == 2)
+            .column(|c| c.text(t("Name"), |_, name| Text::data(*name)));
+        rx::column()
+            .child(Button::new(t("Empty")).on_press(move |cx| cx[query] = "zzz".into()))
+            .child(Button::new(t("Disabled only")).on_press(move |cx| cx[query] = "Ben".into()))
+            .child(Button::new(t("Clear")).on_press(move |cx| cx[query].clear()))
+            .child(rx::div().h(px(156.)).child(table))
+            .into()
+    });
+    let header = |app: &Harness| {
+        let all = app.accessibility().into_iter()
+            .find(|n| n.name == "Select all rows").unwrap();
+        (all.checked, all.disabled)
+    };
+    app.click("@Select all rows");
+    assert_eq!(header(&app), (Some(true), false));
+    app.click("@Empty");
+    assert_eq!(header(&app), (Some(false), true));
+    app.click("@Disabled only");
+    assert_eq!(header(&app), (Some(false), true));
+    app.click("@Clear");
+    assert_eq!(header(&app), (Some(true), false));
+}
+
+#[test]
+fn filtering_moves_the_cursor_without_painting_a_second_selection() {
+    use craft_ui::{render::PaintOp, rx::collection::Behavior, style::Background};
+
+    let mut app = Harness::rx(300., 240., |cx| {
+        let rows = cx.keyed::<u8, &'static str>();
+        cx.insert(rows, 1, "Maya");
+        cx.insert(rows, 2, "Noor");
+        let filter = cx.input(false);
+        let shown = cx.filter(rows, move |cx, guest| !cx[filter] || *guest == "Noor");
+        let mut layout = ColumnLayout::new(["guest", "section"]);
+        layout.pin("guest", ColumnPin::Start);
+        let table = Table::new(shown)
+            .label(t("Guests"))
+            .row_label(|_, name| Text::data(*name))
+            .column_layout(layout)
+            .selection(cx.input(None::<u8>))
+            .behavior(Behavior::Replace)
+            .disallow_empty()
+            .column(|c| {
+                c.text(t("Guest"), |_, name| Text::data(*name))
+                    .key("guest")
+                    .width(px(100.))
+            })
+            .column(|c| {
+                c.text(t("Section"), |_, _| t("Stalls"))
+                    .key("section")
+                    .width(px(260.))
+            });
+        rx::column()
+            .child(Button::new(t("Filter")).on_press(move |cx| cx[filter] = !cx[filter]))
+            .child(rx::div().h(px(180.)).child(table))
+            .into()
+    });
+    let assert_row = |app: &Harness, name: &str, selected: bool| {
+        let row = app.bounds(Role::Row.labeled(name));
+        let node = app
+            .accessibility()
+            .into_iter()
+            .find(|n| n.role == Role::Row && n.name == name)
+            .unwrap();
+        assert_eq!(node.selected, Some(selected), "{name} accessibility");
+        let accent = Theme::light().color(ColorToken::Accent);
+        let mut fills = Vec::new();
+        for op in &app.paint().ops {
+            if let PaintOp::Quad {
+                bounds,
+                background: Some(Background::Solid(color)),
+                ..
+            } = op
+                && *color == accent
+                && bounds.y <= row.y + row.height / 2.
+                && bounds.bottom() > row.y + row.height / 2.
+            {
+                fills.push(bounds.width);
+            }
+        }
+        assert_eq!(
+            fills.iter().any(|w| *w > 200.),
+            selected,
+            "{name} row {fills:?}"
+        );
+        assert_eq!(
+            fills.iter().any(|w| *w <= 100.),
+            selected,
+            "{name} pinned cell {fills:?}"
+        );
+    };
+
+    app.click("Maya").click("@Filter");
+    assert_row(&app, "Noor", false);
+    app.press(Key::Tab);
+    assert_row(&app, "Noor", false);
+    let ring = Theme::light().color(ColorToken::Ring);
+    let row = app.bounds(Role::Row.labeled("Noor"));
+    assert!(
+        app.paint().ops.iter().any(|op| matches!(
+            op,
+            PaintOp::Quad { bounds, background: None, border_color, .. }
+                if border_color[0] == ring && (bounds.y - row.y).abs() < 1.
+        )),
+        "the cursor still needs a keyboard focus outline"
+    );
+    app.click("@Filter");
+    assert_row(&app, "Maya", true);
+    assert_row(&app, "Noor", false);
+}

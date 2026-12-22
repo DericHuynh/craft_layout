@@ -1,4 +1,4 @@
-use crate::ui::rx::{card, heading};
+use crate::ui::rx::{card, card_title, heading};
 use craft_ui::{
     prelude::*,
     rx,
@@ -28,12 +28,14 @@ fn tile<'b>(label: M) -> rx::View<'b> {
         .child(
             rx::div()
                 .flex_1()
-                .rounded_md()
+                .rounded_lg()
                 .bg(colors().muted)
                 .text_color(colors().foreground)
                 .items_center()
                 .justify_center()
                 .text_sm()
+                .font_medium()
+                .tabular_nums()
                 .child(rx::label(label)),
         )
         .into()
@@ -56,8 +58,8 @@ pub fn page(cx: &mut rx::Ui) {
         .child(heading(M::Title, M::Hint))
         .child(
             card()
-                .child(rx::label(M::Masonry))
+                .child(card_title(M::Masonry, rx::div()))
                 .child(masonry.h(px(280.0))),
         )
-        .child(card().child(rx::label(M::Matrix)).child(grid.h(px(240.0))))
+        .child(card().child(card_title(M::Matrix, rx::div())).child(grid.h(px(240.0))))
 }

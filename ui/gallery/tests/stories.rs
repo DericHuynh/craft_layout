@@ -204,6 +204,9 @@ fn a_storys_explorer_runs_follows_and_reports_its_tests() {
     wait(&mut app, 50.0);
     assert!(app.harness().exists("#ExplorerIds::Player"), "{:?}", app.harness().texts());
     assert!(app.harness().exists("#ExplorerIds::Frame"), "the window the step left");
+    assert!(app.harness().exists("#ExplorerIds::Preview"));
+    assert!(app.harness().exists("Story test"));
+    assert!(app.harness().exists("1280 × 844"));
     let step = |app: &mut WebApp| app.harness().texts().into_iter().find(|t| t.starts_with("Step ") && t.contains(" of ")).unwrap_or_default();
     assert!(step(&mut app).starts_with("Step 1 of "), "{}", step(&mut app));
     wait(&mut app, 700.0);
@@ -234,6 +237,45 @@ fn a_storys_explorer_runs_follows_and_reports_its_tests() {
     wait(&mut app, 100.0);
     assert!(app.harness().exists("Passed"));
     assert!(app.harness().texts().iter().any(|t| t.contains(r#""status": "passed""#) || t.contains(r#""status":"passed""#)), "the CTRF report");
+}
+
+/// Run a framework test whose fixture intentionally consists of one
+/// unpadded switch. Its own window stays light inside a dark gallery.
+#[cfg(feature = "component-tests")]
+mod replay {
+    use craft_ui::prelude::*;
+    use craft_ui::theme::ColorToken;
+    use craft_ui_gallery::explorer::{ExplorerIds, ExplorerMsg};
+    use craft_ui_gallery::testing::{Story, story_page};
+
+    #[ui_test]
+    #[devices(phone, desktop)]
+    fn component_recordings_keep_the_fixture_inside_the_gallery_preview(app: &mut TestApp) {
+        app.mount(story_page(Story::Switch));
+        app.get("kit.rs › switch").click();
+        app.get("An explicit accessibility label replaces the visible one").click();
+        app.button(ExplorerMsg::Run).click();
+        app.advance(50.0);
+
+        let h = app.harness();
+        assert!(h.exists("Component test"));
+        assert!(h.exists("300 × 100"));
+        let frame = h.reveal(ExplorerIds::Frame).expect("the window is painted");
+        let preview = h.bounds(ExplorerIds::Preview);
+        assert!(frame.width > 0.0 && frame.height > 0.0);
+        assert!((frame.width - 3.0 * frame.height).abs() <= 2.0, "{frame:?}");
+        assert!(frame.x > preview.x && frame.y > preview.y);
+        assert!(frame.x + frame.width < preview.x + preview.width);
+        assert!(frame.y + frame.height < preview.y + preview.height);
+        assert!(h.exists(Role::Image.named(ExplorerMsg::Frame(1))));
+        let surface = h.theme_at(ExplorerIds::Preview).color(ColorToken::Background);
+        let original = Theme::light().color(ColorToken::Background);
+        assert_ne!(surface, original);
+        let colors = h.paint_of(ExplorerIds::Preview).colors();
+        assert!(colors.contains(&surface) && colors.contains(&original));
+        assert!(!h.paint_of(ExplorerIds::Frame).glyphs.is_empty());
+        app.expect_valid_frames();
+    }
 }
 
 /// The Tests page: every test the page has, by directory.

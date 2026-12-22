@@ -1,3 +1,0 @@
-[build]
-rustflags = ["-Zpolonius=next"]
-rustdocflags = ["-Zpolonius=next"]

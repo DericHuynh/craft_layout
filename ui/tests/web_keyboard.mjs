@@ -2,6 +2,7 @@
 // DOM and the WASM text-input wire protocol.
 import assert from 'node:assert/strict';
 import { run } from '../web/craft-canvas.js';
+import { createCanvasRenderer } from '../web/craft-headless.js';
 
 class Element {
   listeners = new Map();
@@ -121,7 +122,7 @@ for (const editContext of [false, true]) {
       clipboardText = '';
       return bytes.length;
     },
-  }, { manual: true });
+  }, { headless: createCanvasRenderer, manual: true });
   const target = editContext ? canvas : document.area;
   const finger = { pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 40, clientY: 40, width: 12, height: 12, timeStamp: 0 };
   canvas.send('pointerdown', finger);

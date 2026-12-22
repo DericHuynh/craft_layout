@@ -1,18 +1,17 @@
 // Check the production canvas bridge with real browser DragEvents.
 // Run with `node file_drag_check.mjs` (Playwright and Chromium installed).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { openHeadlessPage } from './headless_fixture.mjs';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const source = readFileSync(new URL('../web/craft-canvas.js', import.meta.url));
-const host = `data:text/javascript;base64,${source.toString('base64')}`;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-  await page.setContent('<style>body{margin:0} canvas{width:800px;height:600px}</style><canvas tabindex="0"></canvas>');
-  const report = await page.evaluate(async (url) => {
-    const { run } = await import(url);
+  await openHeadlessPage(page, '<style>body{margin:0} canvas{width:800px;height:600px}</style><canvas tabindex="0"></canvas>');
+  const report = await page.evaluate(async () => {
+    const { run } = await import('./craft-canvas.js');
+    const { createCanvasRenderer } = await import('./craft-headless.js');
     const canvas = document.querySelector('canvas');
     const memory = new WebAssembly.Memory({ initial: 1 });
     const received = [];
@@ -28,7 +27,7 @@ try {
         received.push({ kind, x, y, allowed, modifiers, data });
         return data?.types.join(',') === 'text/plain' ? 1 : 0;
       },
-    }, { manual: true });
+    }, { headless: createCanvasRenderer, manual: true });
     const transfer = new DataTransfer();
     // Synthetic DragEvents do not have the OS drag session that sets the
     // operation masks or accepts the host's negotiated drop effect.
@@ -56,7 +55,7 @@ try {
     textOnly.items.add('unrelated text drag', 'text/plain');
     const text = dispatch('dragenter', textOnly);
     return { received, entered, moved, dropped, readsBeforeDrop, fileReads, text };
-  }, host);
+  });
   assert.deepEqual(report.received, [
     { kind: 0, x: 30, y: 40, allowed: 3, modifiers: 0, data: { types: ['text/plain'] } },
     { kind: 0, x: 30, y: 40, allowed: 3, modifiers: 0, data: { types: ['text/plain'] } },

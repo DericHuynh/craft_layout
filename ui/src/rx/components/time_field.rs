@@ -250,9 +250,12 @@ impl<'b> crate::rx::Component<'b> for TimeField<'b> {
                         return false;
                     }
                     let Some(c) = super::forms::digit(c) else { return false; };
-                    let (v, full) = typed(cx[held], c as u8 - b'0', range);
+                    let digit = c as u8 - b'0';
+                    let (v, full) = typed(cx[held], digit, range);
                     set(cx, v);
-                    segments.finish_digit(cx, i, held, (!full).then_some(v));
+                    // A leading zero displays as 1 in a 12-hour field, but
+                    // the next digit must still combine with the typed zero.
+                    segments.finish_digit(cx, i, held, (!full).then_some(digit));
                     true
                 };
                 let backspace = move |cx: &mut Ctx<'b>| { cx[value] = None; cx[held] = None; };

@@ -43,7 +43,7 @@ macro_rules! catalog {
 }
 
 catalog! {
-    Gallery: LayoutDashboard, "M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z", "M6.5 7.5h.01m11 0h.01m-11 10.5h.01m11 0h.01";
+    Gallery: LayoutDashboard, "M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5", "M7 4.5l10 5", "M3 3h18v5H3zM3 11h18v4H3zM3 18h18v3H3z";
     Dashboard: LayoutDashboard, "M3 3h18v18H3zM3 8h18M11 8v13", "M6 5.5h.01M6 13h2m6 0h4m-4 4h2";
     Tasks: CircleCheck, "M6 3h12v18H6zM9 8l1 1 2-2m-3 7 1 1 2-2", "M14 8h1m-1 6h1m-6 4h6";
     Notebook: BookOpen, "M6 3h14v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM4 17h16", "M8 7h8m-8 4h5";
@@ -178,4 +178,28 @@ pub(crate) fn tile<'b>(icon: GalleryIcon, size: f32) -> rx::Element<'b> {
             style.bg(background).text_color(foreground).border_color(Sides::ALL, border)
         })
         .child(glyph(icon, size * 0.66))
+}
+
+
+/// Keep the navigation glyphs quiet beside their labels. The active
+/// glyph sits on the same tinted surface as its entire row.
+pub(crate) fn nav_icon<'b>(icon: GalleryIcon, selected: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> rx::Element<'b> {
+    rx::row().size_6().flex_shrink_0().items_center().justify_center()
+        .text_color(colors().muted_foreground)
+        .style_with(move |cx, s| {
+            if env::get(cx, env::Theme).extension::<IconStyle>() == IconStyle::Diagram {
+                s.bg(colors().background).text_color(colors().foreground)
+            } else if selected(cx) {
+                s.bg(colors().sidebar_accent).text_color(colors().sidebar_accent_foreground)
+            } else {
+                s
+            }
+        })
+        .child(glyph(icon, 18.0))
+}
+
+pub(crate) fn brand<'b>() -> rx::Element<'b> {
+    rx::row().size_9().flex_shrink_0().items_center().justify_center().rounded_theme()
+        .bg(colors().primary).text_color(colors().primary_foreground)
+        .child(glyph(GalleryIcon::Gallery, 22.0))
 }

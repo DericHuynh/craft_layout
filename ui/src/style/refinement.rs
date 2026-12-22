@@ -395,6 +395,8 @@ pub struct Rare {
     pub(crate) layers: Vec<(crate::condition::Condition, StyleRefinement)>,
     /// A color mixed into the background below it (`Styled::tint`).
     pub(crate) tint: Option<Tint>,
+    /// Optional component motion, consumed by its mounted element.
+    pub(crate) transition: Option<crate::motion::Motion>,
 }
 
 /// A color mixed into whatever background an element has at that point
@@ -777,6 +779,7 @@ impl StyleRefinement {
             }
             mine.text.refine(&theirs.text);
             mine.layers.extend(theirs.layers.iter().cloned());
+            if theirs.transition.is_some() { mine.transition = theirs.transition; }
             if theirs.tint.is_some() { mine.tint = theirs.tint; }
             for axis in 0..2 {
                 if theirs.translate[axis].is_some() {
@@ -961,6 +964,10 @@ impl StyleRefinement {
             Some((_, known)) => known.refine(&style),
             None => layers.push((condition, style)),
         }
+    }
+
+    pub(crate) fn component_motion(&self) -> Option<crate::motion::Motion> {
+        self.rare.as_ref()?.transition
     }
 
     /// Its conditional layers, taken out of it.

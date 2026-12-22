@@ -1,8 +1,7 @@
 //! Chains over collections: stages (`map`, `filter`, `filter_map`,
 //! `inspect`) and sinks (`sum`, `count`, `any`, `all`, `min`, `max`, and in
 //! an order `first`, `last`, `nth`, `position_of`, `collect`, windows),
-//! against what a computation from scratch gives. Ported from
-//! craft_reactive's `tests/chains.rs`.
+//! compared with fresh recomputation.
 
 use craft_planes::{root, Cx};
 use std::cell::{Cell, RefCell};

@@ -511,3 +511,411 @@ fn immediately_ready_staged_work_joins_the_outer_transaction() {
         assert_eq!(&*seen.borrow(), &[0, 3]);
     });
 }
+
+#[test]
+fn cancellation_first_requested_after_action_end_observes_the_outcome() {
+    root(|cx| {
+        let mut escaped = None;
+        let action = cx.atomic(
+            |tx| {
+                escaped = Some(tx);
+                std::future::pending::<Result<(), ()>>()
+            },
+            |_, _| panic!("cancelled"),
+        );
+        cx.cancel_action(action);
+        let token = escaped.take().unwrap().cancellation();
+        assert!(token.is_cancelled());
+
+        cx.atomic(
+            |tx| {
+                escaped = Some(tx);
+                std::future::ready(Ok::<_, ()>(()))
+            },
+            |_, _| {},
+        );
+        let token = escaped.take().unwrap().cancellation();
+        assert!(!token.is_cancelled());
+        let marker = Arc::new(());
+        let capture = marker.clone();
+        token.on_cancel(move || {
+            drop(capture);
+            panic!("completed action cancelled");
+        });
+        // A completed action must discard late hooks immediately.
+        assert_eq!(Arc::strong_count(&marker), 1);
+    });
+}
+
+#[test]
+fn pinned_producer_stays_in_place_through_schedule_growth_and_drop() {
+    struct Pinned {
+        first: Cell<*const Self>,
+        _pin: std::marker::PhantomPinned,
+    }
+
+    impl std::future::Future for Pinned {
+        type Output = ();
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            let address = std::ptr::from_ref(self.as_ref().get_ref());
+            if self.first.get().is_null() {
+                self.first.set(address);
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            assert_eq!(self.first.get(), address);
+            Poll::Ready(())
+        }
+    }
+
+    impl Drop for Pinned {
+        fn drop(&mut self) {
+            assert_eq!(self.first.get(), std::ptr::from_ref(self));
+        }
+    }
+
+    root(|cx| {
+        let mut cancelled = None;
+        for i in 0..64 {
+            let task = cx.task(
+                Pinned {
+                    first: Cell::new(std::ptr::null()),
+                    _pin: std::marker::PhantomPinned,
+                },
+                |_, ()| {},
+            );
+            if i == 0 {
+                cancelled = Some(task);
+            }
+        }
+        cx.cancel(cancelled.unwrap());
+        assert_eq!(cx.poll_ready(), 63);
+    });
+}
+
+#[test]
+fn queued_writes_keep_order_and_drop_every_capture_once_on_unwind_or_rollback() {
+    #[repr(align(64))]
+    struct Large {
+        _marker: Rc<()>,
+    }
+
+    for fail_at in [None, Some(0u8), Some(1), Some(7), Some(12)] {
+        let writes = Rc::new(Cell::new(0));
+        let observed = writes.clone();
+        let marker = Rc::new(());
+        let captured = marker.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            root(|cx| {
+                cx.atomic(
+                    async move |mut tx| {
+                        for i in 0..12 {
+                            let writes = writes.clone();
+                            let capture = captured.clone();
+                            if i == 1 {
+                                let large = Large { _marker: capture };
+                                tx.write(move |_| {
+                                    drop(large);
+                                    assert_ne!(fail_at, Some(i));
+                                    assert_eq!(writes.replace(i + 1), i);
+                                });
+                            } else {
+                                tx.write(move |_| {
+                                    drop(capture);
+                                    assert_ne!(fail_at, Some(i));
+                                    assert_eq!(writes.replace(i + 1), i);
+                                });
+                            }
+                        }
+                        if fail_at == Some(12) { Err(()) } else { Ok(()) }
+                    },
+                    |_, _| {},
+                );
+            });
+        }));
+        assert_eq!(result.is_err(), fail_at.is_some_and(|i| i < 12));
+        assert_eq!(observed.get(), fail_at.map_or(12, |i| i % 12));
+        assert_eq!(Rc::strong_count(&marker), 1);
+    }
+}
+
+#[test]
+fn child_task_cannot_write_through_a_reused_cell_after_disposal() {
+    root(|cx| {
+        let gate = Gate::default();
+        let producer = gate.clone();
+        let captured = Rc::new(());
+        let in_future = captured.clone();
+        let (child, ()) = cx.scope(|cx| {
+            let old = cx.input(0u64);
+            cx.task(
+                async move {
+                    producer.wait().await;
+                    drop(in_future);
+                },
+                move |cx, ()| cx[old] = 99,
+            );
+        });
+        cx.dispose(child);
+        assert_eq!(Rc::strong_count(&captured), 1);
+        let replacement = cx.input(42u64);
+        gate.open();
+        assert_eq!(cx.poll_ready(), 0);
+        assert_eq!(cx[replacement], 42);
+    });
+}
+
+#[test]
+fn root_allocations_outlive_pending_fresh_job_destructors() {
+    struct Record(&'static str, Rc<RefCell<Vec<&'static str>>>);
+    impl Drop for Record {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+
+    let order = Rc::new(RefCell::new(Vec::new()));
+    craft_planes::fresh(|cx| {
+        let owner = cx.alloc(Record("allocation", order.clone()));
+        let task = Record("task", order.clone());
+        cx.task(
+            async move {
+                std::future::pending::<()>().await;
+                std::hint::black_box(owner);
+                drop(task);
+            },
+            |_, ()| panic!("pending"),
+        );
+        let action = Record("action", order.clone());
+        cx.action(
+            |_| std::future::pending::<()>(),
+            move |_, ()| {
+                std::hint::black_box(owner);
+                drop(action);
+            },
+        );
+        let _ = cx.alloc(Record("later allocation", order.clone()));
+    });
+    let order = order.borrow();
+    assert_eq!(order.len(), 4);
+    assert_eq!(&order[2..], &["later allocation", "allocation"]);
+}
+
+#[test]
+fn retained_mutation_releases_failed_writes_and_rejects_late_writes() {
+    for cancel in [false, true] {
+        root(|cx| {
+            let marker = Rc::new(());
+            let held = marker.clone();
+            let mut escaped = None;
+            let action = cx.atomic(
+                |mut tx| {
+                    tx.write(move |_| drop(held));
+                    escaped = Some(tx);
+                    async move {
+                        if cancel {
+                            std::future::pending::<()>().await;
+                        }
+                        Err::<(), ()>(())
+                    }
+                },
+                move |_, _| assert!(!cancel),
+            );
+            if cancel {
+                cx.cancel_action(action);
+            }
+            let mut tx = escaped.unwrap();
+            assert_eq!(Rc::strong_count(&marker), 1);
+            let late = marker.clone();
+            tx.write(move |_| drop(late));
+            assert_eq!(Rc::strong_count(&marker), 1);
+            assert_eq!(tx.cancellation().is_cancelled(), cancel);
+        });
+    }
+}
+
+#[test]
+fn delayed_child_completion_owns_nested_jobs_and_handlers() {
+    for action in [false, true] {
+        craft_planes::fresh(|cx| {
+            let first = Gate::default();
+            let second = Gate::default();
+            let marker = Rc::new(());
+            let (child, ()) = cx.scope(|cx| {
+                let start = first.clone();
+                let next = second.clone();
+                let held = marker.clone();
+                let owner = cx.alloc(7u32);
+                let done = move |cx: &mut craft_planes::Cx<_, _>, ()| {
+                    assert!(cx.this().is_some());
+                    let handler_capture = held.clone();
+                    cx.handler(move |_, _: &()| {
+                        std::hint::black_box((&handler_capture, owner));
+                    });
+                    cx.task(
+                        async move {
+                            next.wait().await;
+                            std::hint::black_box((held, owner));
+                        },
+                        |_, ()| panic!("nested job escaped"),
+                    );
+                };
+                let future = async move { start.wait().await };
+                if action {
+                    cx.action(|_| future, done);
+                } else {
+                    cx.task(future, done);
+                }
+            });
+            first.open();
+            assert_eq!(cx.poll_ready(), 1);
+            assert!(cx.this().is_none());
+            assert_eq!(Rc::strong_count(&marker), 3);
+            cx.dispose(child);
+            assert_eq!(Rc::strong_count(&marker), 1);
+            second.open();
+            assert_eq!(cx.poll_ready(), 0);
+        });
+    }
+}
+
+#[test]
+fn root_job_polled_in_a_child_keeps_its_nested_work_at_the_root() {
+    craft_planes::fresh(|cx| {
+        let first = Gate::default();
+        let second = Gate::default();
+        let start = first.clone();
+        let next = second.clone();
+        let completed = cx.input(false);
+        cx.task(async move { start.wait().await }, move |cx, ()| {
+            assert!(cx.this().is_none());
+            cx.task(async move { next.wait().await }, move |cx, ()| {
+                cx[completed] = true
+            });
+        });
+        first.open();
+        let (child, ()) = cx.scope(|cx| {
+            assert_eq!(cx.poll_ready(), 1);
+            assert!(cx.this().is_some());
+        });
+        cx.dispose(child);
+        second.open();
+        assert_eq!(cx.poll_ready(), 1);
+        assert!(cx[completed]);
+    });
+}
+
+#[test]
+fn self_disposing_stream_drops_before_its_owner_on_return_and_panic() {
+    struct Observed {
+        stream_dropped: Rc<Cell<bool>>,
+        observed: Rc<Cell<Option<bool>>>,
+    }
+    impl Drop for Observed {
+        fn drop(&mut self) {
+            self.observed.set(Some(self.stream_dropped.get()));
+        }
+    }
+
+    for panic in [false, true] {
+        craft_planes::fresh(|cx| {
+            let observed = Rc::new(Cell::new(None));
+            let stream_dropped = Rc::new(Cell::new(false));
+            let (_child, ()) = cx.scope(|cx| {
+                let owner = cx.this().unwrap();
+                let lifetime = cx.alloc(Observed {
+                    stream_dropped: stream_dropped.clone(),
+                    observed: observed.clone(),
+                });
+                cx.subscribe(
+                    Sequence(0, 3, stream_dropped.clone()),
+                    move |cx, n| {
+                        if n == 1 {
+                            cx.dispose(owner);
+                            assert_eq!(lifetime.observed.get(), None);
+                            if panic {
+                                panic!("interrupted subscription");
+                            }
+                        }
+                    },
+                    |_| panic!("cancelled subscription completed"),
+                );
+            });
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.poll_ready()));
+            assert_eq!(result.is_err(), panic);
+            assert!(cx.this().is_none());
+            assert_eq!(observed.get(), Some(true));
+            assert_eq!(cx.poll_ready(), 0);
+        });
+    }
+}
+
+#[test]
+fn disposing_action_owner_in_start_rolls_back_before_scheduling() {
+    root(|cx| {
+        let shown = cx.optimistic(|_| 0);
+        cx.scope(|cx| {
+            let owner = cx.this().unwrap();
+            cx.action(
+                |cx| {
+                    cx.set_optimistic(shown, 5);
+                    cx.dispose(owner);
+                    async { panic!("cancelled action polled") }
+                },
+                |_, ()| panic!("cancelled action completed"),
+            );
+        });
+        assert_eq!(cx[shown], 0);
+        assert!(cx.join_action().is_none());
+    });
+}
+
+#[test]
+fn panicking_action_restores_optimistic_state_and_enclosing_frame() {
+    root(|cx| {
+        let shown = cx.optimistic(|_| 0);
+        let gate = Gate::default();
+        let start = gate.clone();
+        cx.action(
+            |cx| {
+                cx.set_optimistic(shown, 5);
+                async move { start.wait().await }
+            },
+            |_, ()| panic!("completion failed"),
+        );
+        assert_eq!(cx[shown], 5);
+        gate.open();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.poll_ready()));
+        assert!(result.is_err());
+        assert_eq!(cx[shown], 0);
+        assert!(cx.join_action().is_none());
+        cx.action(
+            |cx| {
+                cx.set_optimistic(shown, 7);
+                std::future::ready(())
+            },
+            move |cx, ()| assert_eq!(cx[shown], 7),
+        );
+        assert_eq!(cx[shown], 0);
+    });
+}
+
+#[test]
+fn a_panicking_job_does_not_discard_later_wakes() {
+    root(|cx| {
+        let first = Gate::default();
+        let second = Gate::default();
+        let a = first.clone();
+        let b = second.clone();
+        let delivered = cx.input(false);
+        cx.task(async move { a.wait().await }, |_, ()| panic!("failed job"));
+        cx.task(async move { b.wait().await }, move |cx, ()| cx[delivered] = true);
+        first.open();
+        second.open();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.poll_ready()));
+        assert!(result.is_err());
+        assert!(!cx[delivered]);
+        cx.poll_ready();
+        assert!(cx[delivered]);
+    });
+}

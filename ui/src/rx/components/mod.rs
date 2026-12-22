@@ -1,12 +1,33 @@
-//! The kit's components on the new API (`docs/history/REACTIVE.md`, R3/R4), ported one
-//! by one from `crate::components`. Each takes its look from the same
-//! recipe as the old one (`crate::looks`), so it looks the same. Recipes are
-//! the kit's for now: installing a recipe for a subtree needs context on
-//! the new API, which comes later.
+//! Controls for building views. Import the builders you need alongside
+//! `craft_ui::prelude::*` for shared methods such as [`Labeled::label`],
+//! [`Disable::disabled_by`] and [`Control::id`]. [`crate::components`]
+//! provides shared types such as icon names and sizes.
+//!
+//! # Choose a control by behavior
+//!
+//! Assistive technology and `TestApp` use the [role](crate::a11y::Role) of
+//! the rendered control. The same builder can expose different roles.
+//!
+//! | Intent | Builder | Role | Test lookup |
+//! | --- | --- | --- | --- |
+//! | Run an action | [`Button`] | `Button` | `app.button(name)` |
+//! | Pick one of several joined buttons | [`ButtonGroup::selected`] | `Radio` per option | `app.radio(name)` |
+//! | Toggle several joined buttons | [`ButtonGroup::selected_all`] | `Button` per option | `app.button(name)` |
+//! | Toggle a flag | [`Checkbox`] | `Checkbox` | `app.checkbox(name)` |
+//! | Edit text | [`TextInput`] | `TextInput` | `app.text_input(name)` |
+//! | Submit a field on Enter | [`TextInput::on_submit`] inside [`Field::new`] | `TextInput` | `app.text_input(name).press(Key::Enter)` |
+//! | Search with Escape to clear | [`TextInput::search`] | `Searchbox` | `app.searchbox(name)` |
+//! | Pick from a list | [`Select`] | `Combobox` trigger | `app.combobox(name)` |
+//! | Edit a query to filter choices | [`Combobox`] | `Combobox` input | `app.combobox(name)` |
+//!
+//! Pass the same typed message to the control and the test. For a visible
+//! field caption, use [`Field::labelled`] with `.control(...)`. Once the
+//! list opens, choose a row with `app.control(Role::Option, item).click()`.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use super::{Ctx, Element, IntoView, Ui, View, div};
+use super::element::boxed_rule;
 use crate::a11y::{Role, State};
 use crate::components::{ButtonVariant, Size};
 use crate::recipe::{Kit, Look, Recipe};
@@ -30,6 +51,26 @@ pub enum Prop<'b, T> {
     Const(T),
     /// A rule that follows cells: the option changes when they do.
     Rule(Rule<'b, T>),
+}
+
+/// A boolean input for a read-only property. A flag can be fixed, or
+/// follow any readable place (including a derived value or model field).
+/// Use the closure-taking setters for computed rules.
+pub trait IntoFlag<'b> {
+    /// Resolve the source once when building the control.
+    fn into_flag(self) -> Prop<'b, bool>;
+}
+
+impl<'b> IntoFlag<'b> for bool {
+    fn into_flag(self) -> Prop<'b, bool> { Prop::Const(self) }
+}
+
+impl<'b> IntoFlag<'b> for Prop<'b, bool> {
+    fn into_flag(self) -> Prop<'b, bool> { self }
+}
+
+impl<'b, P: crate::rx::Place<'b, Value = bool> + 'b> IntoFlag<'b> for P {
+    fn into_flag(self) -> Prop<'b, bool> { Prop::Rule(Box::new(move |cx| *self.get_in(cx))) }
 }
 
 impl<'b> crate::rx::Element<'b> {
@@ -58,12 +99,20 @@ pub trait Disable<'b>: Sized {
     /// Disabled while `f` holds (`.disabled(move |cx| cx[saving])`;
     /// always: `.disabled(|_| true)`).
     /// Multiple disabled conditions and permission requirements compose.
-    fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+    fn disabled(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        self.disabled_by(Prop::Rule(boxed_rule(f)))
+    }
+
+    /// Bind to a model field, input, derived flag or constant. Further
+    /// conditions can only add restrictions, including permission gates.
+    fn disabled_by(mut self, flag: impl IntoFlag<'b>) -> Self {
         let slot = self.disabled_slot();
-        *slot = Some(match slot.take() {
-            Some(Prop::Const(true)) => Prop::Const(true),
-            Some(Prop::Rule(previous)) => Prop::Rule(Box::new(move |cx| previous(cx) || f(cx))),
-            _ => Prop::Rule(Box::new(f)),
+        *slot = Some(match (slot.take(), flag.into_flag()) {
+            (Some(Prop::Const(true)), _) | (_, Prop::Const(true)) => Prop::Const(true),
+            (Some(previous), Prop::Const(false)) => previous,
+            (Some(Prop::Rule(previous)), Prop::Rule(next)) =>
+                Prop::Rule(Box::new(move |cx| previous(cx) || next(cx))),
+            (_, next) => next,
         });
         self
     }
@@ -76,7 +125,7 @@ pub trait Disable<'b>: Sized {
 }
 
 
-/// A control drawn at a [`Size`](crate::components::Size): its height,
+/// A control drawn at a [`Size`]: its height,
 /// padding, text and indicator. Unset, it takes its subtree's
 /// [`ControlSize`](crate::env::ControlSize); controls of one size on a row
 /// are one height.
@@ -118,13 +167,7 @@ pub trait ReportsChanges<'b>: Sized {
     /// Listen to edits, preserving any earlier listeners in registration order.
     fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &Self::Change) + 'b) -> Self {
         let slot = self.change_slot();
-        *slot = Some(match slot.take() {
-            None => Box::new(f),
-            Some(previous) => Box::new(move |cx, value| {
-                previous(cx, value);
-                f(cx, value);
-            }),
-        });
+        *slot = Some(append_change(slot.take(), f));
         self
     }
 }
@@ -153,8 +196,9 @@ pub trait Changes<'b>: Sized {
     }
 }
 
-/// A component with a label: the words it shows as its name, and that
-/// assistive technology reads.
+/// A control with an accessible name. Checkboxes and switches also show
+/// their label. For a visible slider caption, use `Slider::visible_label`
+/// or `Field::labelled(...).control(...)` instead of `Slider::label` alone.
 pub trait Labeled: Sized {
     /// Where it keeps its label.
     fn label_slot(&mut self) -> &mut Option<crate::rx::Text>;
@@ -197,6 +241,11 @@ impl<'b, T: 'static> Val<'b, T> {
 pub(crate) struct Flag<'b>(Option<Val<'b, bool>>, Option<crate::env::DisabledHere>);
 
 impl<'b> Flag<'b> {
+    /// Derive a flag directly when the rule is known at mount time.
+    pub(super) fn derived(cx: &mut Ui<'b>, rule: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        Flag(Some(Val::Cell(cx.derive(rule))), None)
+    }
+
     /// A fixed flag without allocating a cell or a closure.
     pub(crate) fn constant(on: bool) -> Self { Flag(on.then_some(Val::Const(&true)), None) }
 
@@ -245,7 +294,9 @@ impl<'b, T: 'static> Binding<'b, T> {
     pub fn own(value: T) -> Self { Binding::Own(value) }
     /// Read through `get`, written through `set`
     /// (`Binding::split(move |cx| cx[task].done, move |cx, v| cx[task].done = v)`).
-    pub fn split(get: impl Fn(&Ctx<'b>) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self { Binding::Split(Box::new(get), Box::new(set)) }
+    pub fn split(get: impl Fn(&Ctx<'b>) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self {
+        Binding::Split(boxed_rule(get), Box::new(move |cx, value| craft_planes::hot::call(|| set(cx, value))))
+    }
     // Reuse a normalized callback without wrapping an unobserved value.
     fn reporting<U: ?Sized + 'static>(
         self, change: Option<Change<'b, U>>,
@@ -263,11 +314,8 @@ impl<'b, T: 'static> Binding<'b, T> {
     pub fn on_change(self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self {
         // Multiple listeners need only one mirror and one write to the source.
         match self {
-            Self::Heard(source, previous) => Self::Heard(source, Box::new(move |cx, value| {
-                previous(cx, value);
-                f(cx, value);
-            })),
-            source => Self::Heard(Box::new(source), Box::new(f)),
+            Self::Heard(source, previous) => Self::Heard(source, append_change(Some(previous), f)),
+            source => Self::Heard(Box::new(source), append_change(None, f)),
         }
     }
     /// It, leaving a binding that must not be read (a builder taking its
@@ -341,6 +389,9 @@ impl<'b, V: ValueView> super::Component<'b> for ValueComponent<'b, V> {
         V::render(cx.place(self.0))
     }
 }
+
+mod projections;
+pub use projections::{ReadBinding, WriteBinding};
 
 /// A plain initial value, a writable place such as an input or a lens,
 /// or an explicit [`Binding`]. Plain values are local to each mount.
@@ -433,9 +484,11 @@ impl<'b> Ui<'b> {
     fn split_place<T: PartialEq + Clone + 'static>(&mut self, get: &'b dyn Fn(&Ctx<'b>) -> T, set: &'b dyn Fn(&mut Ui<'b>, T)) -> super::Input<'b, T> {
         let now = get(self);
         let cell = self.input(now);
-        self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
+        // A unit key (e.g. in an unkeyed sidebar) has no edits to propagate.
+        if core::mem::size_of::<T>() == 0 { return cell; }
+        self.effect_value(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
         let refused = self.handler(move |cx, _: &()| { let now = get(cx); if cx[cell] != now { cx[cell] = now; } });
-        self.effect(move |cx| cx[cell].clone(), move |cx, v| {
+        self.effect_value(move |cx| cx[cell].clone(), move |cx, v| {
             if get(cx) == v { return; }
             set(cx, v);
             crate::rx::after_settle(refused);
@@ -617,10 +670,27 @@ impl<'b> Ui<'b> {
 
 type Change<'b, T> = Box<dyn Fn(&mut Ui<'b>, &T) + 'b>;
 
+// Keep the concrete listener type available for patch dispatch. Each
+// previous listener already owns its own dispatch point.
+fn append_change<'b, T: ?Sized + 'static>(
+    previous: Option<Change<'b, T>>,
+    f: impl Fn(&mut Ui<'b>, &T) + 'b,
+) -> Change<'b, T> {
+    match previous {
+        None => Box::new(move |cx, value| craft_planes::hot::call(|| f(cx, value))),
+        Some(previous) => Box::new(move |cx, value| {
+            previous(cx, value);
+            craft_planes::hot::call(|| f(cx, value));
+        }),
+    }
+}
+
 mod selection;
 pub use selection::{SelectionBinding, SelectionControl};
 use selection::{ReadSelection, WriteSelection, observe_selection};
 
+mod app_shell;
+pub use app_shell::AppShell;
 mod bars;
 mod button;
 mod date_field;
@@ -656,6 +726,8 @@ mod live_announcer;
 mod markdown;
 mod menus;
 mod overlays;
+mod parts;
+pub use parts::{HasLeading, HasTrailing, Decorated, HasParts, PartStyles, ThemedComponent};
 mod patterns;
 mod period;
 mod pickers;
@@ -665,6 +737,8 @@ mod resizable;
 mod rich;
 mod scroll_area;
 mod settings;
+mod navigation;
+pub use navigation::{Collection, Navigable, Searchable, Selectable};
 mod sidebar;
 mod table;
 mod tag_group;
@@ -712,11 +786,11 @@ pub use period::*;
 pub use pickers::*;
 pub use preview::*;
 pub use range_slider::RangeSlider;
-pub use resizable::{Resizable, ResizablePanel};
+pub use resizable::{SplitParts, IntoPanel, ResizeHandle, ResizablePart, Resizable, ResizablePanel, Split};
 pub use rich::*;
 pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
-pub use sidebar::{Sidebar, SidebarEdge, SidebarGroup, SidebarItem, SidebarTrigger};
+pub use sidebar::{Sidebar, SidebarEdge, SidebarGroup, SidebarItem, SidebarItems, SidebarPart, SidebarStyle, SidebarTrigger};
 pub use tag_group::TagGroup;
 pub use table::{Column, Columns, RowState, SortOrder, Table, TableRows, TableTree};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};

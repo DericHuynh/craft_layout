@@ -5,8 +5,9 @@
 //! styles and layout are stages of craft_scene, which lays them out with
 //! craft_flat.
 //! Text is shaped with HarfBuzz rules ([`text`]), and a frame is a [`paint::Scene`]
-//! of quads, glyph runs, paths and clips. On the web, [`web`] draws scenes
-//! into one `<canvas>` (see `web/craft-canvas.js` and `wasm-demo`).
+//! of quads, glyph runs, paths and clips. Interactive web apps use
+//! `web/craft-canvas.js` and `craft_ui_gpu` to draw into one WebGPU canvas.
+//! Headless tests can replay [`web`]'s command buffer with `web/craft-headless.js`.
 //!
 //! Frames repaint only what changed. Each element caches its paint
 //! operations with device-pixel footprints, glyph by glyph; a frame diffs
@@ -15,14 +16,15 @@
 //! fill keeps. Scrolling moves a container's cached content. Each damage
 //! rectangle replays just the operations meeting it (`damage`, `Frame`).
 //! Verus proves this equals a full repaint (`proofs/repaint.rs`), given
-//! premises that `web::WebApp::check_frames` and `wasm-demo/www/pixels.html`
+//! premises that `web::WebApp::check_frames` and `wasm-demo/headless/pixels.html`
 //! check.
 //!
 //! The crate is `no_std` + `alloc`. The default `std` feature adds
 //! thread-local runtimes (so tests run in parallel), stderr diagnostics and
 //! SVG files from the harness; `font-inter` (default) bundles Inter. Build
-//! for the web with `--no-default-features --features font-inter --target
-//! wasm32-unknown-unknown`. The `compact` feature trades some speed for less
+//! this crate alone for Wasm with `--no-default-features --features font-inter
+//! --target wasm32-unknown-unknown`. See `wasm-demo` for a WebGPU app.
+//! The `compact` feature trades some speed for less
 //! code (see craft_planes' `compact`).
 //!
 //! # Unsafe code
@@ -45,10 +47,13 @@ extern crate alloc;
 // this crate as `::craft_ui`, here too.
 extern crate self as craft_ui;
 
-/// craft_reactive, for `#[derive(Model)]` in an app that names only
+/// craft_planes, for `#[derive(Model)]` in an app that names only
 /// craft_ui.
 #[doc(hidden)]
 pub use craft_planes as __reactive;
+
+/// Development patches and graph-directed invalidation.
+pub use craft_planes::hot;
 
 /// A public enum that can grow: `#[non_exhaustive]`, with exhaustive
 /// views in a hidden module named after it (`Role` → `role_views`) and
@@ -91,6 +96,7 @@ pub use craft_macros::open_enum;
 /// is used. On a method without a context, use `#[view('b)]` to
 /// select the lifetime declared by its impl.
 pub use craft_macros::view;
+pub use craft_macros::{ModelDefault, computed, models};
 
 /// Derive Clone and Copy when the actual fields implement those traits.
 /// Useful for generic handles whose payload need not be Clone or Copy.
@@ -303,7 +309,11 @@ mod hit;
 mod extent;
 mod invalidation;
 mod zorder;
+// Flat reference algorithms shared with the standalone Verus harness.
+#[cfg(test)]
 mod virtual_window;
+#[cfg(test)]
+mod prune;
 mod tween;
 mod animate;
 mod plan;
@@ -313,7 +323,6 @@ pub(crate) mod tiles;
 pub(crate) mod layer_routing;
 pub(crate) mod layer_change;
 pub(crate) mod shape;
-mod prune;
 mod routing;
 mod space;
 mod walk;
@@ -324,6 +333,8 @@ mod simd;
 
 pub mod a11y;
 pub mod app;
+#[cfg(feature = "std")]
+pub mod testing;
 pub mod editing;
 pub mod components;
 mod graph;
@@ -368,15 +379,33 @@ pub mod __private {
     }
 }
 
-/// The view API, on craft_reactive (`docs/history/REACTIVE.md`). Its unsafe code is the
+/// The view API, on craft_planes (`docs/history/REACTIVE.md`). Its unsafe code is the
 /// kernel's: lifetime casts between scope contexts, and the root's brand
 /// (see the module docs).
 #[allow(unsafe_code)]
 pub mod rx;
 
+// Select at the framework's feature boundary. A consuming application does
+// not need to declare an identically named feature or resolve inactive code.
+#[doc(hidden)]
+#[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+#[macro_export]
+macro_rules! __craft_auto_view {
+    ({$($normal:tt)*} {$($patched:tt)*}) => { $($patched)* };
+}
+
+#[doc(hidden)]
+#[cfg(not(all(feature = "auto-reload", debug_assertions, target_os = "linux")))]
+#[macro_export]
+macro_rules! __craft_auto_view {
+    ({$($normal:tt)*} {$($patched:tt)*}) => { $($normal)* };
+}
+
 /// What an app uses: the view layer (`rx`), styles, names, events, the
 /// theme, and the test harness. The one prelude: `use craft_ui::prelude::*`.
 pub mod prelude {
+    #[cfg(feature = "std")]
+    pub use crate::testing::{TestApp, component_test, ui_test};
     pub use crate::app::{Harness, Target, animation_time, settle};
     pub use crate::a11y::{Role, Semantic, State};
     pub use crate::condition::{AnyContainer, Condition, ContainerQueries, Fact, Pref, pref, rule};
@@ -386,6 +415,7 @@ pub mod prelude {
     // The attributes that declare an app's enums.
     pub use crate::{messages, name, open_enum};
     pub use crate::ViewState;
+    pub use crate::{ModelDefault, computed, models};
     pub use crate::graph::{Placement, viewport};
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};
@@ -400,13 +430,16 @@ pub mod prelude {
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
     pub use crate::rx::{Model, ModelHandle};
+    pub use crate::rx::components::{ReadBinding, WriteBinding};
     pub use crate::rx::{ActionHandle, Cancellation, Live, Mutation, ResourcePolicy, TaskHandle, staged, try_staged};
     pub use crate::rx::{Chain, Children, Ctx, Derived, Element, EntryRow, Template, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, rows, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, text_of, view};
+    pub use crate::rx::components::{Collection, Navigable, Searchable, Selectable};
     pub use crate::rx::components::{Binding, Bound, Changes, Control, Described, Disable, IntoBinding, Labeled, ReportsChanges, SelectionControl, Sizes, ValueView};
+    pub use crate::rx::components::{HasLeading, HasTrailing, Decorated, HasParts, SplitParts};
     pub use crate::rx::access::{access, permission, Decision, Decisions, Permission};
     pub use crate::rx::{Accessible, Capabilities, CapabilityTarget, Focusable, FocusHandle, Interactive, InteractiveControl, Pressable, Scrollable, ScrollableView, ScrollControl, ScrollHandle};
-    pub use crate::rx::{At, Text, Component, ScopedViewBuilder, ViewBuilder, action, dynamic, dynamic_element};
-    pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
+    pub use crate::rx::{At, Text, Component, ScopedViewBuilder, ViewBuilder, action, dynamic, dynamic_element, live_view};
+    pub use crate::rx::{AppEvent, Click, Dismiss, Drag, DragCancel, DragPreview, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
     pub use crate::rx::look;
 }

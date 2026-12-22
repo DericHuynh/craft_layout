@@ -12,8 +12,9 @@
 <body>
   <canvas id="app" tabindex="0"></canvas>
   <script type="module">
-    import { run } from './craft-canvas.js';
-    const app = await run(document.getElementById('app'), './craft_ui_wasm_demo.wasm');
+    import { runWebGPU } from './craft-canvas.js';
+    import * as showcase from './craft_ui_wasm_demo.js';
+    const app = await runWebGPU(document.getElementById('app'), showcase);
     const clicks = Number(new URLSearchParams(location.search).get('clicks') || 0);
     if (clicks) app.exports.craft_test_clicks(clicks);
     window.craft = app;

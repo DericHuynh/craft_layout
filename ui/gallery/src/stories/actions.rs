@@ -36,11 +36,11 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().items_center().id(Ids::Group)
         .child(dynamic(args, move |_, (variant, size, icon, loading, long, keeps, cancel, auto)| {
             let mut b = Button::blank().label_with(move |cx| cx[label_text].clone()).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
-                .disabled(move |cx| cx[disabled]).current(move |cx| cx[current])
+                .disabled_by(disabled).current(current.read())
                 .on_click_event(move |cx, e| { cx[presses] += 1; cx[shift] = e.modifiers.shift; if cx[once] { cx[disabled] = true; } });
             b = match variant { 0 => b.primary(), 2 => b.ghost(), 3 => b.danger(), _ => b };
             if icon { b = b.icon(IconName::Check); }
-            if loading { b = b.loading(|_| true); }
+            if loading { b = b.loading_by(true); }
             if long > 0 { b = b.on_long_press(move |cx| cx[long_presses] += 1).long_press_threshold([0.0, 500.0, 1000.0][long as usize]).long_press_description(M::LongPressHint); }
             if keeps { b = b.keeps_focus(); }
             if cancel { b = b.cancel_press_on_exit(); }
@@ -227,7 +227,7 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let disabled = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[choose], cx[vertical]);
     let group = dynamic(args, move |_, (choose, vertical)| {
-        let mut g = ButtonGroup::new().outline().label(M::TextStyle).disabled(move |cx| cx[disabled])
+        let mut g = ButtonGroup::new().outline().label(M::TextStyle).disabled_by(disabled)
             .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(M::Bold))
             .option(Format::Italic, Button::blank().icon(IconName::Italic).tooltip(M::Italic))
             .option(Format::Underline, Button::blank().icon(IconName::Underline).tooltip(M::Underline));
@@ -481,7 +481,8 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             };
             let delete = item(M::DeleteIt, IconName::Trash);
             let delete = if destructive { delete.destructive() } else { delete };
-            super::directed(rtl, DropdownMenu::new().disabled(move |cx| cx[disabled]).trigger(Button::new(M::FileMenu).outline())
+            // Each menu owns its content while the previous panel fades out.
+            super::directed(rtl, DropdownMenu::new().id(Ids::Control).disabled(move |cx| cx[disabled]).trigger(Button::new(M::FileMenu).outline())
                 .menu(move |menu| {
                     let mut menu = menu.loading(move |cx| cx[loading]);
                     if contain { menu = menu.contain_focus(); }
@@ -536,9 +537,11 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .into())
         }))
         .child(rx::show(move |cx| cx[second]).then(|_| {
-            DropdownMenu::new().trigger(Button::new(M::FilterBy).outline()).menu(|menu| menu.item(M::OnlyUnread, |_| {})).into()
+            DropdownMenu::new().id(Ids::Beside).trigger(Button::new(M::FilterBy).outline()).menu(|menu| menu.item(M::OnlyUnread, |_| {})).into()
         }));
-    let canvas = rx::column().gap_3().items_start()
+    // Leave room below the trigger for the standard five-row File menu.
+    // Opening a submenu should not cover the tabs below the preview.
+    let canvas = rx::column().gap_3().items_center().min_h(px(216.0))
         .child(rx::show(move |cx| cx[second]).then(|_| Button::new(M::BeforeMenu).outline().into()))
         .child(menus)
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match &cx[chosen] {
@@ -831,7 +834,7 @@ fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let disabled = cx.input(false);
     let canvas = rx::column().gap_3().items_start()
         .child(dynamic(move |cx| cx[outline], move |_, outline| {
-            let t = Toggle::new(on).icon(IconName::Bold).label(M::Bold).disabled(move |cx| cx[disabled]);
+            let t = Toggle::new(on).icon(IconName::Bold).label(M::Bold).disabled_by(disabled);
             if outline { t.outline().into() } else { t.into() }
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[on] { M::On } else { M::Off })))

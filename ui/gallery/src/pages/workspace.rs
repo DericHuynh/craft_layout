@@ -1,7 +1,7 @@
 //! A workspace that remembers its layout and previews the project's artwork.
 
-use crate::ui::rx::{caption, card, heading};
-use craft_ui::components::Size;
+use crate::ui::rx::{caption, card, card_title, heading};
+use craft_ui::components::{IconName, Size};
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use rx::components::{Button, Checkbox, Dock, DockAxis, DockLayout, ImagePreview, PreviewImage};
@@ -28,7 +28,7 @@ pub enum WorkspaceMsg {
     #[text("Project panels")]
     Panels,
     #[text(
-        "Drag the grip to another panel or press it to move the tab. Split creates a new panel."
+        "Drag the divider to resize. Drag the tab grip to another panel or press it to move the tab. Split opens a new panel."
     )]
     Hint,
     #[text("Split below")]
@@ -103,6 +103,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let workspace = Dock::new(layout, M::Panels, M::Split, M::Move)
         .id(Ids::Dock)
         .vertical()
+        .style_grip(|s| s.bg(colors().background).transition(Motion::Fast))
         .h(px(432.0))
         .panel(1, M::Brief, |_| rx::label(M::BriefText).into())
         .panel(2, M::Notes, |_| rx::label(M::NotesText).into())
@@ -124,6 +125,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         .child(
             Button::new(M::Restore)
                 .id(Ids::Restore)
+                .icon(IconName::Undo)
                 .with_size(Size::Small)
                 .outline()
                 .on_click(move |cx| {
@@ -144,10 +146,9 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
                 }),
         );
     let panels = card()
-        .child(rx::label(M::Panels).font_semibold())
+        .child(card_title(M::Panels, rx::View::empty()))
         .child(caption(rx::label(M::Hint)))
-        .child(actions)
-        .child(caption(
+        .child(actions.child(caption(
             rx::text(move |cx| match cx[status] {
                 Some(0) => M::Saved.into(),
                 Some(1) => M::Restored.into(),
@@ -155,7 +156,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
                 None => Text::default(),
             })
             .live(),
-        ))
+        )))
         .child(rx::div().bg(colors().muted).rounded_lg().child(workspace));
 
     let pair = [landscape(false), landscape(true)];
@@ -168,19 +169,19 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let index = cx.input(0usize);
     let loading = cx.input(false);
     let failed = cx.input(false);
-    let mut pictures = rx::row().gap_2().flex_wrap();
+    let mut pictures = rx::row().gap_3().flex_wrap();
     for (i, alt) in [M::Dawn, M::Dusk].into_iter().enumerate() {
         pictures = pictures.child(
-            rx::div()
-                .role(Role::Button)
+            rx::button()
                 .aria_label(alt)
-                .focusable()
-                .cursor_pointer()
                 .image(pair[i])
-                .w(px(112.0))
-                .h(px(64.0))
+                // Keep the 16:9 thumbnails independent of the 480×270 source.
+                .w(px(176.0))
+                .h(px(99.0))
+                .below(crate::app::NARROW, |s| s.w(px(112.0)).h(px(63.0)))
                 .rounded_lg()
-                .when(State::Focus, |s| {
+                .hover(|s| s.opacity(0.88))
+                .focused(|s| {
                     s.border_2().border_color(Sides::ALL, colors().ring)
                 })
                 .on(Click, move |cx, _| {
@@ -190,7 +191,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         );
     }
     let preview = card()
-        .child(rx::label(M::Preview).font_semibold())
+        .child(card_title(M::Preview, rx::View::empty()))
         .child(caption(rx::label(M::Keys)))
         .child(pictures)
         .child(Checkbox::new(loading).id(Ids::Loading).label(M::Loading))
@@ -200,7 +201,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
                 .label(M::Failure)
                 .disabled(move |cx| cx[loading]),
         )
-        .child(Button::new(M::Open).id(Ids::Open).on_click(move |cx| {
+        .child(Button::new(M::Open).primary().leading(IconName::Image).id(Ids::Open).on_click(move |cx| {
             cx[index] = 0;
             cx[open] = true;
         }))

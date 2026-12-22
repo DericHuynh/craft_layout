@@ -19,6 +19,7 @@
 use crate::alloc_prelude::*;
 use crate::paint::Bounds;
 use crate::open_enum;
+use core::fmt::Write as _;
 
 #[path = "a11y_aria.rs"]
 pub mod aria;
@@ -204,9 +205,8 @@ impl Role {
         matches!(self, Role::Option | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Tab | Role::ListItem | Role::Row | Role::Radio)
     }
 
-    /// Whether it is a landmark: a region of the page F6 moves between
-    /// ([`landmarks`](crate::landmarks)). A region counts when named, as
-    /// ARIA says.
+    /// Whether F6 can visit this role during [landmark navigation](crate::focus::landmark).
+    /// A region also needs an accessible name to count as a landmark.
     pub fn is_landmark(self) -> bool {
         matches!(self, Role::Navigation | Role::Region | Role::Main | Role::Banner | Role::ContentInfo | Role::Complementary | Role::Form | Role::Search)
     }
@@ -372,8 +372,24 @@ impl Autocomplete {
 
 /// What the current item represents (ARIA current).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum CurrentKind { #[default] Page, Step, Date, Time, Location, Item }
+pub enum CurrentKind {
+    /// The page shown by a set of navigation links.
+    #[default]
+    Page,
+    /// The active step in a process such as a checkout.
+    Step,
+    /// Today's date in a calendar.
+    Date,
+    /// The current time in a schedule.
+    Time,
+    /// The current position within a context such as a map or a document.
+    Location,
+    /// A current item with no more specific kind (`aria-current="true"`).
+    Item,
+}
+
 impl CurrentKind {
+    /// The token to expose as `aria-current` when the item is current.
     pub fn aria(self) -> &'static str { match self { Self::Page => "page", Self::Step => "step", Self::Date => "date", Self::Time => "time", Self::Location => "location", Self::Item => "true" } }
 }
 
@@ -708,8 +724,9 @@ pub struct A11yNode {
     pub busy: bool,
     /// More than one item can be selected at once (`aria-multiselectable`).
     pub multiselectable: bool,
-    /// The current item of its set (`aria-current="page"`).
+    /// Whether this item is current within its set.
     pub current: bool,
+    /// What the item represents when [`current`](Self::current) is true.
     pub current_kind: CurrentKind,
     /// What kind of thing it is, in words (`aria-roledescription`); empty
     /// when its role says.
@@ -743,20 +760,27 @@ impl A11yNode {
 /// points at it.
 pub(crate) fn relate(nodes: &mut [A11yNode]) {
     let mut sets: hashbrown::HashMap<(Option<u64>, &'static str), usize> = hashbrown::HashMap::new();
-    let mut places = Vec::with_capacity(nodes.len());
-    for node in nodes.iter() {
-        places.push(node.role.in_a_set().then(|| {
+    let mut claims = Vec::new();
+    let mut places = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        if node.is_active_descendant && !node.focused {
+            claims.push(i);
+        }
+        if node.role.in_a_set() {
             let count = sets.entry((node.parent, node.role.aria())).or_insert(0);
             *count += 1;
-            *count
-        }));
-    }
-    for (node, place) in nodes.iter_mut().zip(places) {
-        if let (Some(place), None) = (place, node.pos_in_set) {
-            node.pos_in_set = Some(place);
-            node.size_of_set = sets.get(&(node.parent, node.role.aria())).copied();
+            if node.pos_in_set.is_none() {
+                places.push((i, *count));
+            }
         }
     }
+    for (i, place) in places {
+        let node = &mut nodes[i];
+        node.pos_in_set = Some(place);
+        node.size_of_set = sets.get(&(node.parent, node.role.aria())).copied();
+    }
+    // Only an active descendant needs the ancestor index.
+    if claims.is_empty() { return; }
     let index: hashbrown::HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, node)| (node.id, i)).collect();
     // `i`'s ancestors, nearest first.
     let ancestors = |nodes: &[A11yNode], i: usize| -> Vec<usize> {
@@ -770,7 +794,6 @@ pub(crate) fn relate(nodes: &mut [A11yNode]) {
     };
     let focused = nodes.iter().position(|node| node.focused);
     let around_focus = focused.map(|f| ancestors(nodes, f)).unwrap_or_default();
-    let claims: Vec<usize> = (0..nodes.len()).filter(|&i| nodes[i].is_active_descendant && !nodes[i].focused).collect();
     for claim in claims {
         let composites: Vec<usize> = ancestors(nodes, claim).into_iter().filter(|&a| nodes[a].role.owns_active_descendant()).collect();
         // An item that has the focus itself (a drop indicator in a
@@ -1148,25 +1171,38 @@ impl TreeUpdate {
     /// `{"nodes":[{...,"children":[..]}],"removed":[..],"focus":id|null}`;
     /// the root is `{"id":0,"children":[..]}`.
     pub fn to_json(&self) -> String {
-        let mut out = String::from("{\"nodes\":[");
+        let mut out = String::new();
+        self.write_json(&mut out, &[]);
+        out
+    }
+
+    fn write_json(&self, out: &mut String, geometry: &[(u64, Bounds)]) {
+        out.push_str("{\"nodes\":[");
         if let Some(children) = &self.root {
             out.push_str("{\"id\":0");
-            ids_json(&mut out, "children", children);
+            ids_json(out, "children", children);
             out.push('}');
         }
         for (i, entry) in self.nodes.iter().enumerate() {
             if i > 0 || self.root.is_some() {
                 out.push(',');
             }
-            node_json(&mut out, &entry.node, Some(&entry.children));
+            node_json(out, &entry.node, Some(&entry.children));
         }
         out.push(']');
-        ids_json(&mut out, "removed", &self.removed);
+        if !geometry.is_empty() {
+            out.push_str(",\"geometry\":[");
+            for (i, (id, b)) in geometry.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                let _ = write!(out, "{id},{},{},{},{}", b.x, b.y, b.width, b.height);
+            }
+            out.push(']');
+        }
+        ids_json(out, "removed", &self.removed);
         match self.focus {
-            Some(id) => out.push_str(&alloc::format!(",\"focus\":{id}}}")),
+            Some(id) => { let _ = write!(out, ",\"focus\":{id}}}"); }
             None => out.push_str(",\"focus\":null}"),
         }
-        out
     }
 }
 
@@ -1175,8 +1211,16 @@ impl TreeUpdate {
 /// mirror, AccessKit) keep one per window and update it after each frame.
 #[derive(Default)]
 pub struct Retained {
-    nodes: hashbrown::HashMap<u64, UpdateNode>,
+    nodes: Vec<A11yNode>,
+    links: Vec<Links>,
     root: Option<Vec<u64>>,
+}
+
+/// The relationships implied by the ordered (id, parent) pairs. Parent
+/// indices point backward, children are IDs in reading order.
+struct Links {
+    parent: Option<usize>,
+    children: Vec<u64>,
 }
 
 impl Retained {
@@ -1195,42 +1239,90 @@ impl Retained {
     /// accessibility list, parents first, bounds in window coordinates),
     /// which becomes the tree sent. Only the changed nodes are copied.
     pub fn update(&mut self, nodes: Vec<A11yNode>) -> TreeUpdate {
-        let mut next: hashbrown::HashMap<u64, UpdateNode> = hashbrown::HashMap::with_capacity(nodes.len());
-        let mut order = Vec::with_capacity(nodes.len());
-        let mut root = Vec::new();
-        // Each parent's content origin in window coordinates: its top-left
-        // moved by its scroll offset.
-        let mut origin: hashbrown::HashMap<u64, (f32, f32)> = hashbrown::HashMap::with_capacity(nodes.len());
-        let mut focus = None;
-        for mut node in nodes {
-            let (ox, oy) = node.parent.and_then(|p| origin.get(&p).copied()).unwrap_or((0.0, 0.0));
-            let (sx, sy) = node.scroll.unwrap_or((0.0, 0.0));
-            origin.insert(node.id, (node.bounds.x - sx, node.bounds.y - sy));
-            node.bounds = Bounds::new(node.bounds.x - ox, node.bounds.y - oy, node.bounds.width, node.bounds.height);
-            if node.focused {
-                focus = Some(node.id);
-            }
-            match node.parent.and_then(|p| next.get_mut(&p)) {
-                Some(parent) => parent.children.push(node.id),
-                None => root.push(node.id),
-            }
-            order.push(node.id);
-            next.insert(node.id, UpdateNode { node, children: Vec::new() });
+        self.diff(nodes, None)
+    }
+
+    /// The web mirror can move and size a known node without replacing its
+    /// semantics or rebuilding its children. Keep the legacy update intact
+    /// for hosts that have not opted into this representation.
+    pub(crate) fn write_patch(&mut self, nodes: Vec<A11yNode>, out: &mut String) {
+        out.clear();
+        let mut geometry = Vec::new();
+        let update = self.diff(nodes, Some(&mut geometry));
+        if !update.is_empty() || !geometry.is_empty() {
+            update.write_json(out, &geometry);
         }
-        let mut update = TreeUpdate { focus, ..TreeUpdate::default() };
-        if self.root.as_ref() != Some(&root) {
-            update.root = Some(root.clone());
-        }
-        for id in order {
-            let entry = &next[&id];
-            if self.nodes.get(&id) != Some(entry) {
-                update.nodes.push(entry.clone());
+    }
+
+    fn diff(&mut self, mut nodes: Vec<A11yNode>, mut geometry: Option<&mut Vec<(u64, Bounds)>>) -> TreeUpdate {
+        let mut update = TreeUpdate::default();
+        // A resize or scroll usually leaves every edge in place. Matching
+        // both IDs and parents in order also verifies sibling order.
+        let same_tree = self.root.is_some() && self.nodes.len() == nodes.len()
+            && self.nodes.iter().zip(&nodes).all(|(a, b)| a.id == b.id && a.parent == b.parent);
+        let previous = if same_tree {
+            None
+        } else {
+            let mut index = hashbrown::HashMap::<u64, usize>::with_capacity(nodes.len());
+            let mut links: Vec<Links> = Vec::with_capacity(nodes.len());
+            let mut root = Vec::new();
+            for (i, node) in nodes.iter().enumerate() {
+                let parent = node.parent.and_then(|id| index.get(&id).copied());
+                match parent {
+                    Some(p) => links[p].children.push(node.id),
+                    None => root.push(node.id),
+                }
+                links.push(Links { parent, children: Vec::new() });
+                index.insert(node.id, i);
+            }
+            if self.root.as_ref() != Some(&root) {
+                update.root = Some(root.clone());
+                self.root = Some(root);
+            }
+            // After a structural edit only compare against an old node
+            // with the same ID and unchanged child list.
+            let mut matching = alloc::vec![None; nodes.len()];
+            for (old, node) in self.nodes.iter().enumerate() {
+                match index.get(&node.id) {
+                    Some(&i) if self.links[old].children == links[i].children => matching[i] = Some(old),
+                    Some(_) => {}
+                    None => update.removed.push(node.id),
+                }
+            }
+            update.removed.sort_unstable();
+            self.links = links;
+            Some(matching)
+        };
+        // Convert children before parents, while the latter still carry
+        // their absolute content origins. This also covers nested scrolls.
+        for i in (0..nodes.len()).rev() {
+            if let Some(p) = self.links[i].parent {
+                let parent = &nodes[p];
+                let (sx, sy) = parent.scroll.unwrap_or_default();
+                let (ox, oy) = (parent.bounds.x - sx, parent.bounds.y - sy);
+                nodes[i].bounds.x -= ox;
+                nodes[i].bounds.y -= oy;
             }
         }
-        update.removed = self.nodes.keys().copied().filter(|id| !next.contains_key(id)).collect();
-        update.removed.sort_unstable();
-        self.nodes = next;
-        self.root = Some(root);
+        for (i, node) in nodes.iter().enumerate() {
+            if node.focused { update.focus = Some(node.id); }
+            if let Some(old) = previous.as_ref().map_or(Some(i), |matching| matching[i]) {
+                let old = &mut self.nodes[old];
+                // Compare every other field, including scroll and focus.
+                // The old list is discarded below.
+                let moved = old.bounds != node.bounds;
+                old.bounds = node.bounds;
+                if old == node {
+                    if !moved { continue; }
+                    if let Some(changes) = &mut geometry {
+                        changes.push((node.id, node.bounds));
+                        continue;
+                    }
+                }
+            }
+            update.nodes.push(UpdateNode { node: node.clone(), children: self.links[i].children.clone() });
+        }
+        self.nodes = nodes;
         update
     }
 }

@@ -916,7 +916,6 @@ dependencies = [
  "jiff 0.2.46",
  "libm",
  "skrifa",
- "slotmap",
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",

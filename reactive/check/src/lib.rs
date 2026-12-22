@@ -2,13 +2,13 @@
 //! names the context (`cannot borrow `*cx` as mutable more than once`),
 //! never the handles, and no library can reword it. `cargo craft check`
 //! runs cargo with JSON diagnostics and, where an error is one of
-//! craft_reactive's or craft_ui's, adds a `help: craft: ..` line saying
+//! craft_planes' or craft_ui's, adds a `help: craft: ..` line saying
 //! what to write instead.
 //!
 //! rustc's JSON carries no types, so an error is recognized from its code,
 //! its spans, and the source: the indexed name must be a context, bound
 //! by a closure that a craft method hands one ([`CONTEXT_METHODS`]) or
-//! by a parameter typed `Cx`, `Ctx`, `Ui`, `Sub` or `Scoped`. A `Vec`
+//! by a parameter typed `Cx`, `Ctx`, `Ui` or `Sub`. A `Vec`
 //! indexed the same way gets no note.
 
 use serde_json::{Value, json};
@@ -19,13 +19,21 @@ pub use methods::CONTEXT_METHODS;
 /// Methods std's iterators, options and collections share names with: a
 /// closure parameter they bind is a context only if typed as one or named
 /// `cx`.
-const SHARED_NAMES: &[&str] = &["count", "empty", "filter", "filter_map", "for_each", "item", "line", "map", "new", "partition", "select", "split", "step", "sum", "text", "window"];
+const SHARED_NAMES: &[&str] = &[
+    "all", "any", "count", "empty", "filter", "filter_map", "for_each", "inspect", "item",
+    "line", "map", "new", "partition", "select", "sort_by", "sort_by_key", "split", "step",
+    "sum", "text", "window",
+];
 
 /// The types a context has.
-const CONTEXT_TYPES: &[&str] = &["Cx", "Ctx", "Ui", "Sub", "Scoped"];
+const CONTEXT_TYPES: &[&str] = &["Cx", "Ctx", "Ui", "Sub"];
 
 /// The handle types a note in an escaping-borrow error may name.
-const HANDLE_TYPES: &[&str] = &["Input<", "Derived<", "Writable<", "Keyed<", "Field<", "Entry<", "Resource<", "Optimistic<", "Projection<", "Family<", "Part<", "Which<", "Effect<"];
+const HANDLE_TYPES: &[&str] = &[
+    "Input<", "State<", "Derived<", "Async<", "Writable<", "Keyed<", "Field<", "Entry<",
+    "Resource<", "Optimistic<", "Projection<", "Family<", "Which<", "Effect<", "Handler<",
+    "Task<", "Action<", "Scope<", "Child<",
+];
 
 /// How a name is bound where an error uses it.
 #[derive(Debug, PartialEq, Eq)]
@@ -320,9 +328,9 @@ pub fn explain(diagnostic: &Value, load: &mut dyn FnMut(&str) -> Option<String>)
                 match (model(ia), model(ib)) {
                     (Some(ma), Some(mb)) if ma == mb => {
                         let (fa, fb) = (&ia[ma.len() + 1..], &ib[mb.len() + 1..]);
-                        notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two fields can't be held mutably at once this way; for fields of one model use `let ..Mut {{ mut {fa}, mut {fb}, .. }} = {cx}.fields({ma});`, which marks only the fields written"));
+                        notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two fields can't be held mutably at once this way. Use `let mut fields = {cx}.fields({ma});` and access `*fields.{fa}` and `*fields.{fb}`"));
                     }
-                    _ => notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two handles can't be held mutably at once: write `{cx}[{ia}]`, then `{cx}[{ib}]` (copy a value out first if one needs the other: `let v = {cx}[{ib}];`), and wrap them in `{cx}.transaction(|{cx}| ..)` to have readers see both as one change")),
+                    _ => notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two handles can't be held mutably at once. Write `{cx}[{ia}]`, then `{cx}[{ib}]`. Copy a value out first if needed. Wrap both writes in `{cx}.transaction(|{cx}| ..)` to deliver one change")),
                 }
             }
         }
@@ -331,34 +339,39 @@ pub fn explain(diagnostic: &Value, load: &mut dyn FnMut(&str) -> Option<String>)
                 && let (Some(ip), Some(io)) = (p.context_index(), other.context_index()) {
                 let cx = p.text();
                 if message.contains("as mutable because it is also borrowed as immutable") {
-                    notes.push(format!("craft: `&{cx}[{io}]` keeps all of `{cx}` borrowed while it is used, so `{cx}[{ip}]` can't be written meanwhile; copy the value out first (`let v = {cx}[{io}];`, or `.clone()`), then write"));
+                    notes.push(format!("craft: `&{cx}[{io}]` keeps all of `{cx}` borrowed while it is used, so `{cx}[{ip}]` can't be written meanwhile. Copy the value out first (`let v = {cx}[{io}];`, or `.clone()`), then write"));
                 } else {
-                    notes.push(format!("craft: `&mut {cx}[{io}]` keeps all of `{cx}` borrowed while it is used, so `{cx}[{ip}]` can't be read meanwhile; read `{cx}[{ip}]` into a value before taking `&mut {cx}[{io}]`"));
+                    notes.push(format!("craft: `&mut {cx}[{io}]` keeps all of `{cx}` borrowed while it is used, so `{cx}[{ip}]` can't be read meanwhile. Read `{cx}[{ip}]` into a value before taking `&mut {cx}[{io}]`"));
                 }
             }
         }
         "E0596" => {
             if message.ends_with("as it is behind a `&` reference") && let Some(p) = primary && let Some(i) = p.context_index() {
                 let cx = p.text();
-                notes.push(format!("craft: a rule (`derive`, `writable`, an effect's compute, `text_with`, `style_with`, ..) gets a read-only `&{cx}`: it reads, it never writes; to write `{cx}[{i}]` in response to a change, do it in an effect's apply (`{cx}.effect(|{cx}| .., |{cx}, value| {cx}[{i}] = ..)`) or in a handler"));
+                notes.push(format!("craft: a rule (`derive`, `writable`, an effect's compute or `style_with`) gets a read-only context. Write `{cx}[{i}]` in a handler or in the second callback of `{cx}.effect(..)`"));
             }
         }
         "E0594" => {
-            let indexed = ["Cx<", "Scoped<", "Ui<", "Sub<"].iter().any(|t| message.starts_with(&format!("cannot assign to data in an index of `{t}")));
+            // rustc can omit all default parameters, rendering Cx<Local, Dynamic> as Cx.
+            let indexed = message.strip_prefix("cannot assign to data in an index of `")
+                .and_then(|m| m.split(['<', '`']).next())
+                .and_then(|ty| ty.rsplit("::").next())
+                .is_some_and(|name| CONTEXT_TYPES.contains(&name));
             if indexed && let Some(p) = primary {
                 let at = p.text();
                 let handle = at.split_once('[').and_then(|(_, rest)| rest.split_once(']')).map(|(h, _)| h.trim()).unwrap_or("..");
-                notes.push(format!("craft: `{handle}` is read-only: `cx[..] = ..` writes inputs, writable cells, model fields and entries; a derived value is computed by its rule, so write the inputs it reads, or make it with `cx.writable(..)` to allow overrides"));
+                notes.push(format!("craft: `{handle}` is read-only. Write the inputs used by its rule, or use `cx.writable(..)` to allow overrides"));
             }
         }
         "E0521" => {
-            let handle = children.iter().any(|c| HANDLE_TYPES.iter().any(|t| c.contains(&format!("`{t}"))));
-            let scoped = spans.iter().any(|s| s.label.ends_with("is a reference that is only valid in the closure body") && {
+            let handle = children.iter().any(|c| c.contains("Fresh<")
+                && HANDLE_TYPES.iter().any(|t| c.contains(&format!("`{t}"))));
+            let scoped = spans.iter().any(|s| s.label.ends_with("only valid in the closure body") && {
                 let name = s.text().trim_end_matches('|').trim();
                 !name.is_empty() && name.bytes().all(is_ident) && binding(s.src, s.start + name.len(), name).is_some_and(|b| b.is_context(name))
             });
             if handle || scoped {
-                notes.push("craft: a handle borrows the root or scope that made it, so it can't outlive it; keep the value instead (`cx[h].clone()`), or make the handle in the outer scope and pass it in".to_string());
+                notes.push("craft: a handle from `fresh` cannot outlive its root or child scope. Keep the value instead (`cx[h].clone()`), or create the handle in the outer scope and pass it in".to_string());
             }
         }
         _ => {}

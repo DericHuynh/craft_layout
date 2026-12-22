@@ -42,11 +42,105 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Style while an enabled element is under the pointer.
+    #[inline(always)]
+    fn hover(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Hover, f)
+    }
+
+    /// Style while the element has focus.
+    #[inline(always)]
+    fn focused(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Focus, f)
+    }
+
+    /// Style while the focus ring is visible.
+    #[inline(always)]
+    fn focus_visible(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::FocusVisible, f)
+    }
+
+    /// Style while a drag is in progress.
+    #[inline(always)]
+    fn dragging(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Dragging, f)
+    }
+
+    /// Style while the pointer is pressed on the element.
+    #[inline(always)]
+    fn when_pressed(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Pressed, f)
+    }
+
+    /// Style while the element is selected.
+    #[inline(always)]
+    fn when_selected(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Selected, f)
+    }
+
+    /// Style while the element is disabled.
+    #[inline(always)]
+    fn when_disabled(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Disabled, f)
+    }
+
+    /// Style while the element is checked.
+    #[inline(always)]
+    fn when_checked(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::a11y::State::Checked, f)
+    }
+
+    /// Ease the colors, opacity and paint transforms of this component,
+    /// respecting the current theme and reduced-motion preference. On
+    /// elements use `transition_all` or `transition(props, motion)`.
+    #[inline(always)]
+    fn transition(self, motion: crate::motion::Motion) -> Self { self.transition_all(motion) }
+
+    /// Like [`Styled::transition`], also usable on elements.
+    #[inline(always)]
+    fn transition_all(mut self, motion: crate::motion::Motion) -> Self {
+        self.style_mut().rare.get_or_insert_with(Default::default).transition = Some(motion);
+        self
+    }
+
     #[doc(hidden)]
     #[inline(always)]
     fn op(mut self, op: Op) -> Self {
         self.style_mut().push(op);
         self
+    }
+
+    /// Refine a component or element below a window width in logical pixels.
+    /// The original style is restored at the breakpoint. For a parent-relative
+    /// breakpoint use a container query with [`Styled::when`].
+    #[inline(always)]
+    fn below(self, width: impl Into<f64>, style: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(crate::condition::Condition::window_below(width.into() as f32), style)
+    }
+
+    /// Below 700 logical pixels, the phone range.
+    #[inline(always)]
+    fn mobile(self, style: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.below(700, style)
+    }
+
+    /// From 700 inclusive to 1024 exclusive, in logical pixels.
+    #[inline(always)]
+    fn tablet(self, style: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        use crate::condition::Condition;
+        self.when(!Condition::window_below(700.0) & Condition::window_below(1024.0), style)
+    }
+
+    /// At least 1024 logical pixels wide.
+    #[inline(always)]
+    fn desktop(self, style: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when(!crate::condition::Condition::window_below(1024.0), style)
+    }
+
+    /// Keep mounted but take no space on tablet and desktop.
+    #[inline(always)]
+    fn mobile_only(self) -> Self {
+        self.when(!crate::condition::Condition::window_below(700.0), |s| s.display(Display::Hidden))
     }
 
     /// Width over height.
@@ -255,6 +349,73 @@ pub trait Styled: Sized {
         let s = if axes.contains(Axes::X) { self.op(Op::Width(length)) } else { self };
         if axes.contains(Axes::Y) { s.op(Op::Height(length)) } else { s }
     }
+    /// Take the available space on both axes.
+    #[inline(always)]
+    fn fill(self) -> Self { self.size(Axes::BOTH, Length::Fill) }
+
+    /// Size to content on both axes, without stretching to the cross axis.
+    #[inline(always)]
+    fn fit_content(self) -> Self {
+        self.size(Axes::BOTH, Length::Fit).op(Op::Grow(0.0))
+    }
+
+    /// Take one share of the remaining space in a row or column. Also
+    /// resets full-size defaults on components such as `ScrollArea` and
+    /// allows their content to shrink to fit the available space.
+    #[inline(always)]
+    fn fill_remaining(self) -> Self { self.weight(1.0) }
+
+    /// Like [`Styled::fill_remaining`], with a relative weight among siblings.
+    #[inline(always)]
+    fn weight(mut self, shares: f32) -> Self {
+        let style = self.style_mut();
+        style.width = Some(Length::Auto);
+        style.height = Some(Length::Auto);
+        style.grow = Some(shares.max(0.0));
+        style.min_w.get_or_insert(Some(Length::Px(0.0)));
+        style.min_h.get_or_insert(Some(Length::Px(0.0)));
+        self
+    }
+
+    /// A fixed width in a row or a fixed height in a column, in logical pixels.
+    #[inline(always)]
+    fn fixed(self, size: f32) -> Self {
+        self.op(Op::Basis(Length::Px(size.max(0.0)))).op(Op::Grow(0.0)).op(Op::Shrink(false))
+    }
+
+    /// Limit width in a row or height in a column, including when the
+    /// parent changes direction. Both ends are inclusive, in logical pixels.
+    #[inline(always)]
+    fn constrain(self, range: core::ops::RangeInclusive<f32>) -> Self {
+        let (min, max) = range.into_inner();
+        let min = min.max(0.0);
+        self.min_size(Axes::BOTH, Length::MainPx(min))
+            .max_size(Axes::BOTH, Length::MainPx(max.max(min)))
+    }
+
+    /// Center children on both axes.
+    #[inline(always)]
+    fn center(self) -> Self { self.op(Op::Justify(Justify::Center)).op(Op::Items(Align::Center)) }
+
+    /// Width in logical pixels.
+    #[inline(always)]
+    fn width(self, width: f32) -> Self { self.op(Op::Width(Length::Px(width))) }
+    /// Height in logical pixels.
+    #[inline(always)]
+    fn height(self, height: f32) -> Self { self.op(Op::Height(Length::Px(height))) }
+    /// Lower bound on width in logical pixels.
+    #[inline(always)]
+    fn min_width(self, width: f32) -> Self { self.op(Op::MinW(Some(Length::Px(width)))) }
+    /// Upper bound on width in logical pixels.
+    #[inline(always)]
+    fn max_width(self, width: f32) -> Self { self.op(Op::MaxW(Some(Length::Px(width)))) }
+    /// Lower bound on height in logical pixels.
+    #[inline(always)]
+    fn min_height(self, height: f32) -> Self { self.op(Op::MinH(Some(Length::Px(height)))) }
+    /// Upper bound on height in logical pixels.
+    #[inline(always)]
+    fn max_height(self, height: f32) -> Self { self.op(Op::MaxH(Some(Length::Px(height)))) }
+
     /// The least size along `axes`.
     #[inline(always)]
     fn min_size(self, axes: Axes, length: impl Into<Length>) -> Self {

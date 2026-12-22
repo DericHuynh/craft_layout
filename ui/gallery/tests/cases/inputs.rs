@@ -642,6 +642,21 @@ mod combobox {
     use super::*;
 
     #[test]
+    fn editing_after_escape_restores_the_same_match_and_keeps_hidden_choices() {
+        play(Story::Combobox, vec![
+            s("click:Preselected choices", "Start with Cat and Dog selected"),
+            s("click:@Language", "Focus the field"),
+            s("type:an", "Filter to Kangaroo").check(C::active("Kangaroo")),
+            s("key:Escape", "Dismiss the options").check(C::expanded("Language", false)).check(C::caret("an|")),
+            s("type:g", "Keep typing with the same result").check(C::active("Kangaroo")),
+            s("key:Enter", "Add the match to the existing selection")
+                .check(C::text("#Ids::Group", "Chosen: Cat, Dog, Kangaroo")).check(C::expanded("Language", true)),
+            s("key:Enter", "Remove only the visible match").check(C::text("#Ids::Group", "Chosen: Cat, Dog"))
+                .check(C::text("#Ids::Count", "Changes: 2")),
+        ]);
+    }
+
+    #[test]
     fn the_visible_caption_names_the_combobox_and_its_listbox() {
         use craft_ui::prelude::{Harness, Role};
         use craft_ui::script::Script;
@@ -1830,17 +1845,17 @@ mod calendar {
         ]);
     }
 
-    fn calendars_align_the_initial_month(as_range: bool) {
+    fn calendars_align_the_initial_month(as_range: bool, [first, middle, last]: [&'static str; 3]) {
         let mut steps = Vec::new();
         if as_range { steps.push(s("click:#Arg::Range", "Enable range selection")); }
         steps.extend([
-            s("click:Selected month first", "Place the selected February at the start")
+            s(first, "Place the selected February at the start")
                 .check(C::aria_tree("- application \"Calendar\":\n  - grid \"February 2020\"\n  - grid \"March 2020\"\n  - grid \"April 2020\""))
                 .check(C::no_aria("grid \"January 2020\"")),
-            s("click:Selected month centered", "Place the selected February in the middle")
+            s(middle, "Place the selected February in the middle")
                 .check(C::aria_tree("- application \"Calendar\":\n  - grid \"January 2020\"\n  - grid \"February 2020\"\n  - grid \"March 2020\""))
                 .check(C::no_aria("grid \"April 2020\"")),
-            s("click:Selected month last", "Place the selected February at the end")
+            s(last, "Place the selected February at the end")
                 .check(C::aria_tree("- application \"Calendar\":\n  - grid \"December 2019\"\n  - grid \"January 2020\"\n  - grid \"February 2020\""))
                 .check(C::no_aria("grid \"March 2020\"")),
         ]);
@@ -1848,10 +1863,57 @@ mod calendar {
     }
 
     #[test]
-    fn a_calendar_aligns_its_initial_date_in_a_month_span() { calendars_align_the_initial_month(false); }
+    fn aligned_selection_and_reset_follow_the_visible_calendar() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Range", "Enable range selection"),
+            s("click:@Monday, September 7, 2026", "Leave an unfinished range in the single month"),
+            s("click:Selected month centered", "Show the preselected range in the middle grid")
+                .check(C::text("#Ids::Subject", "Picked: Feb 3, 2020 – Feb 10, 2020")),
+            s("click:@Friday, January 31, 2020", "Start a new range in January"),
+            s("click:@Tuesday, February 4, 2020", "Finish it in February")
+                .check(C::text("#Ids::Subject", "Picked: Jan 31, 2020 – Feb 4, 2020")),
+            s("click:@Reset dates", "Clear the visible range")
+                .check(C::text("#Ids::Subject", "Picked: nothing")).check(C::no_aria("gridcell "31" [selected]")),
+            s("click:One month", "The previous month keeps its own start")
+                .check(C::text("#Ids::Subject", "Picked: Sep 7, 2026 –")),
+        ]);
+    }
 
     #[test]
-    fn a_range_calendar_aligns_its_initial_date_in_a_month_span() { calendars_align_the_initial_month(true); }
+    fn switching_from_a_bounded_to_a_retail_sample_respects_each_opening_date() {
+        play(Story::Calendar, vec![
+            s("click:Maximum date", "Show the last available month"),
+            s("click:@Tuesday, June 30, 2026", "Pick the upper bound")
+                .check(C::text("#Ids::Subject", "Picked: Jun 30, 2026")),
+            s("click:#Arg::Disabled", "Disable the calendar"),
+            s("click:Retail calendar", "Open the retail sample without the previous selection")
+                .check(C::aria("grid "February 2022"")).check(C::text("#Ids::Subject", "Picked: nothing"))
+                .check(C::says("Sunday, January 30, 2022", "disabled")),
+            s("click:#Arg::Disabled", "Enable the retail calendar"),
+            s("click:@Sunday, January 30, 2022", "Select its first fiscal day")
+                .check(C::text("#Ids::Subject", "Picked: Jan 30, 2022")),
+            s("click:Maximum date", "Restore the date from the bounded example")
+                .check(C::text("#Ids::Subject", "Picked: Jun 30, 2026")),
+        ]);
+    }
+
+    #[test]
+    fn a_calendar_aligns_its_initial_date_in_a_month_span() {
+        calendars_align_the_initial_month(false, [
+            "click:Selected month first",
+            "click:Selected month centered",
+            "click:Selected month last",
+        ]);
+    }
+
+    #[test]
+    fn a_range_calendar_aligns_its_initial_date_in_a_month_span() {
+        calendars_align_the_initial_month(true, [
+            "click:Selected month first",
+            "click:Selected month centered",
+            "click:Selected month last",
+        ]);
+    }
 
     fn short_calendar(duration: &'static str, range: &'static str, keys: &[(&'static str, &'static str, &'static str)]) {
         let mut steps = vec![
@@ -2353,6 +2415,23 @@ mod select {
     use super::*;
 
     #[test]
+    fn disabling_a_clearable_multi_select_protects_the_selection() {
+        play(Story::Select, vec![
+            s("click:#Arg::PickMany", "Allow multiple choices"),
+            s("click:#Arg::Clearable", "Show the clear button"),
+            s("click:#Ids::Subject", "Open the options"),
+            s("click:Go", "Choose Go"),
+            s("click:Rust", "Add Rust").check(C::text("#Ids::Value", "Chosen: Go, Rust")),
+            s("key:Escape", "Close the list"),
+            s("click:#Arg::Disabled", "Disable the whole select").check(C::says("Clear", "disabled")),
+            s("click:@Clear", "Try to clear the disabled field").check(C::text("#Ids::Value", "Chosen: Go, Rust"))
+                .check(C::expanded("#Ids::Subject", false)),
+            s("click:#Arg::Disabled", "Enable the select again"),
+            s("click:@Clear", "Clear both choices").check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
+    #[test]
     fn an_isolated_select_exposes_its_trigger_and_list_and_restores_the_page() {
         play(Story::Select, vec![
             s("click:#Arg::IsolateAccessibility", "Enable accessibility isolation")
@@ -2759,11 +2838,45 @@ mod number_input {
             s("key:Tab", "Blur shows ungrouped digits").check(C::shows("1234.00")),
         ]);
     }
+    // The gallery always names its controls. Exercise the negative audit
+    // case on the raw component in isolation, on the same two screen sizes.
+    #[test]
+    fn standalone_number_input_reports_the_missing_label_and_accepts_digits() {
+        use craft_ui::{prelude::*, rx::components::NumberInput, script::Script};
+
+        #[name(Id)]
+        enum Ids { Subject, Value }
+
+        for (size, width, height) in SIZES {
+            craft_ui::trace::section(0, size);
+            let mut app = Harness::rx(width, height, fixture_page(Story::NumberInput, |cx| {
+                let value = cx.input(None::<f64>);
+                column()
+                    .child(NumberInput::new(value).id(Ids::Subject))
+                    .child(text(move |cx| Text::data(match cx[value] {
+                        Some(n) => format!("Chosen: {n}"),
+                        None => String::from("Chosen: nothing"),
+                    })).id(Ids::Value))
+                    .into()
+            }));
+            let script = Script::new("Unconfigured number input", vec![
+                see("Mount a number field with no options")
+                    .check(C::aria_tree("- textbox")).check(C::flagged("label", true))
+                    .check(C::text("#Ids::Value", "Chosen: nothing")),
+                s("click:#Ids::Subject", "Focus the default editor"),
+                s("type:12", "The textbox accepts and reports a numeric edit")
+                    .check(C::caret("12|")).check(C::text("#Ids::Value", "Chosen: 12")),
+            ]);
+            let result = app.play(&script);
+            assert!(result.is_ok(), "{result:?}");
+        }
+    }
+
     #[test]
     fn the_unconfigured_number_field_exposes_an_empty_editable_textbox() {
         play(Story::NumberInput, vec![
-            s("click:Empty field", "Mount a number field with no options")
-                .check(C::aria_tree("- textbox")).check(C::flagged("label", true))
+            s("click:Empty field", "Mount an empty number field named Amount")
+                .check(C::aria_tree("- textbox \"Amount\"")).check(C::flagged("label", false))
                 .check(C::text("#Ids::Value", "Chosen: nothing")),
             s("click:#Ids::Subject", "Focus the default editor"),
             s("type:12", "The textbox accepts and reports a numeric edit")
@@ -3030,6 +3143,39 @@ mod otp_input {
 
 mod time_field {
     use super::*;
+
+    #[test]
+    fn zero_padded_hours_survive_period_and_clock_changes() {
+        play(Story::TimeField, vec![
+            s("click:12-hour", "Show the period segment"),
+            s("click:@Hour", "Focus the hour"),
+            s("type:0130p", "Enter half past one in the afternoon")
+                .check(C::value("Hour", 1.0)).check(C::text("#Ids::Value", "Chosen: 13:30:00")),
+            s("click:24-hour", "Show the same time on a 24-hour clock").check(C::value("Hour", 13.0)),
+            s("click:12-hour", "Restore the period segment"),
+            s("click:@Hour", "Replace the hour and minutes"),
+            s("type:0205a", "Enter five past two in the morning")
+                .check(C::text("#Ids::Value", "Chosen: 02:05:00")),
+        ]);
+    }
+
+    #[test]
+    fn spanish_periods_follow_midnight_noon_and_typed_initials() {
+        // Check the Spanish abbreviations before the locale-specific
+        // space in “a. m.” and “p. m.”, distinguishing both from AM/PM.
+        const MORNING: &str = "value text \"a.";
+        const AFTERNOON: &str = "value text \"p.";
+        play(Story::TimeField, vec![
+            s("click:Spanish (Spain)", "Use Spanish time markers").check(C::selected("Spanish (Spain)")),
+            s("click:12-hour", "Show the period segment"),
+            s("click:@Set midnight", "Start in the morning").check(C::says("AM or PM", MORNING)),
+            s("click:@AM or PM", "Focus the period segment"),
+            s("type:p", "Switch to the Spanish afternoon period")
+                .check(C::says("AM or PM", AFTERNOON)).check(C::text("#Ids::Value", "Chosen: 12:00:00")),
+            s("type:a", "Return to the Spanish morning period")
+                .check(C::says("AM or PM", MORNING)).check(C::text("#Ids::Value", "Chosen: 00:00:00")),
+        ]);
+    }
 
     #[test]
     fn system_language_changes_direction_in_the_mounted_time_field() {
@@ -3318,6 +3464,20 @@ mod date_field {
     }
 
     #[test]
+    fn spanish_date_segments_accept_day_month_year_in_order() {
+        play(Story::DateField, vec![
+            s("click:Spanish (Spain)", "Use Spain's short date order"),
+            s("click:@Set example date", "Start before the date field"),
+            s("key:Tab", "The first segment is the day").check(C::focused("@Day")),
+            s("type:23", "Type the day and advance to the month")
+                .check(C::value("Day", 23.0)).check(C::focused("@Month")),
+            s("type:09", "Type September and advance to the year")
+                .check(C::value("Month", 9.0)).check(C::focused("@Year")),
+            s("type:2026", "Complete the year").check(C::value("Year", 2026.0)),
+        ]);
+    }
+
+    #[test]
     fn deleting_the_only_date_segment_restores_all_placeholders() {
         play(Story::DateField, vec![
             s("click:@Month", "Focus the month placeholder").check(C::shows("mm")),
@@ -3339,6 +3499,27 @@ mod date_picker {
         let mut steps = vec![s("click:#Arg::LiveEdit", "Show editable calendar segments")];
         if is_range { steps.push(s("click:#Arg::Range", "Edit both dates in the range")); }
         steps
+    }
+
+    #[test]
+    fn plain_pickers_honor_disabled_and_required_when_switching_to_a_range() {
+        play(Story::DatePicker, vec![
+            s("click:#Arg::Disabled", "Disable the single-date trigger"),
+            s("click:#Ids::Subject", "The disabled trigger cannot open the popup")
+                .check(C::no_aria("grid "September 2026"")),
+            s("click:#Arg::Range", "Switch to a range while disabled"),
+            s("click:#Arg::Required", "Require both dates").check(C::marked("Trip dates", "required")),
+            s("click:#Ids::Subject", "The range trigger remains disabled")
+                .check(C::no_aria("grid "September 2026"")),
+            s("click:#Arg::Disabled", "Enable the range trigger"),
+            s("click:@Submit", "An empty range cannot be submitted")
+                .check(C::marked("Trip dates", "invalid")).check(C::text("#Ids::Count", "Submissions: 0")),
+            s("click:#Ids::Subject", "Open the popup and choose a range"),
+            s("click:@Monday, September 7, 2026", "Start the range"),
+            s("click:@Friday, September 11, 2026", "Complete the range")
+                .check(C::marked("Trip dates", "!invalid")),
+            s("click:@Submit", "Submit the completed range").check(C::text("#Ids::Count", "Submissions: 1")),
+        ]);
     }
 
     #[test]
@@ -4451,6 +4632,22 @@ mod listbox {
             s("key:Enter", "Open only that destination and preserve focus on the input")
                 .check(C::opened_exactly(DOG_URL)).check(C::focused("@Find an animal")).check(C::text("#Ids::Value", "Selected: 0")),
         ]].concat());
+    }
+
+    #[test]
+    fn checked_starts_with_every_enabled_option_selected_and_can_be_cleared() {
+        play(Story::Listbox, vec![
+            see("Start with an empty selection")
+                .check(C::checked("#Arg::Checked", false)).check(C::text("#Ids::Value", "Selected: 0")),
+            s("click:#Arg::Checked", "Select all enabled animals immediately")
+                .check(C::checked("#Arg::Checked", true)).check(C::text("#Ids::Value", "Selected: all"))
+                .check(C::selected("Cat")).check(C::selected("Dog")).check(C::selected("Kangaroo")).check(C::selected("Snake"))
+                .check(C::says("Panda", "disabled")).check(C::never_says("Panda", "selected")),
+            s("click:#Arg::Checked", "Return to the empty selection")
+                .check(C::checked("#Arg::Checked", false)).check(C::text("#Ids::Value", "Selected: 0"))
+                .check(C::never_says("Cat", "selected")).check(C::never_says("Dog", "selected"))
+                .check(C::never_says("Kangaroo", "selected")).check(C::never_says("Snake", "selected")),
+        ]);
     }
 
     fn searching_with_every_animal_selected() -> Vec<Step> {

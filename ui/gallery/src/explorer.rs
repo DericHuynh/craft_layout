@@ -23,7 +23,7 @@ use craft_ui::components::{IconName, Size};
 use craft_ui::env::{self, EnvKey};
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::rx::components::{Button, Switch, TabBar, Tree, TreeItem};
+use craft_ui::rx::components::{Button, Empty, Switch, TabBar, Tag, Tree, TreeItem, Typography};
 use craft_ui::trace::{self, Kind, Status};
 
 use crate::stories::Story;
@@ -54,6 +54,9 @@ pub enum ExplorerMsg {
     #[text("Not run yet: Run it to record its steps.")] NotRun,
     #[text("Step {0} of {1}")] StepOf(usize, usize),
     #[text("The window after step {0}")] Frame(usize),
+    #[text("Story test")] StoryCapture,
+    #[text("Component test")] ComponentCapture,
+    #[text("No image was recorded for this step.")] NoImage,
     #[text("No window: this test checks values only.")] NoFrame,
     #[text("Passed")] Passed,
     #[text("Failed")] Failed,
@@ -61,9 +64,10 @@ pub enum ExplorerMsg {
     #[text("Test tree")] TreeName,
 }
 
-/// The ids the explorer names.
+/// A story's explorer uses these ids directly. The Tests page keeps its
+/// explorer mounted under `Page::Tests` while a story is open.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ExplorerIds { Tree, RunAll, Run, Pause, Resume, Stop, Follow, Previous, Next, Player, Frame, StepsTab, SourceTab, ReportTab, Source, Report, Count }
+pub enum ExplorerIds { Tree, RunAll, Run, Pause, Resume, Stop, Follow, Previous, Next, Player, Preview, Frame, StepsTab, SourceTab, ReportTab, Source, Report, Count }
 
 impl Names<kind::Id> for ExplorerIds {}
 
@@ -122,8 +126,8 @@ impl State {
             State::NotRun => (IconName::Circle, c.muted_foreground),
             State::Queued => (IconName::Clock, c.muted_foreground),
             State::Running => (IconName::Loader, c.primary),
-            State::Passed => (IconName::CircleCheck, rgb(0x16a34a).into()),
-            State::Failed => (IconName::CircleX, rgb(0xdc2626).into()),
+            State::Passed => (IconName::CircleCheck, c.success),
+            State::Failed => (IconName::CircleX, c.danger),
         }
     }
 
@@ -274,7 +278,7 @@ fn outline(t: u16, run: &trace::Test) -> Vec<TreeItem<Node>> {
             }
             Kind::Action(_) => TreeItem::new(key, Text::data(step.name.clone())).icon(IconName::Image),
             Kind::Check { found } => {
-                let (icon, color) = if found.is_some() { (IconName::Close, rgb(0xdc2626)) } else { (IconName::Check, rgb(0x16a34a)) };
+                let (icon, color) = if found.is_some() { (IconName::Close, colors().danger) } else { (IconName::Check, colors().success) };
                 TreeItem::new(key, Text::data(step.name.clone())).icon_colored(icon, color)
             }
         };
@@ -366,7 +370,10 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Tabs => &["kit::tabs::*", "rx_components::a_tab_bar_*", "rx_components::message_and_icon_tabs_*"],
         ToggleGroup => &["rx_components::a_button_group_*"],
         Toggle => &["kit::toggle::*"],
-        Clipboard | DateField | DropZone | LiveAnnouncer => &[],
+        Clipboard => &["rx_text_input::selection_clipboard_and_undo"],
+        DateField => &["kit::time_field::arabic_digits_fill_time_and_date_segments"],
+        DropZone => &["kit::drop_zone::*"],
+        LiveAnnouncer => &["live_announcer::*"],
         Separator => &["kit::separator::*"],
         NumberInput => &["kit::number_input::*"],
         Tag => &["kit::tag::*"],
@@ -458,7 +465,11 @@ fn snake(name: &str) -> String {
 pub fn card<'b>(story: Story) {
     rx::view(move |cx| {
         let tests: &'b [&'static Test] = cx.alloc(of(story));
-        explorer(cx, tests, false)
+        if tests.is_empty() {
+            rx::id_scope(story, empty_count())
+        } else {
+            explorer(cx, tests, false).into()
+        }
     })
 }
 
@@ -467,11 +478,30 @@ pub fn card<'b>(story: Story) {
 pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let all: Vec<&'static Test> = tests::all().iter().collect();
     let tests: &'b [&'static Test] = cx.alloc(all);
-    rx::div().gap_4()
-        .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(M::Tests)))
-        .child(rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
-            .child(explorer(cx, tests, true)))
+    // The page persists when hidden, so its controls need their own ids
+    // even when the current story embeds the same explorer.
+    let body = if tests.is_empty() {
+        empty_count().into()
+    } else {
+        rx::id_scope(crate::Page::Tests, explorer(cx, tests, true))
+    };
+    rx::div().gap_5().mobile(|s| s.gap_4())
+        .child(rx::row().items_center().gap_3()
+            .child(crate::icons::tile(crate::icons::GalleryIcon::Tests, 40.0))
+            .child(Typography::h1(M::Tests).text_3xl().tracking_tight().font_bold().mobile(|s| s.text_2xl())))
+        .child(crate::stories::surface().child(body))
 }
+
+/// With no embedded tests, show a standalone count. An empty tree would
+/// still take Tab focus. The page owns this count and each story scopes
+/// its copy under the story's name.
+fn empty_count<'b>() -> rx::Element<'b> {
+    rx::div().id(ExplorerIds::Count).px_5().py_3().mobile(|s| s.p_3()).child(Typography::small(tally(0)).muted())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct ExplorerPane;
+impl Names<kind::Container> for ExplorerPane {}
 
 /// The explorer over `tests`: its bar, the tree, and the tabs of what is
 /// chosen.
@@ -485,22 +515,28 @@ fn explorer<'b>(cx: &mut rx::Ui<'b>, tests: &'b [&'static Test], by_dir: bool) -
     let count = tests.len();
     let small = |label: M, icon: IconName, id: ExplorerIds| Button::new(label).ghost().with_size(Size::Small).icon(icon).id(id);
     let playing = player.playing;
-    let bar = rx::row().items_center().justify_between().gap_3().flex_wrap().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border)
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).min_w(px(200.0)).max_w(px(520.0)).flex_1().child(rx::label(M::About)))
-        .child(rx::row().items_center().gap_2().flex_wrap()
+    let bar = rx::div().gap_3().px_5().py_4().mobile(|s| s.p_3())
+        .border_b_1().border_color(Sides::ALL, colors().border)
+        .child(Typography::paragraph(M::About).text_sm().leading_normal().muted().max_w(px(760.0)))
+        .child(rx::row().items_center().gap_3().flex_wrap()
             .child(rx::div().id(ExplorerIds::Count).text_sm().font_semibold().child(rx::text(move |cx| {
-                let states: Vec<State> = (0..count as u16).map(|i| player.state(cx, i)).collect();
-                let passed = states.iter().filter(|s| **s == State::Passed).count();
-                let failed = states.iter().filter(|s| **s == State::Failed).count();
+                let mut passed = 0;
+                let mut failed = 0;
+                for i in 0..count as u16 {
+                    match player.state(cx, i) {
+                        State::Passed => passed += 1,
+                        State::Failed => failed += 1,
+                        _ => {}
+                    }
+                }
                 match (passed + failed, failed) {
                     (0, _) => tally(count),
                     (_, 0) => M::PassedOf(passed, count),
                     _ => M::Results(passed, count, failed),
                 }
             })))
-            .child(rx::row().items_center().gap_2()
-                .child(Switch::new(player.follow).accessibility_label(M::Follow).id(ExplorerIds::Follow))
-                .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(M::Follow))))
+            .child(Switch::new(player.follow).label(M::Follow).id(ExplorerIds::Follow))
+            .child(rx::div().flex_1())
             .child(rx::div().style_with(move |cx, s| if cx[playing] { s } else { s.hidden() })
                 .child(small(M::Pause, IconName::Pause, ExplorerIds::Pause).on_click(move |cx| player.pause(cx))))
             .child(rx::div().style_with(move |cx, s| if !cx[playing] && cx[player.current].is_some() { s } else { s.hidden() })
@@ -509,13 +545,19 @@ fn explorer<'b>(cx: &mut rx::Ui<'b>, tests: &'b [&'static Test], by_dir: bool) -
                 .child(small(M::Stop, IconName::Square, ExplorerIds::Stop).on_click(move |cx| player.stop(cx))))
             .child(Button::new(M::RunAll).primary().with_size(Size::Small).icon(IconName::Play).id(ExplorerIds::RunAll)
                 .on_click(move |cx| player.start(cx, (0..count as u16).collect()))));
-    let tree = rx::div().id(ExplorerIds::Tree).min_w(px(260.0)).flex_1().max_h(px(560.0)).scroll_y().py_2()
+    // Match the actual space available after the sidebar and page
+    // padding. A narrow desktop split can need the stacked view too.
+    let stacked = ExplorerPane.width_below(680.0);
+    let tree = rx::div().id(ExplorerIds::Tree).w(px(288.0)).flex_shrink_0()
+        .max_h(px(560.0)).scroll_y().p_2().bg(colors().muted.opacity(0.35))
+        .when(stacked, |s| s.w_full().max_h(px(248.0)))
         .child(Tree::new(player.selected, move |cx| items(cx, player, by_dir)).expanded(open).label(M::TreeName));
-    let detail = rx::div().min_w(px(300.0)).grow(1.6).p_4().border_l_1().border_color(Sides::ALL, colors().border)
+    let detail = rx::div().min_w_0().flex_1().p_5()
+        .when(stacked, |s| s.w_full().flex_grow_0().flex_basis(Length::Auto).p_3().border_t_1().border_color(Sides::ALL, colors().border))
         .child(detail(cx, player));
-    rx::div()
+    rx::div().container(ExplorerPane)
         .child(bar)
-        .child(rx::row().items_start().flex_wrap().child(tree).child(detail))
+        .child(rx::row().when(stacked, |s| s.flex_col()).child(tree).child(detail))
 }
 
 /// The test a node belongs to.
@@ -525,46 +567,53 @@ fn test_of(node: &Node) -> Option<u16> { match node { Node::Test(t) | Node::Step
 fn detail<'b>(cx: &mut rx::Ui<'b>, player: Player<'b>) -> rx::Element<'b> {
     let tab = cx.input(0u8);
     let chosen = move |cx: &rx::Ctx<'b>| cx[player.selected].as_ref().and_then(test_of);
-    let tabs = TabBar::new(tab).tab(0u8, M::Steps).tab_id(ExplorerIds::StepsTab).tab(1, M::Source).tab_id(ExplorerIds::SourceTab).tab(2, M::Report).tab_id(ExplorerIds::ReportTab);
-    // Built again when the choice, its run or the tab changes (a run is
-    // no value to compare: its place stands for it).
-    let body = dynamic_element(
-        move |cx| {
-            let t = chosen(cx);
-            let run = t.and_then(|t| last(cx, player.tests[t as usize])).map(|r| Rc::as_ptr(&r) as usize);
-            (cx[tab], cx[player.selected].clone(), run)
-        },
-        move |_, (tab, selected, _)| {
-            let Some(t) = selected.as_ref().and_then(test_of) else { return note(M::Choose) };
-            let test = player.tests[t as usize];
-            match tab {
-                1 => code(ExplorerIds::Source, String::from(test.source)),
-                2 => report(test),
-                _ => player.steps(t, match selected { Some(Node::Step(_, s)) => Some(s as usize), _ => None }),
-            }
-        },
-    );
+    // Link each tab to its own panel, but only build the active one.
+    // In particular, stepping through a run does not serialize the report.
+    let body = move |index: u8| rx::show(move |cx| cx[tab] == index).then(move |_| {
+        dynamic_element(
+            move |cx| {
+                let t = cx[player.selected].as_ref().and_then(test_of);
+                let run = t.and_then(|t| last(cx, player.tests[t as usize])).map(|r| Rc::as_ptr(&r) as usize);
+                (cx[player.selected].clone(), run)
+            },
+            move |_, (selected, _)| {
+                let Some(t) = selected.as_ref().and_then(test_of) else { return note(M::Choose) };
+                let test = player.tests[t as usize];
+                match index {
+                    1 => code(ExplorerIds::Source, String::from(test.source)),
+                    2 => report(test),
+                    _ => player.steps(t, match selected { Some(Node::Step(_, s)) => Some(s as usize), _ => None }),
+                }.mt_3()
+            },
+        )
+    });
+    let tabs = TabBar::new(tab).wrap()
+        .tab(0u8, M::Steps).tab_id(ExplorerIds::StepsTab).panel(0, body(0))
+        .tab(1, M::Source).tab_id(ExplorerIds::SourceTab).panel(1, body(1))
+        .tab(2, M::Report).tab_id(ExplorerIds::ReportTab).panel(2, body(2));
     let head = rx::row().items_center().gap_2().flex_wrap()
-        .child(rx::div().min_w_0().flex_1()
+        .style_with(move |cx, s| if chosen(cx).is_some() { s } else { s.hidden() })
+        .child(rx::div().min_w_0().gap_1().flex_1()
             .child(rx::div().text_base().font_semibold().child(rx::text(move |cx| match chosen(cx) { Some(t) => Text::data(player.tests[t as usize].title()), None => Text::from(M::Tests) })))
-            .child(rx::div().text_xs().font_mono().text_color(colors().muted_foreground).child(rx::text(move |cx| match chosen(cx) {
+            .child(rx::div().dir(Dir::Ltr).text_xs().font_mono().text_color(colors().muted_foreground).child(rx::text(move |cx| match chosen(cx) {
                 Some(t) => { let test = player.tests[t as usize]; Text::data(format!("{}/{}.rs:{} · {}", test.dir, test.file, test.line, test.path())) }
                 None => Text::default(),
             }))))
-        .child(rx::div().style_with(move |cx, s| if chosen(cx).is_some() { s } else { s.hidden() })
-            .child(Button::new(M::Run).with_size(Size::Small).icon(IconName::Play).id(ExplorerIds::Run)
-                .on_click(move |cx| if let Some(t) = cx[player.selected].as_ref().and_then(test_of) { player.start(cx, alloc::vec![t]) })));
-    rx::div().gap_3().child(head).child(tabs).child(body)
+        .child(Button::new(M::Run).with_size(Size::Small).icon(IconName::Play).id(ExplorerIds::Run)
+            .on_click(move |cx| if let Some(t) = cx[player.selected].as_ref().and_then(test_of) { player.start(cx, alloc::vec![t]) }));
+    rx::div().gap_3().child(head).child(tabs)
 }
 
-/// A muted line.
+/// Guidance in a panel without a recording.
 fn note<'c>(says: M) -> rx::Element<'c> {
-    rx::div().py_6().text_sm().text_color(colors().muted_foreground).child(rx::label(says))
+    rx::div().child(Empty::new().description(says).py_6().px_2())
 }
 
 /// A block of code.
 fn code<'c>(id: ExplorerIds, text: String) -> rx::Element<'c> {
-    rx::div().id(id).p_3().rounded_md().bg(rgb(0x0f172a)).text_color(rgb(0xe2e8f0)).font_mono().text_xs().max_h(px(520.0)).scroll_y()
+    rx::div().id(id).dir(Dir::Ltr).min_w_0().p_4().mobile(|s| s.p_3()).rounded_lg()
+        .bg(colors().muted.opacity(0.55)).text_color(colors().foreground)
+        .font_mono().text_xs().leading_relaxed().max_h(px(520.0)).scroll_both()
         .child(rx::label(Text::data(text)))
 }
 
@@ -575,7 +624,7 @@ impl<'b> Player<'b> {
         let Some(run) = recorded(self.tests[t as usize]) else { return note(M::NotRun) };
         let mut view = rx::div().id(ExplorerIds::Player).gap_3();
         if let Some(message) = run.message.clone() {
-            view = view.child(rx::div().px_3().py_2().rounded_md().text_xs().text_color(rgb(0xb91c1c)).bg(rgb(0xfef2f2)).child(rx::label(Text::data(message))));
+            view = view.child(rx::div().px_3().py_2().rounded_md().text_sm().text_color(colors().danger).bg(colors().danger.opacity(0.08)).child(rx::label(Text::data(message))));
         }
         let actions: Vec<usize> = (0..run.steps.len()).filter(|&i| matches!(run.steps[i].kind, Kind::Action(_))).collect();
         let Some(frame) = frame_of(&run, step.unwrap_or(0)).or_else(|| actions.first().copied()) else {
@@ -586,31 +635,19 @@ impl<'b> Player<'b> {
         };
         let n = actions.iter().position(|&a| a == frame).unwrap_or(0);
         let Kind::Action(act) = &run.steps[frame].kind else { return view };
-        let (scene, size, background, target) = (act.frame.clone(), act.size, act.background, act.target);
         let place = sections_of(&run, frame).join(" › ");
         let go = move |cx: &mut rx::Ui<'b>, to: Option<usize>| if let Some(to) = to { self.pause(cx); cx[self.selected] = Some(Node::Step(t, to as u16)); };
         let (previous, next) = (n.checked_sub(1).map(|p| actions[p]), actions.get(n + 1).copied());
         view = view
             .child(rx::row().items_center().gap_2().flex_wrap().text_xs()
-                .child(rx::div().px_2().py_0p5().rounded_full().bg(colors().muted).font_semibold().flex_shrink_0().child(rx::label(M::StepOf(n + 1, actions.len()))))
+                .child(Tag::new(M::StepOf(n + 1, actions.len())).rounded_full().flex_shrink_0())
                 .child(rx::div().min_w_0().flex_1().child(rx::label(Text::data(place))))
-                .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronLeft).tooltip(M::Previous).id(ExplorerIds::Previous).on_click(move |cx| go(cx, previous)))
-                .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronRight).tooltip(M::Next).id(ExplorerIds::Next).on_click(move |cx| go(cx, next))))
+                .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronLeft).tooltip(M::Previous).id(ExplorerIds::Previous)
+                    .disabled(move |_| previous.is_none()).on_click(move |cx| go(cx, previous)))
+                .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronRight).tooltip(M::Next).id(ExplorerIds::Next)
+                    .disabled(move |_| next.is_none()).on_click(move |cx| go(cx, next))))
             .child(rx::div().text_xs().font_mono().child(rx::label(Text::data(run.steps[frame].name.clone()))))
-            .child(rx::div().id(ExplorerIds::Frame).w_full().max_w(px(size.0)).overflow_hidden().rounded_md().border_1().border_color(Sides::ALL, colors().border)
-                .role(craft_ui::a11y::Role::Image).aria_label(Text::from(M::Frame(n + 1)))
-                .aspect_ratio(size.0 / size.1.max(1.0))
-                .paint(move |_, canvas, bounds| {
-                    let scale = bounds.width / size.0.max(1.0);
-                    canvas.rect(bounds.x, bounds.y, bounds.width, bounds.height).fill(background);
-                    canvas.scene(scene.clone(), bounds.x, bounds.y, scale);
-                    if let Some(t) = target {
-                        let (x, y) = (bounds.x + t.x * scale, bounds.y + t.y * scale);
-                        canvas.rect(x - 3.0, y - 3.0, t.width * scale + 6.0, t.height * scale + 6.0).stroke(rgb(0xec4899), 2.0);
-                        // The pointer, where the action reached.
-                        canvas.circle(x + t.width * scale / 2.0, y + t.height * scale / 2.0, 6.0).fill(rgb(0xec4899).with_alpha(0.55));
-                    }
-                }));
+            .child(recording(self.tests[t as usize], act, n + 1));
         // The checks after this action, before the next.
         let end = next.unwrap_or(run.steps.len());
         for s in &run.steps[frame..end] { if let Kind::Check { .. } = s.kind { view = view.child(check_line(s)) } }
@@ -618,15 +655,61 @@ impl<'b> Player<'b> {
     }
 }
 
+/// Replays the recorded window as an image. A Rust component test may
+/// intentionally mount a single control flush with the window edge or
+/// assert the exact light-theme colors. Keep those pixels and coordinates
+/// intact. Give isolated fixtures a matching inset outside the recording.
+fn recording<'b>(test: &Test, action: &trace::Action, step: usize) -> rx::Element<'b> {
+    let (width, height) = action.size;
+    let story = test.is_case();
+    let kind = if story { M::StoryCapture } else { M::ComponentCapture };
+    let dimensions = Text::data(format!("{} × {}", width as u32, height as u32));
+    let bar = rx::row().items_center().flex_wrap().gap_2().px_3().py_2()
+        .border_b_1().border_color(Sides::ALL, colors().border)
+        .child(rx::icon(IconName::Image).size_4().text_color(colors().primary))
+        .child(Typography::small(kind).font_semibold())
+        .child(rx::div().flex_1())
+        .child(rx::div().dir(Dir::Ltr).font_mono().text_xs().text_color(colors().muted_foreground)
+            .child(rx::label(dimensions)));
+    let preview = crate::stories::surface().id(ExplorerIds::Preview).child(bar);
+    if action.frame.ops.is_empty() {
+        // The recorder also withholds protected text. Do not synthesize
+        // a substitute image or draw a target over an empty window.
+        return preview.child(note(M::NoImage));
+    }
+
+    let scene = action.frame.clone();
+    let target = action.target;
+    let frame = rx::div().id(ExplorerIds::Frame).w_full().overflow_hidden()
+        .role(craft_ui::a11y::Role::Image).aria_label(Text::from(M::Frame(step)))
+        .aspect_ratio(width.max(1.0) / height.max(1.0))
+        .paint(move |cx, canvas, bounds| {
+            let scale = (bounds.width / width.max(1.0)).min(bounds.height / height.max(1.0));
+            let x = bounds.x + (bounds.width - width * scale) * 0.5;
+            let y = bounds.y + (bounds.height - height * scale) * 0.5;
+            canvas.scene(scene.clone(), x, y, scale);
+            if let Some(t) = target {
+                let ring = colors().ring.resolve(&env::get(cx, env::Theme));
+                let (x, y) = (x + t.x * scale, y + t.y * scale);
+                canvas.rect(x - 3.0, y - 3.0, t.width * scale + 6.0, t.height * scale + 6.0).stroke(ring, 2.0);
+                canvas.circle(x + t.width * scale / 2.0, y + t.height * scale / 2.0, 6.0).fill(ring.with_alpha(0.55));
+            }
+        });
+    let inset = if story { 0.0 } else { 12.0 };
+    let window = rx::div().w_full().max_w(px(width + 2.0 * inset)).p(px(inset))
+        .rounded_md().overflow_hidden().shadow_sm().bg(action.background).child(frame);
+    preview.child(rx::div().items_center().bg(colors().muted)
+        .p_4().mobile(|s| s.p_2()).child(window))
+}
 
 /// A check: ✓ or ✗, what the test said, and what was found when it failed.
 fn check_line<'c>(step: &trace::Step) -> rx::Element<'c> {
     let ok = step.status == Status::Passed;
     let mut line = rx::row().items_start().gap_2().px_2().py_0p5().text_xs()
-        .child(rx::icon(if ok { IconName::Check } else { IconName::Close }).size(Axes::BOTH, px(14.0)).flex_shrink_0().text_color(if ok { rgb(0x16a34a) } else { rgb(0xdc2626) }))
+        .child(rx::icon(if ok { IconName::Check } else { IconName::Close }).size(Axes::BOTH, px(14.0)).flex_shrink_0().text_color(if ok { colors().success } else { colors().danger }))
         .child(rx::div().font_mono().min_w_0().flex_1().child(rx::label(Text::data(step.name.clone()))));
     if let Kind::Check { found: Some(found) } = &step.kind {
-        line = line.child(rx::div().text_color(rgb(0xdc2626)).min_w_0().child(rx::label(Text::data(found.clone()))));
+        line = line.child(rx::div().text_color(colors().danger).min_w_0().child(rx::label(Text::data(found.clone()))));
     }
     line
 }
@@ -638,10 +721,8 @@ fn report<'c>(test: &'static Test) -> rx::Element<'c> {
     let status = if run.passed() { M::Passed } else { M::Failed };
     let json = trace::Report::new(alloc::vec![(*run).clone()]).to_json();
     rx::div().gap_3()
-        .child(rx::row().items_center().gap_2()
-            .child(rx::div().px_2().py_0p5().rounded_full().text_xs().font_semibold()
-                .bg(if run.passed() { rgb(0xdcfce7) } else { rgb(0xfee2e2) }).text_color(if run.passed() { rgb(0x166534) } else { rgb(0x991b1b) })
-                .child(rx::label(status)))
-            .child(rx::div().text_sm().child(rx::label(M::Summary(actions, run.checks(), duration(run.duration as f64))))))
+        .child(rx::row().items_center().gap_2().flex_wrap()
+            .child(if run.passed() { Tag::new(status).success() } else { Tag::new(status).danger() })
+            .child(rx::div().text_sm().min_w_0().child(rx::label(M::Summary(actions, run.checks(), duration(run.duration as f64))))))
         .child(code(ExplorerIds::Report, json))
 }

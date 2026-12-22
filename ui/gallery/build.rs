@@ -19,7 +19,7 @@ use std::path::Path;
 const CASES: &[&str] = &["actions", "inputs", "display", "layout", "navigation", "overlays"];
 
 /// craft_ui's test files, in `ui/tests/`.
-const FILES: &[&str] = &["kit", "rx_components", "textarea", "combobox", "control_sizes", "display_options", "form_options", "overlay_options", "select_parts", "dialog_retain_focus"];
+const FILES: &[&str] = &["kit", "rx_components", "textarea", "combobox", "control_sizes", "display_options", "form_options", "overlay_options", "select_parts", "dialog_retain_focus", "live_announcer", "rx_text_input"];
 
 fn main() {
     locales();
@@ -56,18 +56,19 @@ fn main() {
         }
     }
     all.push_str("];\n");
-    // Files the tests read (frozen values), served by the stand-in `fs`.
-    let mut files = String::from("/// The files the tests read, by name.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
-    for entry in std::fs::read_dir(&tests).unwrap().flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "frozen") {
-            println!("cargo:rerun-if-changed={}", path.display());
-            writeln!(files, "    ({:?}, include_str!({:?})),", path.file_name().unwrap().to_str().unwrap(), path.display().to_string()).unwrap();
-        }
-    }
-    files.push_str("];\n");
     out.push_str(&all);
-    out.push_str(&files);
+    if on {
+        // Files the tests read (frozen values), served by the stand-in `fs`.
+        out.push_str("/// The files the tests read, by name.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
+        for entry in std::fs::read_dir(&tests).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "frozen") {
+                println!("cargo:rerun-if-changed={}", path.display());
+                writeln!(out, "    ({:?}, include_str!({:?})),", path.file_name().unwrap().to_str().unwrap(), path.display().to_string()).unwrap();
+            }
+        }
+        out.push_str("];\n");
+    }
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("tests.rs"), out).unwrap();
     println!("cargo:rerun-if-changed=build.rs");
 }

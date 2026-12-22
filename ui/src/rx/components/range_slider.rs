@@ -145,6 +145,7 @@ impl<'b, const N: usize> crate::rx::Component<'b> for RangeSlider<'b, N> {
                 if !event.pressed { cx[drag] = None; }
                 else if let Some((index, offset)) = cx[drag] { put(cx, index, track_value(event.position, event.bounds) - offset); }
             })
+            .on(crate::rx::DragCancel, move |cx, _| cx[drag] = None)
             .on(crate::rx::MouseUp(MouseButton::Left), move |cx, _| cx[drag] = None);
         if let Some(label) = label { root = root.aria_label(label); }
         if vertical { root = root.w_5().h_32().flex_col().items_center(); }
@@ -171,6 +172,7 @@ impl<'b, const N: usize> crate::rx::Component<'b> for RangeSlider<'b, N> {
                 .look(&look(SliderPart::Thumb)).aria_orientation(orientation).aria_value_step(step)
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .state(State::Dragging, move |cx| cx[drag].is_some_and(|(dragged, _)| index == dragged))
+                .when(State::Dragging, move |s| s.outline(2.0, colors.ring).shadow_md())
                 .when(State::FocusVisible, move |s| s.outline(2.0, colors.ring))
                 .aria_value(move |cx| { let (low, high) = limits(&cx[values], index); Some([cx[values][index], low, high]) })
                 .aria_value_text(move |cx| crate::strings::KitMessage::Formatted(format(cx[values][index])))

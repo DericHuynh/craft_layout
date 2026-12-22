@@ -1,0 +1,32 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+always-3
+0000000000000000 0000000000000004 T amount
+4 always-3.bin
+always-4
+0000000000000000 0000000000000008 T amount
+8 always-4.bin
+selected consumer section differs
+never-3
+                 U engine::subtotal
+0000000000000000 0000000000000006 T amount
+6 never-3.bin
+never-4
+                 U engine::subtotal
+0000000000000000 0000000000000006 T amount
+6 never-4.bin
+selected consumer section identical
+generic-3
+0000000000000000 0000000000000004 T engine::subtotal::<u32>
+0000000000000000 0000000000000006 T amount
+4 generic-3.bin
+generic-4
+0000000000000000 0000000000000008 T engine::subtotal::<u32>
+0000000000000000 0000000000000006 T amount
+8 generic-4.bin
+selected consumer section differs

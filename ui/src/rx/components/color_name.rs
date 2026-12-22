@@ -10,36 +10,67 @@ use alloc::string::String;
 /// their own translation for this message family.
 #[crate::messages]
 pub enum ColorNameMessage {
+    /// The default name of a palette of color swatches.
     #[text("Color swatches")] Palette,
+    /// The standalone name for a color at the dark end of the lightness scale.
     #[text("black")] Black,
+    /// The standalone name for a color at the light end of the lightness scale.
     #[text("white")] White,
+    /// The base name for a neutral color with negligible chroma.
     #[text("gray")] Gray,
+    /// The pink hue family, including hues near the wrap at 360 degrees.
     #[text("pink")] Pink,
+    /// The hue between pink and red.
     #[text("pink red")] PinkRed,
+    /// The red hue family.
     #[text("red")] Red,
+    /// The hue between red and orange.
     #[text("red orange")] RedOrange,
+    /// The name for orange at low lightness.
     #[text("brown")] Brown,
+    /// The name for orange yellow at low lightness.
     #[text("brown yellow")] BrownYellow,
+    /// The orange hue family.
     #[text("orange")] Orange,
+    /// The hue between orange and yellow.
     #[text("orange yellow")] OrangeYellow,
+    /// The yellow hue family.
     #[text("yellow")] Yellow,
+    /// The hue between yellow and green.
     #[text("yellow green")] YellowGreen,
+    /// The green hue family.
     #[text("green")] Green,
+    /// The hue between green and cyan.
     #[text("green cyan")] GreenCyan,
+    /// The cyan hue family.
     #[text("cyan")] Cyan,
+    /// The hue between cyan and blue.
     #[text("cyan blue")] CyanBlue,
+    /// The blue hue family.
     #[text("blue")] Blue,
+    /// The hue between blue and purple.
     #[text("blue purple")] BluePurple,
+    /// The purple hue family.
     #[text("purple")] Purple,
+    /// The hue between purple and magenta.
     #[text("purple magenta")] PurpleMagenta,
+    /// The magenta hue family.
     #[text("magenta")] Magenta,
+    /// The hue between magenta and pink.
     #[text("magenta pink")] MagentaPink,
+    /// The modifier for the lowest lightness band.
     #[text("very dark")] VeryDark,
+    /// The modifier for colors darker than the middle band.
     #[text("dark")] Dark,
+    /// The modifier for colors lighter than the middle band.
     #[text("light")] Light,
+    /// The modifier for the highest lightness band.
     #[text("very light")] VeryLight,
+    /// The low-chroma modifier for light colors.
     #[text("pale")] Pale,
+    /// The low-chroma modifier for medium and dark colors.
     #[text("grayish")] Grayish,
+    /// The modifier for colors with high chroma.
     #[text("vibrant")] Vibrant,
     /// The lightness, chroma and hue in the language's order.
     #[text("{0} {1} {2}")] Name(String, String, String),

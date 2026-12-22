@@ -1,7 +1,7 @@
 //! One source drives a stacked plot, a line comparison and a data table.
 
-use crate::ui::rx::{caption, card, heading};
-use craft_ui::components::Size;
+use crate::ui::rx::{caption, card, card_title, heading};
+use craft_ui::components::{IconName, Size};
 use craft_ui::prelude::*;
 use craft_ui::rx::{
     self,
@@ -78,6 +78,7 @@ fn orders<'b>(window: rx::Input<'b, ChartWindow>) -> Chart<'b, Record> {
     .series_label(M::Web)
     .series(M::Store, |row| row.2 as f32)
     .stacked()
+    .bar_radius(4.0)
     .window(window)
 }
 
@@ -86,6 +87,7 @@ fn controls<'b>(window: rx::Input<'b, ChartWindow>) -> rx::Element<'b> {
     for (closer, title) in [(true, M::Closer), (false, M::Further)] {
         row = row.child(
             Button::new(title)
+                .icon(if closer { IconName::Plus } else { IconName::Minus })
                 .outline()
                 .with_size(Size::Small)
                 .disabled(move |cx| cx[window].visible(LEN).len() == if closer { 1 } else { LEN })
@@ -99,6 +101,7 @@ fn controls<'b>(window: rx::Input<'b, ChartWindow>) -> rx::Element<'b> {
     for (by, title) in [(-1, M::Earlier), (1, M::Later)] {
         row = row.child(
             Button::new(title)
+                .icon(if by < 0 { IconName::ChevronLeft } else { IconName::ChevronRight })
                 .outline()
                 .with_size(Size::Small)
                 .disabled(move |cx| {
@@ -153,39 +156,39 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     .scale(ChartScale::Fit)
     .label(M::Compare)
     .window(window);
+    let visible = caption(
+        rx::div()
+            .role(craft_ui::a11y::Role::Status)
+            .live()
+            .child(rx::text(move |cx| {
+                let range = cx[window].visible(LEN);
+                M::Visible(range.start + 1, range.end)
+            })),
+    ).font_medium().tabular_nums();
     rx::div()
-        .gap_5()
+        .gap_6()
         .child(heading(M::Title, M::Subtitle))
         .child(
             card()
-                .child(rx::div().font_semibold().child(rx::label(M::Orders)))
+                .child(card_title(M::Orders, visible).flex_wrap())
                 .child(controls(window))
                 .child(range)
-                .child(caption(
-                    rx::div()
-                        .role(craft_ui::a11y::Role::Status)
-                        .live()
-                        .child(rx::text(move |cx| {
-                            let range = cx[window].visible(LEN);
-                            M::Visible(range.start + 1, range.end)
-                        })),
-                ))
                 .child(rx::div().h(px(230.0)).child(bars))
                 .child(caption(rx::label(M::Hint))),
         )
         .child(
             rx::grid()
                 .grid_cols(GridTemplate::auto_fill(Lu::px(380)))
-                .gap_4()
+                .gap_5()
                 .child(
                     card()
-                        .child(rx::div().font_semibold().child(rx::label(M::Table)))
-                        .child(rx::div().h(px(284.0)).child(table))
+                        .child(card_title(M::Table, rx::div()))
+                        .child(rx::div().h(px(284.0)).tabular_nums().child(table))
                         .child(caption(rx::label(M::Linked))),
                 )
                 .child(
                     card()
-                        .child(rx::div().font_semibold().child(rx::label(M::Compare)))
+                        .child(card_title(M::Compare, rx::div()))
                         .child(rx::div().h(px(284.0)).child(lines)),
                 ),
         )

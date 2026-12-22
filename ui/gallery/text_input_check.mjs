@@ -9,14 +9,10 @@
 // own touch handles and bar of actions, and the keyboard's attributes.
 // (Playwright and Chromium installed).
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fixtureOrigin, openHeadlessGallery } from './headless_fixture.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const port = 8798;
-const server = spawn('node', [fileURLToPath(new URL('serve.mjs', import.meta.url)), String(port)], { stdio: 'ignore' });
-await new Promise((r) => setTimeout(r, 800));
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const settle = (page) => page.evaluate(() => Promise.race([craftSettled(), new Promise((r) => setTimeout(r, 2000))]));
 let failed = 0;
 const check = (ok, what, detail = '') => {
@@ -50,7 +46,7 @@ try {
     const page = await browser.newPage({ viewport, hasTouch: name === 'phone', isMobile: name === 'phone' });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`http://localhost:${port}/?renderer=2d`);
+    await openHeadlessGallery(page, process.argv[2]);
     await page.waitForFunction(() => typeof window.craftSettled === 'function' && window.craft, null, { timeout: 30000 });
     await settle(page);
     check(await page.evaluate(() => 'EditContext' in window), 'the browser has EditContext');
@@ -163,12 +159,12 @@ try {
   // own touch handles and bar of actions.
   console.log('-- phone without EditContext');
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: `http://localhost:${port}` });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixtureOrigin });
   const page = await context.newPage();
   await page.addInitScript(() => { delete window.EditContext; });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`http://localhost:${port}/?renderer=2d`);
+  await openHeadlessGallery(page, process.argv[2]);
   await page.waitForFunction(() => typeof window.craftSettled === 'function' && window.craft, null, { timeout: 30000 });
   await settle(page);
   check(await page.evaluate(() => !('EditContext' in window)), 'EditContext is gone');
@@ -216,7 +212,6 @@ try {
   await context.close();
 } finally {
   await browser.close();
-  server.kill();
 }
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

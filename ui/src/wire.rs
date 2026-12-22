@@ -1,4 +1,4 @@
-//! The frame format `web::encode_frame` writes and `web/craft-canvas.js`
+//! The frame format `web::encode_frame` writes and `web/craft-headless.js`
 //! replays, as a grammar, verified with Verus (`ui/proofs/repaint.rs`
 //! includes this file). `frame_ok` states it; `validate` decides it, proven
 //! equal to it, without a panic or an out-of-bounds read.
@@ -11,7 +11,7 @@
 //! left open: the
 //! replay saves the canvas state at a pass and restores it after, so an
 //! unbalanced clip would leak into the next pass or undo the pass's own
-//! damage clip. `web/craft-canvas.js` replays exactly this grammar, and
+//! damage clip. `web/craft-headless.js` replays exactly this grammar, and
 //! rejects anything else; `ui/tests/wire.mjs` checks it decodes the frames
 //! Rust writes command for command as `commands` does.
 #![allow(unexpected_cfgs)]

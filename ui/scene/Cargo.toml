@@ -9,6 +9,7 @@ publish = false
 # A member of craft_ui's workspace (craft_ui depends on it).
 
 [features]
+hot-reload = ["craft_planes/hot-reload"]
 # craft_planes' `__oracle`: the Verus models' invariants checked on the
 # graph after each step of the random test.
 oracle = ["craft_planes/oracle"]

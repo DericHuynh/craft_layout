@@ -34,7 +34,7 @@ fn content_sized_items_shrink_in_proportion() {
     {
         let width = HostCell::new(200.0f32);
         let width_in = width.clone();
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = row().items_center().style_with(move |cx, s| s.w(px(width_in.get(cx)))).child(item(Ids::A, 300.0)).child(item(Ids::B, 100.0)).into();
                 view
         });
@@ -47,14 +47,14 @@ fn content_sized_items_shrink_in_proportion() {
 #[test]
 fn flex_shrink_0_keeps_an_item_whole_and_flex_shrink_opts_in_a_fixed_one() {
     {
-        let app = Harness::rx(1000.0, 200.0, |cx| {
+        let app = Harness::rx(1000.0, 200.0, |_| {
                 let view: View<'_> = row().items_center().w(px(200.0)).child(item(Ids::A, 300.0).flex_shrink_0()).child(item(Ids::B, 100.0)).into();
                 view
         });
         close(widths(&app), [300.0, 0.0], "the whole one keeps its size; the other has no room left");
     }
     {
-        let app = Harness::rx(1000.0, 200.0, |cx| {
+        let app = Harness::rx(1000.0, 200.0, |_| {
                 let view: View<'_> = row().items_center()
             .w(px(200.0))
             .child(column().id(Ids::A).w(px(300.0)).h(px(10.0)).flex_shrink())
@@ -65,7 +65,7 @@ fn flex_shrink_0_keeps_an_item_whole_and_flex_shrink_opts_in_a_fixed_one() {
         close(widths(&app), [150.0, 50.0], "explicit widths shrink when asked");
     }
     {
-        let app = Harness::rx(1000.0, 200.0, |cx| {
+        let app = Harness::rx(1000.0, 200.0, |_| {
                 let view: View<'_> = row().items_center().w(px(200.0)).child(column().id(Ids::A).w(px(300.0)).h(px(10.0))).child(column().id(Ids::B).w(px(100.0)).h(px(10.0))).into();
                 view
         });
@@ -78,7 +78,7 @@ fn flex_basis_sets_where_an_item_starts() {
     {
         let width = HostCell::new(400.0f32);
         let width_in = width.clone();
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = row().items_center()
             .style_with(move |cx, s| s.w(px(width_in.get(cx))))
             .child(column().id(Ids::A).h(px(10.0)).flex_basis(px(120.0)))
@@ -93,7 +93,7 @@ fn flex_basis_sets_where_an_item_starts() {
     {
         let width = HostCell::new(200.0f32);
         let width_in = width.clone();
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = row().items_center()
             .style_with(move |cx, s| s.w(px(width_in.get(cx))))
             .child(column().id(Ids::A).h(px(10.0)).flex_1().flex_basis(px(150.0)))
@@ -110,7 +110,7 @@ fn flex_basis_sets_where_an_item_starts() {
 #[test]
 fn min_w_content_keeps_the_longest_word_whole() {
     {
-        let app = Harness::rx(1000.0, 400.0, |cx| {
+        let app = Harness::rx(1000.0, 400.0, |_| {
                 let view: View<'_> = column()
             .child(row().items_center().child(column().id(Ids::Word).child(Text::untranslated("Supercalifragilistic"))))
             .child(
@@ -138,7 +138,7 @@ fn min_w_content_keeps_stretched_children_stretched() {
     {
         let width = HostCell::new(30.0f32);
         let width_in = width.clone();
-        let app = Harness::rx(1000.0, 400.0, move |cx| {
+        let app = Harness::rx(1000.0, 400.0, move |_| {
                 let view: View<'_> = row().items_center()
             .style_with(move |cx, s| s.w(px(width_in.get(cx))))
             .child(
@@ -165,7 +165,7 @@ fn min_w_content_keeps_stretched_children_stretched() {
 #[test]
 fn grid_cols_take_a_track_template() {
     {
-        let app = Harness::rx(1000.0, 200.0, |cx| {
+        let app = Harness::rx(1000.0, 200.0, |_| {
         let tracks = GridTemplate::list(&[Track::px(craft_flat::declare::Lu::px(100)), Track::fr(craft_flat::declare::Factor::ONE), Track::fr(craft_flat::declare::Factor::whole(3))]).unwrap();
                 let view: View<'_> = grid()
             .w(px(500.0))
@@ -195,7 +195,7 @@ fn order_moves_the_layout_and_keeps_reading_in_source_order() {
     {
         let visual = HostCell::new(false);
         let visual_in = visual.clone();
-        let mut app = Harness::rx(200.0, 100.0, move |cx| {
+        let mut app = Harness::rx(200.0, 100.0, move |_| {
                 let view: View<'_> = row().items_center()
             .id(Items::Row)
             .style_with(move |cx, s| if visual_in.get(cx) { s.reading_order(ReadingOrder::Visual) } else { s })
@@ -225,7 +225,7 @@ fn order_moves_the_layout_and_keeps_reading_in_source_order() {
 #[test]
 fn layout_defaults_are_explicit_and_replaceable() {
     {
-        let app = Harness::rx(1000.0, 200.0, |cx| {
+        let app = Harness::rx(1000.0, 200.0, |_| {
                 let view: View<'_> = column()
             .child(row().items_center().w(px(200.0)).child(item(Ids::A, 300.0)).child(item(Ids::B, 100.0)))
             .child(row().items_center().child(column().id(Ids::Word).child(column().id(Ids::Label).child(column().h(px(5.0)).w(px(40.0)))).child(column().h(px(5.0)).w(px(20.0)))))
@@ -258,7 +258,7 @@ fn layout_defaults_are_explicit_and_replaceable() {
 #[test]
 fn shrinking_items_keep_what_their_content_cannot_give_up() {
     {
-        let app = Harness::rx(1000.0, 400.0, |cx| {
+        let app = Harness::rx(1000.0, 400.0, |_| {
                 let view: View<'_> = column()
             .child(row().items_center().child(column().id(Ids::Word).child(Text::untranslated("Previous"))))
             .child(row().items_center().child(column().id(Ids::Long).child(Text::untranslated("Supercalifragilistic"))))
@@ -283,7 +283,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
         assert!(a.x + a.width <= b.x + 0.01, "nothing overlaps its neighbor");
     }
     {
-        let app = Harness::rx(1000.0, 400.0, |cx| {
+        let app = Harness::rx(1000.0, 400.0, |_| {
                 let view: View<'_> = row().items_center()
             .w(px(40.0))
             .with_layout_edits(LayoutEdit::new().row_items_keep_content(false))

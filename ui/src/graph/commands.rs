@@ -28,7 +28,7 @@ pub(crate) enum Command {
     Layers(El, Vec<(String, Vec<&'static str>)>),
     /// An overlay that is a focus scope of this kind: a press inside
     /// keeps focus in or before it, and it gives focus back when it goes.
-    FocusScope(El, FocusScope),
+    FocusScope(El, FocusScope, Option<crate::name::NameId>),
     RestoreTarget(El, Option<El>),
     RestoreCallback(El, crate::focus::RestoreCallback),
 }
@@ -136,10 +136,12 @@ impl Graph<'_> {
                 Command::RestoreCallback(el, callback) => {
                     if self.data(el).is_some() { self.focus.scope_setup.entry(el).or_default().restore_with = Some(callback); }
                 }
-                Command::FocusScope(el, kind) => {
+                Command::FocusScope(el, kind, initial_focus) => {
                     if let Some(data) = self.data(el) {
                         let inert = data.inert;
-                        self.focus.scope_setup.entry(el).or_default().kind = Some(kind);
+                        let setup = self.focus.scope_setup.entry(el).or_default();
+                        setup.kind = Some(kind);
+                        setup.initial_focus = initial_focus;
                         if !inert { self.enter_focus_scope(el, kind); }
                     }
                 }

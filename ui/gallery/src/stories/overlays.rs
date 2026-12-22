@@ -668,7 +668,7 @@ fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if let Some(ms) = [None, Some(0.0), Some(1000.0)][delay as usize] { tip = tip.delay(ms); }
         tip = tip.close_delay([0.0, 450.0, 1500.0][close as usize]);
         rx::row().gap_3().p_4().pt(px(40.0))
-            .child(Button::new(M::CopyLink).outline().icon(IconName::Copy).tooltip_with(tip).loading(move |cx| cx[pending]).id(Ids::Subject))
+            .child(Button::new(M::CopyLink).outline().icon(IconName::Copy).tooltip_with(tip).loading_by(pending).id(Ids::Subject))
             .child(Button::new(M::SharePage).outline().tooltip(M::SendsPage))
             .into()
     })).child(rx::div().h(px(320.0))).into();

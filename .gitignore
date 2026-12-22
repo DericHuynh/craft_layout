@@ -40,6 +40,14 @@ ui/gallery/www/craft_ui_gallery.js
 ui/gallery/www/craft-canvas.js
 ui/wasm-demo/www/craft_ui_wasm_demo.wasm
 ui/wasm-demo/www/craft-canvas.js
+ui/wasm-demo/www/craft_ui_wasm_demo.js
+ui/wasm-demo/www/craft_ui_wasm_demo_bg.wasm
+ui/wasm-demo/www/triage.js
+ui/wasm-demo/www/triage_bg.wasm
+ui/wasm-demo/headless/craft-canvas.js
+ui/wasm-demo/headless/craft-headless.js
+ui/wasm-demo/headless/craft_ui_wasm_demo.js
+ui/wasm-demo/headless/craft_ui_wasm_demo_bg.wasm
 
 # rustc dumps long type names next to the crate
 *.long-type-*.txt

@@ -169,7 +169,7 @@ impl Graph<'_> {
                 let (name, label_message) = match semantics.and_then(|s| s.label.as_ref()) {
                     Some(label) => (label.as_str().to_string(), semantics.and_then(|s| s.label_message)),
                     None if data.kind == NodeKind::Text => (data.public_text().to_string(), semantics.and_then(|s| s.label_message)),
-                    None if role.named_by_content() || role == Role::ListItem || role == Role::Text => (self.text_content(el), self.content_message(el)),
+                    None if role.named_by_content() || role == Role::ListItem || role == Role::Text => self.content_label(el, &mut kids),
                     None => (String::new(), None),
                 };
                 // ARIA's "children presentational": a separator's words are

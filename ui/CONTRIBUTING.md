@@ -31,8 +31,15 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 ```
 
 The gallery (`gallery/`) is the storybook and the end-to-end test bed.
-`gallery/build.sh` builds its wasm and `gallery/artifact.sh` packs it into
-one page.
+Build it with `gallery/build.sh` and serve `gallery/www/` over HTTPS or
+localhost in a WebGPU browser. `gallery/artifact.sh` packages the page and
+JavaScript together. Serve the generated Wasm file alongside the page.
+
+Automated Canvas 2D tests import `web/craft-headless.js` separately. Run
+`node gallery/composite_check.mjs` after the gallery build to check layer
+replay. For the demo fixtures, run `wasm-demo/build.sh headless` and
+serve `wasm-demo/headless/` to run `pixels.html`, `replay.html` or
+`test.html`. See [Compositing](COMPOSITOR.md) for the renderer contracts.
 
 ## Choosing UI text
 

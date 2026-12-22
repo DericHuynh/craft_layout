@@ -127,6 +127,14 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V>
             style: StyleRefinement::default(),
         }
     }
+    /// Bind the editable query independently of the chosen value.
+    pub fn search(self, query: impl IntoBinding<'b, String>) -> Self { self.text(query) }
+    /// Bind the selected value in a generic collection builder.
+    pub fn selection(self, value: impl IntoBinding<'b, V>) -> Self { super::Changes::with_value(self, value) }
+    /// Use a name that only depends on the item.
+    pub fn label_by<L: Into<crate::rx::Text>>(self, label: impl Fn(&T) -> L + 'b) -> Self {
+        self.label_with(move |_, key| label(key))
+    }
     /// The items to choose from, fixed.
     pub fn items(self, items: impl IntoIterator<Item = T>) -> Self {
         let items: Vec<T> = items.into_iter().collect();
@@ -216,9 +224,6 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> crate::rx::Compone
 }
 
 
-/// Whether `name` contains `query`, ignoring case.
-fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contains(&query.to_lowercase()) }
-
 #[crate::view]
 fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, c: Combobox<'b, T, V>) {
     use crate::events::Key;
@@ -232,7 +237,6 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     let disabled = cx.disabled_flag(disabled);
     let name: &'b dyn Fn(&Ctx<'b>, &T) -> crate::rx::Text = cx.alloc(name);
     let words = move |cx: &Ctx<'b>, item: &T| name(cx, item).words();
-    let filter: &'b dyn Fn(&str, &T, &str) -> bool = match filter { Some(f) => cx.alloc(f), None => &|query: &str, _: &T, name: &str| contains_folded(name, query) };
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
     let on_create: Option<&'b dyn Fn(&mut Ui<'b>, String)> = match on_create { Some(f) => { let f: &'b Box<dyn Fn(&mut Ui<'b>, String) + 'b> = cx.alloc(f); Some(&**f) } None => None };
     let action: Option<&'b ItemAction<'b, T>> = action.map(|action| &*cx.alloc(action));
@@ -276,8 +280,14 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     let shown = cx.derive(move |cx| -> Vec<usize> {
         let all = &cx[items];
         if !cx[typed] || cx[text].is_empty() { return (0..all.len()).collect(); }
-        let query = cx[text].clone();
-        (0..all.len()).filter(|&i| filter(&query, &all[i], &words(cx, &all[i]))).collect()
+        let query = &cx[text];
+        let search = super::navigation::Search::new(cx, query);
+        (0..all.len()).filter(|&i| {
+            match &filter {
+                Some(matches) => matches(query, &all[i], &words(cx, &all[i])),
+                None => search.matches_label(&name(cx, &all[i])),
+            }
+        }).collect()
     });
     let visible_sections = cx.derive(move |cx| {
         let mut shown = cx[shown].iter().copied().peekable();
@@ -288,8 +298,9 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             (!items.is_empty()).then(|| ListSection { title: section.title.clone(), items })
         }).collect::<Vec<_>>()
     });
-    // Typing highlights the first match.
-    cx.effect(move |cx| cx[typed].then(|| cx[shown].clone()), move |cx, matches| if let Some(matches) = matches {
+    // A new edit restores the first highlight even after Escape, when
+    // the new query may still match exactly the same options.
+    cx.effect(move |cx| cx[typed].then(|| (cx[text].clone(), cx[shown].clone())), move |cx, matches| if let Some((_, matches)) = matches {
         let first = matches.into_iter().find(|&i| usable(&cx[items][i]));
         if cx[active] != first { cx[active] = first; }
     });

@@ -354,3 +354,32 @@ fn japanese_composition_survives_locale_changes() {
     web.commit("日本語");
     assert_eq!(web.text_input_state().unwrap().text, "日本語");
 }
+
+#[test]
+fn the_navigation_grip_tracks_physical_motion_after_a_direction_change() {
+    let mut web = gallery("en", 1280.0, 900.0);
+    let mut now = 0.0;
+    for (lang, rtl) in [("ar", true), ("ja", false)] {
+        switch_host(&mut web, &mut now, lang);
+        let h = web.harness();
+        let grip = Role::Separator.named(ShellMsg::ResizeNavigation);
+        let panel = h.bounds("#Ids::Sidebar");
+        let edge = if rtl { panel.x } else { panel.x + panel.width };
+        assert!((edge - h.bounds(grip).center().0).abs() <= 1.0);
+        h.drag_by(grip, (12.0, 0.0));
+        let expected = if rtl { 260.0 } else { 272.0 };
+        assert_eq!(h.bounds("#Ids::Sidebar").width, expected);
+        assert_eq!(h.bounds("#Ids::Content").width, 1280.0 - expected);
+        h.focus(grip).press(Key::Left);
+        assert_eq!(h.bounds("#Ids::Sidebar").width, expected + if rtl { 8.0 } else { -8.0 });
+        h.press(Key::Right);
+        // Moving focus from the highlighted grip changes its transform
+        // between pointer down and up, after the previous frame was cached.
+        settle(&mut web, &mut now);
+        let h = web.harness();
+        h.click("#Ids::Menu");
+        assert_eq!(h.bounds("#Ids::Sidebar").width, 56.0);
+        h.click("#Ids::Menu");
+        assert_eq!(h.bounds("#Ids::Sidebar").width, expected);
+    }
+}

@@ -251,7 +251,6 @@ dependencies = [
  "jiff",
  "libm",
  "skrifa",
- "slotmap",
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",

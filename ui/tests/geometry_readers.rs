@@ -77,7 +77,7 @@ fn every_reader_follows_what_moved_it() {
 fn timing() {
     let n: u32 = std::env::var("GEOMETRY_N").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let mut app = app(n);
-    let mut time = |app: &mut Harness, id: Ids, reps: u32| {
+    let time = |app: &mut Harness, id: Ids, reps: u32| {
         let t = std::time::Instant::now();
         for _ in 0..reps { app.click(id); }
         t.elapsed().as_secs_f64() * 1e3 / reps as f64

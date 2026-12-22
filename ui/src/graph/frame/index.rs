@@ -315,3 +315,39 @@ pub(super) fn children_meeting<'a>(tree: &'a Elements, el: ElView<'a>, data: &No
     out.clear();
     index.meeting(tree, rows, out);
 }
+
+#[test]
+fn shifted_runs_match_the_verified_flat_window() {
+    use crate::{app::Harness, memory::RustVec, prelude::*, prune};
+    let mut app = Harness::rx(200., 3000., |_| {
+        column().children((0..(2 * RUN + 7)).map(|i| {
+            column().h(px(8. + (i % 5) as f32)).bg(rgb(0x227799))
+        })).into()
+    });
+    app.frame();
+    crate::graph::with(|graph| {
+        let tree = graph.elements();
+        let parent = tree.first_child(tree.root()).unwrap();
+        let children: Vec<_> = tree.view(parent).unwrap().children().collect();
+        assert_eq!(children.len(), 2 * RUN + 7);
+        let index = ChildIndex::build(&children, true);
+        for shift in [0, -110, 67] {
+            index.runs.borrow()[1].shift.set((0, shift));
+            let (tops, bottoms): (Vec<_>, Vec<_>) = children.iter().map(|child| {
+                let node = child.context().unwrap();
+                let extent = moved_rect(node.extent.get(), node.at());
+                (extent.y0, extent.y1)
+            }).unzip();
+            let (maxima, minima) = prune::build::<RustVec>(&tops, &bottoms);
+            for lo in (-20..1500).step_by(7) {
+                let hi = lo + 19;
+                let (a, b) = prune::window(&tops, &bottoms, &maxima, &minima, lo, hi);
+                let expected: Vec<_> = (a..b).filter(|&i| tops[i] < hi && bottoms[i] > lo)
+                    .map(|i| children[i].id()).collect();
+                let mut actual = Vec::new();
+                index.meeting(tree, (lo, hi), &mut actual);
+                assert_eq!(actual.iter().map(|c| c.id()).collect::<Vec<_>>(), expected);
+            }
+        }
+    }).unwrap();
+}

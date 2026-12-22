@@ -22,10 +22,9 @@ impl Names<kind::Id> for Ids {}
 /// a deep link reach the running app, which opens both beside the first.
 #[test]
 fn row60_a_document_and_a_deep_link_reach_the_running_app() {
-    let mut app = Harness::rx(500.0, 300.0, |cx| {
+    let app = Harness::rx(500.0, 300.0, |cx| {
         let docs = cx.input(vec![String::from("notes.md")]);
         cx.on_open(move |cx, request| {
-            let cx = cx;
             match request {
                 OpenRequest::File(path) => cx[docs].push(path.rsplit('/').next().unwrap_or(path).to_string()),
                 OpenRequest::Url(url) => if let Some(id) = url.strip_prefix("craft://doc/") { cx[docs].push(format!("doc {id}")) },
@@ -100,6 +99,113 @@ fn row62_files_drag_between_panes_and_drop_in_from_the_desktop() {
     assert_eq!(*got.borrow(), [(1u8, vec![String::from("/data/b.txt")])], "dragged within the app into the second pane");
     assert!(app.drop_files(Ids::Pane(0), &["/home/ada/photo.png"]), "a file from the desktop");
     assert_eq!(got.borrow()[1], (0u8, vec![String::from("/home/ada/photo.png")]), "lands in the pane under the pointer");
+}
+
+/// A file source offers a private path, but paints only its visible name.
+/// Inspect the live layer rather than relying on the source's dragging bit.
+#[test]
+fn drag_data_preview_follows_capture_and_clears_on_cancel() {
+    use craft_ui::render::PaintOp;
+    let mut app = WebApp::rx(520.0, 280.0, |_| {
+        column().child(column().id(Ids::File(0)).w(px(120.0)).h(px(48.0))
+            .child(Text::data("draft.md"))
+            .drag_data(|_| DragData::Files(vec!["/private/draft.md".into()]))).into()
+    });
+    app.check_frames();
+    app.frame(0.0);
+    let preview = |app: &mut WebApp| app.harness().paint().ops.into_iter().find_map(|op| match op {
+        PaintOp::Quad { bounds, shadows, .. } if !shadows.is_empty() => Some(bounds),
+        _ => None,
+    });
+    let bounds = app.harness().bounds(Ids::File(0));
+    let from = (bounds.x + 16.0, bounds.y + 12.0);
+    app.harness().pointer_down(from).pointer_move((from.0 + 2.0, from.1), true);
+    app.frame(16.0);
+    assert_eq!(preview(&mut app), None);
+    for (time, x, y) in [(32.0, 216.0, 102.0), (48.0, 276.0, 112.0)] {
+        app.harness().pointer_move((x, y), true);
+        app.frame(time);
+        let card = preview(&mut app).expect("floating preview");
+        assert_eq!((card.x, card.y), (x - 16.0, y - 12.0));
+        assert_eq!((card.width, card.height), (120.0, 48.0));
+        assert_eq!(app.harness().bounds(Ids::File(0)), bounds);
+        assert_eq!(app.harness().in_state(Ids::File(0), State::Dragging), Some(true));
+        let texts = app.harness().texts();
+        assert_eq!(texts.iter().filter(|s| *s == "draft.md").count(), 2);
+        assert!(!texts.iter().any(|s| s.contains("/private/")));
+    }
+    app.pointer_cancel();
+    app.frame(64.0);
+    assert_eq!(preview(&mut app), None);
+    assert_eq!(app.harness().in_state(Ids::File(0), State::Dragging), Some(false));
+}
+
+#[test]
+fn drag_data_custom_preview_uses_the_actual_payload_once_and_cannot_intercept_drop() {
+    use std::cell::Cell;
+    let builds = Rc::new(Cell::new(0));
+    let calls = builds.clone();
+    let dropped = Rc::new(RefCell::new(Vec::new()));
+    let received = dropped.clone();
+    let mut app = WebApp::rx(520.0, 280.0, move |_| {
+        let calls = calls.clone();
+        let received = received.clone();
+        row().gap_4()
+            .child(column().id(Ids::File(0)).w(px(120.0)).h(px(48.0))
+                .drag_preview(move |_, data| {
+                    let [DragData::Text(title)] = data else { panic!("one offered card") };
+                    calls.set(calls.get() + 1);
+                    column().id(Ids::Rect).w(px(120.)).h(px(48.)).bg(rgb(0x123456))
+                        .child(Text::data(title.clone())).into()
+                })
+                .drag_data(|_| DragData::Text("Review".into())))
+            .child(column().id(Ids::Pane(0)).w(px(260.0)).h(px(160.0))
+                .on(Dropped, move |_, event| if let DragData::Text(title) = &event.data {
+                    received.borrow_mut().push(title.clone());
+                })).into()
+    });
+    app.check_frames();
+    app.frame(0.0);
+    let from = app.harness().bounds(Ids::File(0)).center();
+    let to = app.harness().bounds(Ids::Pane(0)).center();
+    app.harness().pointer_down(from).pointer_move((to.0 - 16., to.1), true);
+    app.frame(16.0);
+    app.harness().pointer_move(to, true);
+    app.frame(32.0);
+    assert_eq!(builds.get(), 1);
+    assert_eq!(app.harness().bounds(Ids::Rect).center(), to);
+    app.harness().pointer_up(to);
+    app.frame(48.0);
+    assert_eq!(dropped.borrow().as_slice(), ["Review"]);
+    assert!(!app.harness().exists(Ids::Rect));
+}
+
+#[test]
+fn a_template_drag_preview_tracks_the_captured_row_after_escape() {
+    let mut app = Harness::rx(500., 300., |cx| {
+        let items = cx.keyed::<u32, &'static str>();
+        cx.insert(items, 1, "Alpha");
+        cx.insert(items, 2, "Beta");
+        let list = for_each_in(cx.filter(items, |_, _| true)).template(move |Template { item, .. }| {
+            text(move |cx| Text::data(cx[item]))
+                .drag_data(move |cx| DragData::Text(format!("Moving {}", cx[item])))
+                .drag_preview(|_, data| {
+                    let [DragData::Text(title)] = data else { panic!("one row") };
+                    label(Text::data(title.clone())).into()
+                })
+                .into()
+        });
+        column().child(list).into()
+    });
+    for name in ["Alpha", "Beta"] {
+        let from = app.bounds(name).center();
+        let title = format!("Moving {name}");
+        app.pointer_down(from).pointer_move((200., 100.), true);
+        assert!(app.texts().contains(&title));
+        app.press(craft_ui::events::Key::Escape);
+        assert!(!app.texts().contains(&title));
+        app.pointer_up((200., 100.));
+    }
 }
 
 /// A drop goes to the deepest element under the pointer with a drop

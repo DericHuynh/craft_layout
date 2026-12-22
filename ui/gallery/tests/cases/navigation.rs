@@ -315,6 +315,66 @@ mod stepper {
     }
 
     #[test]
+    fn slider_mirrors_navigation_in_both_directions() {
+        play(Story::Stepper, vec![
+            s("click:#Arg::Actions", "Show navigation buttons"),
+            s("click:@Next", "Advance from Shipping to Payment")
+                .check(C::says("Payment", "current step")).check(C::value("#Arg::Step", 2.0)),
+            s("click:#Arg::Skip", "Disable Shipping"),
+            s("click:@Previous", "Skip Shipping on the way back")
+                .check(C::says("Cart", "current step")).check(C::value("#Arg::Step", 0.0)),
+            s("click:#Arg::Step", "Focus the inspector slider"),
+            s("key:End", "The slider still controls the current step")
+                .check(C::says("Done", "current step")).check(C::says("Next", "disabled")),
+        ]);
+    }
+
+    #[test]
+    fn changing_other_stepper_settings_preserves_the_project_form() {
+        play(Story::Stepper, vec![
+            s("click:Project setup form", "Choose the validated form"),
+            s("click:@Project name", "Start a project"),
+            s("type:Website", "Enter the name"),
+            s("click:@Next", "Advance to members").check(C::selected("Members")),
+            s("click:@Member email", "Focus the email address"),
+            s("type:devon@example.com", "Enter the address"),
+            s("click:#Arg::Vertical", "Change the layout control").check(C::selected("Members")),
+            s("click:#Arg::Disabled", "Pause the wizard")
+                .check(C::says("Member email", "disabled")).check(C::says("Next", "disabled")),
+            s("click:#Arg::Disabled", "Resume the same form"),
+            s("click:@Next", "Submit the preserved email").check(C::selected("Review")),
+            s("click:@Create project", "Both values were retained")
+                .check(C::text("#Ids::Value", "Created Website for devon@example.com.")),
+        ]);
+    }
+
+    #[test]
+    fn editing_a_finished_form_revokes_completion_until_resubmitted() {
+        play(Story::Stepper, vec![
+            s("click:Project setup form", "Start a project"),
+            s("click:@Project name", "Name the project"),
+            s("type:Website", "Enter the name"),
+            s("click:@Next", "Advance to members"),
+            s("click:@Member email", "Enter a valid address"),
+            s("type:devon@example.com", "Set the member"),
+            s("click:@Next", "Review"),
+            s("click:@Create project", "Complete the wizard")
+                .check(C::text("#Ids::Value", "Created Website for devon@example.com.")),
+            s("click:@Previous", "Revisit the member"),
+            s("click:@Member email", "Edit the submitted address"),
+            s("key:ctrl-a", "Replace the whole address"),
+            s("key:Backspace", "Completion and its success notice must clear together")
+                .check(C::hides("#Ids::Value")).check(C::says("Not completed Review", "disabled")),
+            s("click:@Next", "Require a valid address again")
+                .check(C::selected("Members")).check(C::marked("Member email", "invalid")),
+            s("type:new@example.com", "Correct the address"),
+            s("click:@Next", "Review the updated details"),
+            s("click:@Create project", "Only this submission updates the success notice")
+                .check(C::text("#Ids::Value", "Created Website for new@example.com.")),
+        ]);
+    }
+
+    #[test]
     fn editing_a_required_field_updates_ordered_wizard_completion_and_navigation() {
         play(Story::Stepper, vec![
             s("click:Project with ordered steps", "Show navigation controlled by field completion")

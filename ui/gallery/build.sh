@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build the gallery and assemble www/: the page, the canvas host and the
-# module. It draws with WebGPU (craft_ui_gpu on wgpu) where the browser has it and
-# with the 2D canvas otherwise (or with `?renderer=2d`). Serve www/ over
-# HTTP, for example with `node serve.mjs`.
+# module. The interactive gallery requires WebGPU. Serve www/ over HTTPS
+# or on localhost with `node serve.mjs`. Headless tests load their own
+# renderer from outside the deployment directory.
 set -e
 cd "$(dirname "$0")"
 # Extra features as arguments. The gallery lays out on craft_scene with

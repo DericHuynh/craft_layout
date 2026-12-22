@@ -1,0 +1,40 @@
+  7.45s  INFO -----------------------------------------------------------------
+                Serving your app: craft_ui_gallery! 🚀
+                • Press `ctrl+c` to exit the server
+                • Press `r` to rebuild the app
+                • Press `p` to toggle automatic rebuilds
+                • Press `v` to toggle verbose logging
+                • Press `/` for more commands and shortcuts
+               ----------------------------------------------------------------
+219.57s  INFO Build completed successfully in 219.29s, launching app! 💫
+222.40s  INFO GALLERY_READY pid=277972 cases=1467 shown=2 tags=5
+264.14s  INFO Hot-patching: src/pages/tasks.rs took 41640ms
+269.58s  INFO GALLERY_WORK stage=ISOLATED elapsed_ms=47184 frame_us=425568 shown=2 tags=5 layout=4 painted=5 reused=0
+269.58s  INFO GALLERY_ISOLATED pid=277972 label=4 of 5 done
+313.36s  INFO Hot-patching: src/pages/tasks.rs took 43728ms
+318.25s  INFO GALLERY_WORK stage=UNDONE elapsed_ms=48664 frame_us=217172 shown=2 tags=5 layout=4 painted=5 reused=0
+318.25s  INFO GALLERY_UNDONE pid=277972 label=1 of 5 done
+356.37s  INFO Hot-patching: src/pages/tasks.rs took 38090ms
+361.27s  INFO GALLERY_WORK stage=PATCHED elapsed_ms=43013 frame_us=438562 shown=3 tags=10 layout=173 painted=781 reused=0
+361.30s  INFO GALLERY_PATCHED pid=277972 label=4 of 5 done submitted=UNSENT DRAFT
+399.98s  INFO Hot-patching: src/pages/tasks.rs took 38645ms
+404.88s  INFO GALLERY_WORK stage=RESTORED elapsed_ms=43576 frame_us=365634 shown=5 tags=17 layout=175 painted=799 reused=0
+404.89s  INFO GALLERY_RESTORED pid=277972 label=1 of 6 done submitted=Last draft
+405.09s  INFO GALLERY_INTERACTIONS pid=277972
+428.22s  INFO GALLERY_TESTS 100
+451.91s  INFO GALLERY_TESTS 200
+487.02s  INFO GALLERY_TESTS 300
+510.72s ERROR craft_ui: craft_ui::strings::KitMessage has no fr-FR strings: its English is shown
+510.95s ERROR craft_ui: craft_ui::strings::KitMessage has no fr-FR strings: its English is shown
+517.47s  INFO GALLERY_TESTS 400
+549.51s  INFO GALLERY_TESTS 500
+600.18s  INFO GALLERY_TESTS 600
+620.44s  INFO GALLERY_TESTS 700
+656.78s  INFO GALLERY_TESTS 800
+679.26s  INFO GALLERY_TESTS 900
+708.43s  INFO GALLERY_TESTS 1000
+721.85s  INFO GALLERY_TESTS 1100
+722.88s  INFO GALLERY_TESTS 1200
+725.06s  INFO GALLERY_TESTS 1300
+726.55s  INFO GALLERY_TESTS 1400
+727.53s  INFO GALLERY_PASS pid=277972 cases=1467

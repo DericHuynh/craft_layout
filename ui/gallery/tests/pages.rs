@@ -30,6 +30,53 @@ fn the_dashboard_reflows_and_shuffles() {
     assert!(app.harness().bounds("#Ids::Tiles").width < tiles.width);
 }
 
+/// A large source image must not size its own button beyond the preview.
+#[test]
+fn workspace_thumbnails_are_visible_and_keep_their_aspect_ratio() {
+    use craft_ui::a11y::Role;
+    for width in [390.0, 1280.0] {
+        let mut app = WebApp::rx(width, 1500.0, gallery);
+        app.frame(0.0);
+        open(&mut app, craft_ui_gallery::Page::Workspace);
+        step(&mut app, 600.0);
+        let h = app.harness();
+        let view = h.bounds("#Ids::Content");
+        let [a, b] = ["Sunrise above coral hills", "Moon over blue hills"].map(|alt| {
+            let thumb = h.bounds(Role::Button.labeled(alt));
+            assert!(thumb.x >= view.x && thumb.x + thumb.width <= view.x + view.width,
+                "{width}: thumbnail {thumb:?} outside the viewport {view:?}");
+            assert!(thumb.height > 40.0 && (thumb.width / thumb.height - 16.0 / 9.0).abs() < 0.02, "{thumb:?}");
+            thumb
+        });
+        assert!(a.x + a.width <= b.x || a.y + a.height <= b.y, "{width}: {a:?}, {b:?}");
+    }
+}
+
+/// Summary rows stay readable when the sidebar changes from a rail to a
+/// panel. Each metric keeps its icon and unit inside the same grid cell.
+#[test]
+fn dashboard_summary_uses_two_phone_columns_and_four_desktop_columns() {
+    let mut app = app();
+    for (width, columns) in [(1280.0, 4), (390.0, 2), (320.0, 1), (1440.0, 4)] {
+        app.resize(width, 1000.0);
+        step(&mut app, 300.0);
+        let h = app.harness();
+        let grid = h.bounds("#Ids::Tiles");
+        let labels = ["Revenue", "Active users", "Response time", "Uptime"].map(|name| h.bounds(name));
+        for (index, label) in labels.iter().enumerate() {
+            assert!(label.x >= grid.x && label.x + label.width <= grid.x + grid.width, "{width}: {label:?} outside {grid:?}");
+            if index >= columns {
+                assert!(label.y > labels[index - columns].y, "{width}: {labels:?}");
+            }
+            if index % columns != 0 {
+                let previous = labels[index - 1];
+                assert!(label.x >= previous.x + previous.width, "{width}: {labels:?}");
+                assert!((label.y - previous.y).abs() < 16.0, "{width}: {labels:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_phone_app_bar_keeps_its_shadow_over_a_retained_scroll_layer() {
     let mut app = WebApp::rx(390.0, 844.0, gallery);
@@ -390,6 +437,52 @@ fn the_notebook_runs_fewer_rules_reading_fields() {
     assert!(whole[1][2] >= 6 && whole[2][2] >= 13, "{:?} {:?}", whole[1], whole[2]);
 }
 
+#[test]
+fn design_drag_feedback_tracks_only_the_moving_or_resizing_shape() {
+    use craft_ui::render::PaintOp;
+    use craft_ui_gallery::{Ds, Page};
+
+    let mut app = app();
+    app.harness().click(Page::Design);
+    step(&mut app, 100.0);
+    let shape = Ds::Shape(3);
+    let lifted = |app: &mut WebApp, id| {
+        let h = app.harness();
+        let shadow = h.paint_of(id).ops.iter().any(|op| matches!(op,
+            PaintOp::Quad { shadows, .. } if !shadows.is_empty()
+        ));
+        assert_eq!(h.in_state(id, State::Dragging), Some(shadow));
+        shadow
+    };
+    app.harness().click(shape);
+    step(&mut app, 16.0);
+    let before = app.harness().bounds(shape);
+    let (x, y) = before.center();
+    let to = (x + 24.0, y + 8.0);
+    app.harness().pointer_down((x, y));
+    step(&mut app, 16.0);
+    assert!(!lifted(&mut app, shape), "selection alone does not lift a shape");
+    app.harness().pointer_move(to, true);
+    step(&mut app, 16.0);
+    assert!(lifted(&mut app, shape));
+    assert!(!lifted(&mut app, Ds::Shape(4)));
+    let moved = app.harness().bounds(shape);
+    assert!(moved.x > before.x && moved.y > before.y);
+    app.harness().pointer_up(to);
+    step(&mut app, 16.0);
+    assert!(!lifted(&mut app, shape));
+    assert_eq!(app.harness().bounds(shape), moved);
+
+    let handle = app.harness().bounds(Ds::Handle(3)).center();
+    app.harness().pointer_down(handle).pointer_move((handle.0 + 16.0, handle.1 + 8.0), true);
+    step(&mut app, 16.0);
+    assert!(lifted(&mut app, shape));
+    assert!(app.harness().bounds(shape).width > moved.width);
+    app.pointer_cancel();
+    step(&mut app, 16.0);
+    assert!(!lifted(&mut app, shape), "host cancellation clears the preview without a release");
+}
+
 /// The Design page: a drag moves the shape and runs its own canvas rule
 /// and the inspector's numbers, nothing in the layers; selecting restyles
 /// the shapes whose answer changed; deleting a frame drops the scopes of
@@ -628,4 +721,128 @@ fn sidebar_effects_clear_when_the_drawer_closes_or_becomes_a_desktop_sidebar() {
     app.frame(200.0);
     assert_eq!(effects(&mut app), (false, false), "the desktop sidebar has neither phone effect");
     assert_eq!(app.harness().bounds("#Ids::Content").x, 272.0, "the sidebar now sits beside the content");
+}
+
+#[test]
+fn the_explorer_uses_the_shared_resizable_sidebar() {
+    use craft_ui::{a11y::Role, events::Modifiers};
+    use craft_ui_gallery::ShellMsg;
+    let mut web = app();
+    let h = web.harness();
+    let handle = Role::Separator.named(ShellMsg::ResizeNavigation);
+    let width = |h: &Harness| h.bounds("#Ids::Sidebar").width;
+    let bounds = h.bounds(handle);
+    assert_eq!(bounds.height, 820.0);
+    assert_eq!(h.bounds("#Ids::Content").width, 1280.0 - 272.0);
+    let (x, y) = bounds.center();
+    assert!((x - 272.0).abs() <= 1.0, "divider at {x}");
+    h.drag_by(Target::Point(x + 10.0, y), (18.0, 0.0));
+    assert_eq!(width(h), 290.0);
+    assert_eq!(h.bounds("#Ids::Content").x, 290.0);
+    assert_eq!(h.bounds("#Ids::Content").width, 1280.0 - 290.0);
+    h.focus(handle).press_with(Key::Left, Modifiers { shift: true, ..Default::default() });
+    assert_eq!(width(h), 289.0);
+    h.click("#Ids::Menu");
+    assert!(!h.exists(handle));
+    assert_eq!(width(h), 56.0);
+    h.click("#Ids::Menu");
+    assert_eq!(width(h), 289.0);
+    h.focus(handle).press(Key::Home);
+    assert_eq!(width(h), 240.0);
+    h.press(Key::End);
+    assert_eq!(width(h), 300.0);
+}
+
+#[test]
+fn the_explorer_filters_groups_and_keeps_rail_labels_accessible() {
+    use craft_ui::a11y::Role;
+    use craft_ui_gallery::Page;
+    let mut web = app();
+    let h = web.harness();
+    h.click("#Ids::Search").type_text("qzzzzzzz");
+    assert!(!h.exists(Page::Tasks));
+    assert!(!h.exists("Examples"));
+    h.press(Key::Escape);
+    assert!(h.exists(Page::Tasks));
+    h.click("#Ids::Menu").hover(Page::Tasks).advance(2000.0);
+    assert!(h.accessibility().iter().any(|n| n.role == Role::Tooltip));
+    assert!(h.exists(Role::Button.labeled("Tasks")));
+    h.click(Page::Tasks).advance(2000.0);
+    assert!(!h.accessibility().iter().any(|n| n.role == Role::Tooltip));
+    h.hover(Page::Notebook).click(Page::Notebook).advance(2000.0);
+    assert!(!h.accessibility().iter().any(|n| n.role == Role::Tooltip));
+}
+
+#[test]
+fn the_sidebar_example_keeps_its_width_and_opens_folders_from_the_rail() {
+    use craft_ui::a11y::Role;
+    use craft_ui_gallery::Story;
+    let mut web = app();
+    web.harness().click(Story::Sidebar);
+    step(&mut web, 600.0);
+    let h = web.harness();
+    let panel = Role::Navigation.labeled("Mailboxes");
+    let grip = Role::Separator.named(KitMessage::ResizeHandle);
+    assert_eq!(h.bounds(panel).width, 256.0);
+    h.focus(grip).press(Key::Right);
+    assert_eq!(h.bounds(panel).width, 264.0);
+    h.click(Role::Button.named(KitMessage::ToggleSidebar));
+    assert_eq!(h.bounds(panel).width, 56.0);
+    h.click(Role::Button.labeled("Folders"));
+    assert_eq!(h.bounds(panel).width, 264.0);
+    h.click(Role::Button.labeled("Travel"));
+    assert!(h.is_focused(Role::Button.labeled("Travel")));
+}
+
+/// Both explorers are live when a story is opened from Tests. A story
+/// must neither overwrite the page's ids nor clear them on unmount.
+#[cfg(feature = "component-tests")]
+#[test]
+fn the_tests_page_keeps_its_controls_when_a_story_opens_and_closes() {
+    use craft_ui::a11y::State;
+    use craft_ui_gallery::{Page, Story, explorer::ExplorerIds};
+
+    let mut app = app();
+    open(&mut app, Page::Tests);
+    step(&mut app, 600.0);
+    let follow = Id::new(Page::Tests).child(ExplorerIds::Follow);
+    assert_eq!(app.harness().in_state(follow, State::Checked), Some(false));
+    app.harness().click(follow);
+    app.harness().click(Story::Carousel);
+    step(&mut app, 600.0);
+    app.harness().click(ExplorerIds::Follow);
+    assert_eq!(app.harness().in_state(ExplorerIds::Follow, State::Checked), Some(false));
+
+    open(&mut app, Page::Tests);
+    step(&mut app, 600.0);
+    assert_eq!(app.harness().in_state(follow, State::Checked), Some(true));
+    app.harness().click(follow);
+    assert_eq!(app.harness().in_state(follow, State::Checked), Some(false));
+    assert!(!app.harness().exists(ExplorerIds::Follow));
+    let warnings = craft_ui::debug::take_warnings();
+    assert!(!warnings.iter().any(|w| w.contains("duplicate id")), "{warnings:?}");
+}
+
+#[cfg(not(feature = "component-tests"))]
+#[test]
+fn the_empty_explorer_has_a_count_and_no_invisible_tab_stop() {
+    let mut app = app();
+    app.harness().click(craft_ui_gallery::Page::Tests);
+    step(&mut app, 600.0);
+    let h = app.harness();
+    assert!(h.exists("#ExplorerIds::Count"));
+    assert!(h.exists("0 tests"));
+    assert!(!h.exists("#ExplorerIds::Tree"));
+    assert!(!h.exists("#ExplorerIds::RunAll"));
+    assert!(!h.exists("#ExplorerIds::StepsTab"));
+
+    use craft_ui_gallery::{Page, Story, explorer::ExplorerIds};
+    h.click(Story::Carousel);
+    step(&mut app, 600.0);
+    assert!(app.harness().exists(Id::new(Story::Carousel).child(ExplorerIds::Count)));
+    open(&mut app, Page::Tests);
+    step(&mut app, 600.0);
+    assert!(app.harness().exists(ExplorerIds::Count));
+    let warnings = craft_ui::debug::take_warnings();
+    assert!(!warnings.iter().any(|w| w.contains("duplicate id")), "{warnings:?}");
 }

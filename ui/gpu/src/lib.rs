@@ -2,8 +2,8 @@
 //!
 //! The renderer draws a frame's damage straight into a texture that keeps
 //! its pixels: each damage rectangle is a scissored pass that clears it and
-//! replays the operations meeting it, as the 2D canvas renderer does
-//! (`web/craft-canvas.js`). Coverage is analytic per pixel: exact box
+//! replays the operations meeting it, as headless Canvas 2D does
+//! (`web/craft-headless.js`). Coverage is analytic per pixel: exact box
 //! coverage on axis-aligned edges, distances on corners and under rotation,
 //! a Gaussian for shadows, and the Scanline Sweeper (Rook 2026) for glyphs,
 //! filled icons and paths, from outlines prepared by

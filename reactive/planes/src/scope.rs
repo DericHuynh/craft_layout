@@ -18,7 +18,9 @@
 //! A handle outlives its cell (handles are plain ids): reading a disposed
 //! derived cell panics; once the slot is reused, the handle reads the new
 //! cell, of the same type (a stale handle is a bug in the program, never
-//! undefined behaviour). An input keeps its value until its slot is reused.
+//! undefined behaviour). An input of a persistent context keeps its value
+//! until its slot is reused. Fresh scopes may own borrowed data and retire
+//! their allocations only after all borrowers, including callbacks, exit.
 
 use super::*;
 
@@ -28,11 +30,37 @@ pub(crate) const ROOT: u32 = u32::MAX;
 /// A cleanup ([`Cx::on_cleanup`]).
 pub(crate) type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
 
+// Cx::alloc at the root must survive not only the root's cleanups but
+// also pending jobs and the graph's columns. Keep reverse allocation order.
+#[derive(Default)]
+pub(crate) struct RootAllocations(Vec<Allocation>);
+
+type Allocation = (*mut (), unsafe fn(*mut ()));
+
+fn free_allocations(values: &mut Vec<Allocation>) {
+    while let Some((ptr, free)) = values.pop() {
+        // SAFETY: alloc pairs each Box with its matching destructor once.
+        unsafe { free(ptr) };
+    }
+}
+
+impl Drop for RootAllocations {
+    fn drop(&mut self) {
+        free_allocations(&mut self.0);
+    }
+}
+
 /// A scope's record.
 struct Rec<M: Mode, B: Brand> {
     parent: u32,
     generation: u32,
     live: bool,
+    /// The scope has finished cleanup and retirement. Each executing owner
+    /// frame and each unreclaimed child pins this record until it exits.
+    retired: bool,
+    pins: usize,
+    /// Released explicitly, after consumers in the graph and on the stack.
+    allocations: Vec<Allocation>,
     children: Vec<u32>,
     /// Its cells (slots of shared families) and its own families.
     cells: Vec<Id>,
@@ -52,8 +80,9 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     pub(crate) flushing: u32,
     /// Disposed cells (with whether they held a value) and families (with
     /// their present slots), dropped when no flush runs.
-    graveyard: Vec<(Id, bool)>,
+    graveyard: Vec<(Id, bool, bool)>,
     graveyard_fams: Vec<(u32, Plane)>,
+    graveyard_scopes: Vec<u32>,
     /// Handlers ([`Cx::handler`]): each its scope, generation and closure
     /// (taken out while it runs).
     handlers: Vec<HandlerRec<M, B>>,
@@ -66,8 +95,36 @@ type HandlerFn<M, B> = Box<dyn Fn(&mut Cx<M, B>, *const ())>;
 struct HandlerRec<M: Mode, B: Brand> { scope: u32, generation: u32, f: Option<HandlerFn<M, B>> }
 
 impl<M: Mode, B: Brand> Scopes<M, B> {
+    #[inline]
+    pub(crate) fn needs_burial(&self) -> bool {
+        !self.graveyard.is_empty() || !self.graveyard_fams.is_empty() || !self.graveyard_scopes.is_empty()
+    }
+
     pub(crate) fn new() -> Self {
-        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), graveyard_scopes: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
+    }
+}
+
+/// Restore the ambient owner even when a callback unwinds. Captures moved
+/// into the callback are dropped before this guard releases its pin.
+struct OwnerFrame<'a, M: Mode, B: Brand> {
+    cx: &'a mut Cx<M, B>,
+    outer: u32,
+    owner: u32,
+}
+
+impl<M: Mode, B: Brand> Drop for OwnerFrame<'_, M, B> {
+    fn drop(&mut self) {
+        let sc = &mut self.cx.g.get_mut().sc;
+        sc.building = self.outer;
+        if self.owner != ROOT {
+            let rec = &mut sc.recs[self.owner as usize];
+            rec.pins -= 1;
+            if rec.retired && rec.pins == 0 {
+                sc.graveyard_scopes.push(self.owner);
+                if sc.flushing == 0 { self.cx.bury(); }
+            }
+        }
     }
 }
 
@@ -109,17 +166,43 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// the scope has ended.
     pub fn enter<R>(&mut self, scope: Scope<B>, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         if !self.live(scope) { return None; }
-        let outer = core::mem::replace(&mut self.g.get_mut().sc.building, scope.index);
-        let out = f(self);
-        self.g.get_mut().sc.building = outer;
-        Some(out)
+        Some(self.in_owner(scope.index, f))
+    }
+
+    #[inline]
+    pub(crate) fn owner_live(&self, owner: (u32, u32)) -> bool {
+        owner == (ROOT, 0) || self.gr().sc.recs.get(owner.0 as usize)
+            .is_some_and(|r| r.live && r.generation == owner.1)
+    }
+
+    /// Run a saved callback in the scope whose lifetime its captures use.
+    /// Move any removed callback into `f` so it drops within the owner pin.
+    #[inline]
+    pub(crate) fn with_owner<R>(&mut self, owner: (u32, u32), f: impl FnOnce(&mut Self) -> R) -> R {
+        assert!(self.owner_live(owner), "callback owner has ended");
+        self.in_owner(owner.0, f)
+    }
+
+    #[inline]
+    fn in_owner<R>(&mut self, owner: u32, f: impl FnOnce(&mut Self) -> R) -> R {
+        let sc = &mut self.g.get_mut().sc;
+        if owner != ROOT { sc.recs[owner as usize].pins += 1; }
+        let outer = core::mem::replace(&mut sc.building, owner);
+        let frame = OwnerFrame { cx: self, outer, owner };
+        f(frame.cx)
+    }
+
+    #[inline]
+    pub(crate) fn assert_building_live(&self) {
+        let sc = &self.gr().sc;
+        assert!(sc.building == ROOT || sc.recs[sc.building as usize].live, "scope has ended");
     }
 
     /// A handler the scope being built owns: `f` runs, inside that scope
     /// and a transaction, each time the host calls the returned id
     /// ([`Cx::call`]) with an event. The id goes stale when the scope ends.
     pub fn handler<E: 'static>(&mut self, f: impl Fn(&mut Self, &E) + Holds<M> + Outlives<B>) -> Handler<E, B> {
-        let f: Box<dyn Fn(&mut Self, *const ()) + '_> = Box::new(move |cx, e| f(cx, unsafe { &*(e as *const E) }));
+        let f: Box<dyn Fn(&mut Self, *const ()) + '_> = Box::new(move |cx, e| hot::call(|| f(cx, unsafe { &*(e as *const E) })));
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let f: HandlerFn<M, B> = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Self, *const ()) + '_>, HandlerFn<M, B>>(f) };
@@ -130,6 +213,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `handler`'s record of `f` in the scope being built, shared by every
     /// handler type: its index, generation and stamp.
     fn add_handler(&mut self, f: HandlerFn<M, B>) -> (u32, u32, B::Stamp) {
+        self.assert_building_live();
         let stamp = B::stamp(self.root_id());
         let sc = &mut self.g.get_mut().sc;
         let scope = sc.building;
@@ -155,21 +239,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let sc = &mut self.g.get_mut().sc;
         let Some(rec) = sc.handlers.get_mut(h.index as usize) else { return false };
         if rec.generation != h.generation { return false; }
-        let Some(f) = rec.f.take() else { return false };
         let scope = rec.scope;
-        let outer = core::mem::replace(&mut sc.building, scope);
-        self.transaction(|cx| f(cx, event as *const E as *const ()));
-        let sc = &mut self.g.get_mut().sc;
-        sc.building = outer;
-        // Back, unless it was freed meanwhile (then it goes now).
-        let rec = &mut sc.handlers[h.index as usize];
-        if rec.generation == h.generation { rec.f = Some(f); }
+        if scope != ROOT && !sc.recs[scope as usize].live { return false; }
+        let Some(f) = rec.f.take() else { return false };
+        self.in_owner(scope, move |cx| {
+            cx.transaction(|cx| f(cx, event as *const E as *const ()));
+            // Back unless freed meanwhile. In that case drop the callback
+            // while its owner is still pinned.
+            let rec = &mut cx.g.get_mut().sc.handlers[h.index as usize];
+            if rec.generation == h.generation { rec.f = Some(f); }
+        });
         true
     }
 
     /// Whether handler `h` can still be called (its scope has not ended).
     pub fn has_handler<E: 'static>(&self, h: Handler<E, B>) -> bool {
-        self.gr().sc.handlers.get(h.index as usize).is_some_and(|r| r.generation == h.generation)
+        B::check(h.stamp, self.root_id());
+        let sc = &self.gr().sc;
+        sc.handlers.get(h.index as usize).is_some_and(|r| {
+            r.generation == h.generation && (r.scope == ROOT || sc.recs[r.scope as usize].live)
+        })
     }
 
     fn free_handler(&mut self, i: u32) {
@@ -214,7 +303,7 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// effect: a branch shown, a row added). Under a parent that has ended,
     /// the new scope is ended at once.
     pub fn scope_in<R>(&mut self, parent: impl Parent<Fresh<'r, 's, 'p>>, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Child<Fresh<'r, 's, 'p>>, R) {
-        let (live, p) = self.parent_of(parent.scope());
+        let (live, p) = self.parent_of(parent.parent_id().0);
         let (child, out) = self.open(p, |cx| build(cx.child()));
         if !live { self.dispose(child); }
         (Child(child), out)
@@ -225,14 +314,18 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// its closures share. It is dropped when the scope ends (after its
     /// cleanups; its cells, which may hold the reference, run no more).
     pub fn alloc<X: Holds<M> + 's>(&mut self, value: X) -> &'s X {
-        let p = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(value));
-        let free: alloc::boxed::Box<dyn FnOnce(&mut Self) + '_> = alloc::boxed::Box::new(move |_: &mut Self| drop(unsafe { alloc::boxed::Box::from_raw(p) }));
-        // SAFETY: the value outlives the scope (`'s`); only the bound changes.
-        let free: Cleanup<M, Fresh<'r, 's, 'p>> = unsafe { core::mem::transmute::<alloc::boxed::Box<dyn FnOnce(&mut Self) + '_>, Cleanup<M, Fresh<'r, 's, 'p>>>(free) };
-        let sc = &mut self.g.get_mut().sc;
-        if sc.building == ROOT { sc.root_cleanups.push(free) } else { sc.recs[sc.building as usize].cleanups.push(free) }
-        // SAFETY: freed only when the scope ends; the scope's brand keeps
-        // the reference within it.
+        self.assert_building_live();
+        let p = Box::into_raw(Box::new(value));
+        let g = self.g.get_mut();
+        let values = if g.sc.building == ROOT {
+            &mut g.root_allocations.0
+        } else {
+            &mut g.sc.recs[g.sc.building as usize].allocations
+        };
+        // SAFETY: each erasure retains its matching destructor. The root
+        // outlives the graph; a child outlives its cells and owner frames.
+        values.push((p.cast(), |ptr| drop(unsafe { Box::from_raw(ptr.cast::<X>()) })));
+        // SAFETY: the brand keeps references inside that owner.
         unsafe { &*p }
     }
 
@@ -267,13 +360,10 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// shared across windows), typed by the root's brand, so it may be kept
     /// anywhere in the context and holds only what outlives it (`'r`).
     pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r>>) -> R) -> R {
-        let outer = core::mem::replace(&mut self.g.get_mut().sc.building, ROOT);
-        // SAFETY: the same type up to lifetimes; the root's scope lifetime is
-        // the context's own, which every scope's lies within.
-        let root = unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 'r, 'r>>) };
-        let out = f(root);
-        self.g.get_mut().sc.building = outer;
-        out
+        self.in_owner(ROOT, |cx| {
+            // SAFETY: the same layout, with the context's own lifetime.
+            f(unsafe { &mut *(cx as *mut Self as *mut Cx<M, Fresh<'r, 'r, 'r>>) })
+        })
     }
 
     /// This context seen by a child scope's build.
@@ -290,9 +380,21 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Cell `x`, just made, belongs to the scope being built.
     #[inline(always)]
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn own(&mut self, x: Id) {
+        #[cfg(feature = "diagnostics")]
+        self.g.get_mut().diagnostics.created(x, None);
         let sc = &mut self.g.get_mut().sc;
-        if sc.building != ROOT { sc.recs[sc.building as usize].cells.push(x); }
+        if sc.building != ROOT {
+            let rec = &mut sc.recs[sc.building as usize];
+            if !rec.live {
+                // Constructors have already installed this slot. Never leave
+                // a borrowed value in the graph on a rejected registration.
+                self.retire(x);
+                panic!("scope has ended");
+            }
+            rec.cells.push(x);
+        }
     }
 
     /// Family `f`, just made, belongs to the scope being built.
@@ -320,30 +422,34 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// the context, a child brand's, `build` makes).
     fn open<R>(&mut self, parent: u32, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
         let sc = &mut self.g.get_mut().sc;
+        if parent != ROOT {
+            let rec = &mut sc.recs[parent as usize];
+            assert!(rec.live, "scope has ended");
+            rec.pins += 1;
+        }
         let index = match sc.free.pop() {
             Some(i) => {
                 let r = &mut sc.recs[i as usize];
                 r.parent = parent;
                 r.live = true;
+                r.retired = false;
                 i
             }
             None => {
-                sc.recs.push(Rec { parent, generation: 0, live: true, children: Vec::new(), cells: Vec::new(), fams: Vec::new(), cleanups: Vec::new() });
+                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), cells: Vec::new(), fams: Vec::new(), cleanups: Vec::new() });
                 sc.recs.len() as u32 - 1
             }
         };
         if parent != ROOT { sc.recs[parent as usize].children.push(index); }
-        let outer = core::mem::replace(&mut sc.building, index);
         let scope = Scope { index, generation: sc.recs[index as usize].generation, stamp: B::stamp(self.root_id()) };
-        let out = build(self);
-        self.g.get_mut().sc.building = outer;
-        (scope, out)
+        (scope, self.in_owner(index, build))
     }
 
     /// Runs `cleanup` when the scope being built ends (at the root: when
     /// the context ends): what the scope started, a task to cancel, a
     /// listener to remove.
     pub fn on_cleanup<'a>(&mut self, cleanup: impl FnOnce(&mut Self) + Holds<M> + Outlives<B> + 'a) {
+        self.assert_building_live();
         let sc = &mut self.g.get_mut().sc;
         let cleanup: Box<dyn FnOnce(&mut Self) + 'a> = Box::new(cleanup);
         // SAFETY: it outlives the brand (`Outlives<B>`), so the graph that
@@ -360,11 +466,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     fn dispose_scope_in(&mut self, scope: Scope<B>) {
         if !self.live(scope) { return; }
-        self.end_scope(scope.index);
         let sc = &mut self.g.get_mut().sc;
         let parent = sc.recs[scope.index as usize].parent;
         if parent != ROOT { sc.recs[parent as usize].children.retain(|&c| c != scope.index); }
-        if sc.flushing == 0 { self.bury(); }
+        self.end_scope(scope.index);
+        if self.g.get_mut().sc.flushing == 0 { self.bury(); }
     }
 
     /// Stops effect `e`: it never runs again, and what it alone read may
@@ -386,7 +492,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// context's end drops it).
     pub(crate) fn cleanup_in_scope(&mut self, f: Cleanup<M, B>) {
         let sc = &mut self.g.get_mut().sc;
-        if sc.building != ROOT { sc.recs[sc.building as usize].cleanups.push(f); }
+        if sc.building != ROOT {
+            let rec = &mut sc.recs[sc.building as usize];
+            if rec.live { rec.cleanups.push(f); } else { f(self); }
+        }
     }
 
     /// The scope being built, for a handle made now: its index and
@@ -398,37 +507,51 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Ends scope `i` and its children (not taken off its parent's list).
     fn end_scope(&mut self, i: u32) {
-        let children = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].children);
-        for &c in children.iter().rev() { self.end_scope(c); }
-        let sc = &mut self.g.get_mut().sc;
-        let rec = &mut sc.recs[i as usize];
+        // A child's cleanup can write an input of the closing parent.
+        // Retire the whole subtree before delivering to surviving readers.
+        let ran = self.end_subtree(i);
+        if ran && self.g.get_mut().depth == 0 && self.g.get_mut().sc.flushing == 0 { self.flush(); }
+    }
+
+    fn end_subtree(&mut self, i: u32) -> bool {
+        let rec = &mut self.g.get_mut().sc.recs[i as usize];
+        if !rec.live { return false; }
+        // Invalidate first: a nested cleanup may dispose an ancestor.
         rec.live = false;
         rec.generation = rec.generation.wrapping_add(1);
-        let cleanups = core::mem::take(&mut rec.cleanups);
-        // The cleanups run as a transaction whose effects are delivered
-        // once the scope's cells are retired: none of its own rules or
-        // effects runs after its cleanups (which free what it allocated).
-        let ran = !cleanups.is_empty();
-        if ran {
-            self.before_write();
-            self.g.get_mut().depth += 1;
-            for c in cleanups.into_iter().rev() { c(self) }
-            self.g.get_mut().depth -= 1;
+        // A cleanup can dispose a sibling and reuse its index. Pop the
+        // live list so a detached sibling is never visited a second time.
+        let mut ran = false;
+        while let Some(c) = self.g.get_mut().sc.recs[i as usize].children.pop() {
+            ran |= self.end_subtree(c);
+        }
+        let cleanups = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].cleanups);
+        // Cleanups run under their own closing owner. They can still use
+        // its values but cannot transfer borrowed captures into the caller.
+        if !cleanups.is_empty() {
+            ran = true;
+            self.in_owner(i, move |cx| cx.without_delivery(move |cx| {
+                for c in cleanups.into_iter().rev() { c(cx); }
+            }));
         }
         let sc = &mut self.g.get_mut().sc;
         let rec = &mut sc.recs[i as usize];
         let (mut cells, mut fams) = (core::mem::take(&mut rec.cells), core::mem::take(&mut rec.fams));
-        for &x in &cells { self.retire(x); }
+        // A self-disposing callback can still have its own handles on
+        // the stack, even after a nested transaction has flushed. Keep
+        // these ids off the free lists until the last such frame exits.
+        let pinned = B::SCOPED && rec.pins != 0;
+        for &x in &cells { self.retire_slot(x, !pinned); }
         for &f in &fams { self.retire_family(f); }
         // The lists' memory stays with the record, for its next scope.
-        cells.clear();
-        fams.clear();
+        if !pinned { cells.clear(); }
+        if !B::SCOPED { fams.clear(); }
         let sc = &mut self.g.get_mut().sc;
         let rec = &mut sc.recs[i as usize];
-        (rec.cells, rec.fams, rec.children) = (cells, fams, children);
-        rec.children.clear();
-        sc.free.push(i);
-        if ran && self.g.get_mut().depth == 0 && self.g.get_mut().sc.flushing == 0 { self.flush(); }
+        (rec.cells, rec.fams) = (cells, fams);
+        rec.retired = true;
+        if rec.pins == 0 { sc.graveyard_scopes.push(i); }
+        ran
     }
 
     /// `retire`, for a cell disposed by other means (a model's slots).
@@ -436,8 +559,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Cuts cell `x` from the graph and marks it dead; its value and rule
     /// go at the next `bury`.
-    fn retire(&mut self, x: Id) {
+    fn retire(&mut self, x: Id) { self.retire_slot(x, true); }
+
+    fn retire_slot(&mut self, x: Id, reusable: bool) {
         let g = self.g.get_mut();
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        g.code_sites.remove(x);
+        #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+        g.automatic.remove(x);
+        #[cfg(feature = "diagnostics")]
+        g.diagnostics.forget(x);
         let (f, s) = (fam_of(x), slot_of(x));
         // An async cell: off the async lists (a held answer of its never
         // commits into the slot's next cell).
@@ -481,13 +612,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             b[DIRTY] |= bit;
             b[CHECK] |= bit;
         }
-        g.sc.graveyard.push((x, present));
+        g.sc.graveyard.push((x, present, reusable));
     }
 
     /// Cuts family `f` (a `family`, a `keyed`, a sum) from the graph; it is
     /// emptied at the next `bury`.
     fn retire_family(&mut self, f: u32) {
         let g = self.g.get_mut();
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        g.code_sites.remove_family(f);
+        #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+        g.automatic.remove_family(f);
+        #[cfg(feature = "diagnostics")]
+        g.diagnostics.forget(id(f, 0));
         let slots = g.fams[f as usize].readers.len() as u32;
         if g.fams[f as usize].kind != Kind::Keyed {
             for s in 0..slots {
@@ -528,6 +665,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.sc.graveyard_fams.push((f, present));
         // Emptied: its proxy's readers run again.
         self.family_changed(f);
+        if B::SCOPED { self.g.get_mut().fams[f as usize].kind = Kind::Retired; }
     }
 
     /// Drops what disposed cells and families held, once no flush runs (no
@@ -535,12 +673,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn bury(&mut self) {
         let g = self.g.get_mut();
         let cells = core::mem::take(&mut g.sc.graveyard);
-        for &(x, present) in &cells {
+        for &(x, present, reusable) in &cells {
             let fam = &mut g.fams[fam_of(x) as usize];
             // SAFETY: the column lives with the graph; the slot is dead.
             unsafe { (*fam.ops).free(slot_of(x), present) };
             // A site family's slots are its row table's to place.
-            if !fam.placed { fam.free.push(slot_of(x)); }
+            if reusable && !fam.placed { fam.free.push(slot_of(x)); }
         }
         let fams = core::mem::take(&mut g.sc.graveyard_fams);
         for (f, present) in &fams {
@@ -553,13 +691,48 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
         g.sc.graveyard = cells;
         g.sc.graveyard.clear();
+
+        // All consumers in the graph are gone. A child can still be
+        // executing after self-disposal, pinning its ancestors as well.
+        // Queue each parent only when its last child and frame have gone.
+        while let Some(i) = g.sc.graveyard_scopes.pop() {
+            let rec = &mut g.sc.recs[i as usize];
+            debug_assert!(rec.retired && rec.pins == 0);
+            for x in rec.cells.drain(..) {
+                let fam = &mut g.fams[fam_of(x) as usize];
+                if !fam.placed { fam.free.push(slot_of(x)); }
+            }
+            // Fresh family handles cannot outlive this scope. Clearing
+            // values alone leaves the family's rule (and its captures)
+            // alive. Drop it before the allocation those captures use.
+            // Keep the index occupied, so no queued id can ever name a
+            // different family. Persistent handles retain their empty family.
+            for f in rec.fams.drain(..) {
+                struct Retired;
+                impl<M: Mode, B: Brand> Ops<M, B> for Retired {
+                    fn vals(&self) -> *const () { core::ptr::null() }
+                }
+                let old = core::mem::replace(&mut g.fams[f as usize], Fam::new(Kind::Retired, Box::new(Retired)));
+                // SAFETY: the unique family has been cleared and no frame
+                // can still be using it. The graph now owns the empty column.
+                unsafe { drop(Box::from_raw(old.ops)); }
+            }
+            free_allocations(&mut rec.allocations);
+            g.sc.free.push(i);
+            if rec.parent != ROOT {
+                let parent = rec.parent;
+                let rec = &mut g.sc.recs[parent as usize];
+                rec.pins -= 1;
+                if rec.retired && rec.pins == 0 { g.sc.graveyard_scopes.push(parent); }
+            }
+        }
     }
 
     /// A flush ended: once the outermost has, what was disposed goes.
     pub(crate) fn flushed(&mut self) {
         let sc = &mut self.g.get_mut().sc;
         sc.flushing -= 1;
-        if sc.flushing == 0 && !(sc.graveyard.is_empty() && sc.graveyard_fams.is_empty()) { self.bury(); }
+        if sc.flushing == 0 && sc.needs_burial() { self.bury(); }
     }
 
     /// The context ends: the root's cleanups run (newest first). Scopes not
@@ -617,12 +790,30 @@ impl<B: Brand> Dispose<B> for Child<B> {
 }
 
 /// What a scope can be made under ([`Cx::scope_in`]): a scope, or a child.
-pub trait Parent<B: Brand>: Copy {
-    #[doc(hidden)]
-    fn scope(self) -> Scope<B>;
+///
+/// ```compile_fail
+/// use craft_planes::Parent;
+/// craft_planes::fresh(|cx| {
+///     let (child, ()) = cx.scope(|_| {});
+///     let parent_brand = Parent::scope(child);
+///     let _ = cx.enter(parent_brand, |cx| cx.alloc(42));
+/// });
+/// ```
+pub trait Parent<B: Brand>: Copy + sealed::Parent<B> {}
+impl<B: Brand> Parent<B> for Scope<B> {}
+impl<B: Brand> Parent<B> for Child<B> {}
+
+// Even generic callers of the sealed supertrait must not be able to
+// recover a child's Scope with its parent's (longer) lifetime.
+mod sealed {
+    use super::{Brand, Child, Scope};
+    pub struct ParentId<B: Brand>(pub(super) Scope<B>);
+    pub trait Parent<B: Brand> {
+        fn parent_id(self) -> ParentId<B>;
+    }
+    impl<B: Brand> Parent<B> for Scope<B> { fn parent_id(self) -> ParentId<B> { ParentId(self) } }
+    impl<B: Brand> Parent<B> for Child<B> { fn parent_id(self) -> ParentId<B> { ParentId(self.0) } }
 }
-impl<B: Brand> Parent<B> for Scope<B> { fn scope(self) -> Scope<B> { self } }
-impl<B: Brand> Parent<B> for Child<B> { fn scope(self) -> Scope<B> { self.0 } }
 
 impl<B: Brand> Dispose<B> for Scope<B> {
     fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_scope_in(self) }
@@ -637,3 +828,54 @@ impl<B: Brand> Dispose<B> for Effect<B> {
 pub struct Effect<B: Brand = Dynamic> { pub(crate) id: Id, pub(crate) made: u64, pub(crate) scope: u32, pub(crate) generation: u32, pub(crate) stamp: B::Stamp }
 impl<B: Brand> Clone for Effect<B> { fn clone(&self) -> Self { *self } }
 impl<B: Brand> Copy for Effect<B> {}
+
+impl<B: Persistent> Cx<Local, B> {
+    /// A child with a replayable builder. Keep durable state in the parent.
+    /// Native debug hot patches unwind changed scopes child-first and
+    /// replay the outermost changed builder at flush. One-shot `scope`
+    /// remains appropriate for work that must never be replayed.
+    pub fn live_scope(&mut self, build: impl Fn(&mut Self) + Outlives<B>) -> Scope<B> {
+        self.replayable(build)
+    }
+}
+
+impl<'r, 's, 'p> Cx<Local, Fresh<'r, 's, 'p>> {
+    /// A replayable child, with a new borrow lifetime on each build. A
+    /// borrowed child handle cannot escape its particular generation.
+    pub fn live_scope(&mut self, build: impl for<'c> Fn(&mut Cx<Local, Fresh<'r, 'c, 's>>) + 's) -> Child<Fresh<'r, 's, 'p>> {
+        Child(self.replayable(move |cx| build(cx.child())))
+    }
+}
+
+impl<B: Brand> Cx<Local, B> {
+    // The public entry points check that build lives as long as the
+    // enclosing scope. As in effect_in, only the graph owns this closure.
+    fn replayable(&mut self, build: impl Fn(&mut Self)) -> Scope<B> {
+        let parent = self.g.get_mut().sc.building;
+        #[cfg(not(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))))]
+        return self.open(parent, build).0;
+        #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+        self.open(parent, |cx| {
+            let owner = cx.this().unwrap();
+            let site = hot::Boundary::default();
+            let probe = site.clone();
+            let active = core::cell::Cell::new(None);
+            let rebuild = alloc::rc::Rc::new(move |cx: &mut Self| {
+                if let Some(previous) = active.take() { cx.dispose(previous); }
+                let next = cx.open(owner.index, |cx| site.build(|| build(cx))).0;
+                active.set(Some(next));
+            });
+            // Subscribe before building any descendants so the flush's
+            // creation order retires them before stale rebuilds can run.
+            let refresh = rebuild.clone();
+            let mut seen = probe.key();
+            cx.effect_in(move |_| probe.key(), move |cx, version| {
+                if version != seen {
+                    seen = version;
+                    cx.enter(owner, |cx| refresh(cx));
+                }
+            });
+            rebuild(cx);
+        }).0
+    }
+}

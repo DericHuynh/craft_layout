@@ -1,9 +1,65 @@
-# craft_planes: craft_reactive's model on families, planes and columns
+# craft_planes
 
-A prototype (2026-12-06) of the "pure" representation discussed for
-craft_reactive: no node per cell. Same semantics as craft_reactive (lazy
-pull through clean/check/dirty, equality cutoff, dynamic dependencies,
-effects delivered at a transaction's end or `flush`), checked against it.
+Craft’s reactive engine stores families of typed values in columns and
+tracks changes in bit planes. Reads pull derived values on demand. Effects
+run at the end of a transaction or during `flush`. The engine tracks
+dynamic dependencies and stops propagation when the result is unchanged.
+
+For small native edits on Linux, use `hot::Watcher` and `cx.rule(&TOTAL)`
+to replace pure scalar computations without recompiling the host. The
+[rule example](../../ui/HOT_RELOAD.md#small-rule-edits-on-linux) shows
+the trust requirements and how to run the gallery.
+
+For broader native edits, enable `hot-reload`, call `craft_planes::hot::watch_sources!();`
+before creating graphs in the binary, and run it with
+`dx serve --hot-patch`. The [hot reload guide](../../ui/HOT_RELOAD.md)
+covers automatic invalidation, `cx.live_scope` and compatible edits.
+
+## Why did this effect run?
+
+For a direct read set, use `cx.dependencies(cell)` or `cx.trace(|cx| ...)`.
+Enable the `diagnostics` Cargo feature to follow transitive subscriptions,
+name cells, and see where a notification stopped. It works with `no_std` and
+`alloc`. Default builds omit the metadata, caller tracking and change clock.
+
+```rust
+craft_planes::root(|cx| {
+    let items = cx.input(4_u32);
+    cx.label(items, "cart items");
+    let visible = cx.derive(move |cx| cx[items] > 0);
+    cx.label(visible, "show cart");
+    let badge = cx.effect(move |cx| cx[visible], |_, _| {});
+    cx.label(badge, "cart badge");
+    cx.flush();
+
+    let before = cx.checkpoint();
+    cx.set(items, 6);
+    cx.flush();
+    let report = cx.explain_since(badge, before);
+    println!("{report}");
+    let path = report.path_to(cx.cell_id(items)).unwrap();
+    assert_eq!(path, [cx.cell_id(badge), cx.cell_id(visible), cx.cell_id(items)]);
+    assert_eq!(report.nodes[&path[2]].changed, Some(true));
+    assert_eq!(report.nodes[&path[1]].changed, Some(false));
+});
+```
+
+The count changed, while the cart stayed visible. Equality at `visible`
+prevented a second badge delivery. Inspect before `flush` to see pending
+work. A `Dirty` rule needs to run. A `Check` rule may stay clean if a
+dependency compares equal. For topology alone, use `cx.explain(badge)`.
+Neither inspection runs rules or subscribes its caller. A lazy rule has
+no recorded reads before its first run.
+
+Each report owns a snapshot of the latest direct cell reads, with one node
+per reachable cell. A branch change drops earlier edges. Checkpoints track
+notifications including first computed values and mutable access. They do
+not retain old values or an event log. Internal slots can lack metadata,
+shown by `changed == None`. Collection-wide notifications can invalidate
+a fold without a separate read edge per row. Model fields get nested names
+such as `Account.profile.quota`. Reports print labels and source locations
+and omit application values. Coordinates are local to one graph and may
+be reused after disposal.
 
 ## The representation
 
@@ -59,10 +115,10 @@ effects delivered at a transaction's end or `flush`), checked against it.
   `BTreeMap` by (sort key, key). A cell the stages read folds everything
   again. Monomorphized: `sum` 4.7% fewer instructions than the sum it
   replaced, a mapped sum the same; every other workload unchanged.
-  Checked by `tests/chains.rs` (ported from craft_reactive's), the model
+  Checked by `tests/chains.rs`, the model
   test (a filtered count and a sorted `first`, both reading a cell) and
   the differential test (count, max, a sorted window, `any`, `last`
-  against craft_reactive's). `unordered()` is a bag: its `collect` a
+  against a fresh evaluation). `unordered()` is a bag: its `collect` a
   `Vec`. `sort_by(compare)` orders by a comparator (its keys compare
   through the sink's own comparator: one `Ordered` type for every sort);
   `fold`, `reduce` and `product` keep a segment tree over the entries'
@@ -188,8 +244,7 @@ let user = cx.derive(move |cx| {
 
 ### Models (`src/model.rs`)
 
-`#[derive(Model)]` (craft_macros, the same derive as craft_reactive's: it
-names `craft_planes` for this package) makes a struct's fields cells of
+`#[derive(Model)]` from `craft_macros` makes a struct's fields cells of
 their own. A model is its value (an input: `cx[app]` reads the whole) and
 a slot per field in its type's family (no values: readers and marks), in
 pre-order, a nested model's fields after its own slot. A field's read
@@ -249,39 +304,42 @@ comparison of read semantics, allocation counts and timings.
   cancelled with it.
 - `cx.optimistic(source)`: the newest write of an overlay (each by its
   action), else `source`; an action's end takes off its own writes only.
-  `set_optimistic` outside an action panics: nothing would end the write
-  (craft_reactive undoes it when its transaction ends, so no effect ever
-  sees it).
+  `set_optimistic` outside an action panics: nothing would end the write.
 
 ## Scopes and disposal
 
-`cx.scope(|cx| …)` runs a build; every cell, effect, watcher, family and
-collection made in it belongs to the scope, and so do scopes made in it.
-`cx.scope_in(parent, …)` makes a child later (an effect showing a branch;
-`cx.this()` is the scope being built), `cx.on_cleanup(f)` runs `f` when the
-scope ends (at the root: when the context ends), and `cx.dispose(scope)`
-ends it: children first, then cleanups (newest first), then its cells.
+`cx.scope(|cx| …)` owns the cells, effects, watchers, collections and child
+scopes created during the build. Use `cx.scope_in(parent, …)` to add a
+child later. `cx.this()` identifies the current owner. Disposing a scope
+ends its children first, then runs cleanup callbacks in reverse registration
+order. At the root, cleanups run when the context ends.
 
-- A disposed cell is cut from its sources, its marks cleared, and marked
-  dead; its value and rule are dropped, and its slot goes on its family's
-  free list: the next cell of the family (one type, one closure type)
-  takes it. Churn reuses slots: 10,000 scopes made and disposed in turn
-  leave a handful of slots (`tests/scopes.rs`).
-- Nothing is dropped while a flush runs: an effect's apply may dispose its
-  own scope and go on; its closures go when the flush ends.
-- A family, a collection or a sum is emptied whole; it works on, empty.
-- Handles are plain ids and may outlive their cell: reading a disposed
-  derived cell panics; once its slot is reused, the handle reads the new
-  cell, of the same type (a bug in the program, never undefined
-  behaviour). An input keeps its value until its slot is reused.
-- Cost to code that never disposes: a dead cell is marked dirty and check
-  at once (never so otherwise), so a read's test for fresh is unchanged and
-  writes skip dead slots as they skip dirty ones; the dead test sits in
-  the slow path (+1 to 2% instructions, the clock within noise).
-- Checks: effects stopped and cleanups ordered, show/hide from an effect, an
-  effect disposing its own scope, churn (slots and values), and random scope
-  trees (made nested or later under a scope, disposed at random) against
-  each live cell's formula computed directly (20,000 seeds).
+- Under `fresh`, an effect or watcher that installs more work during delivery
+  does so in its original scope. A delayed task resumes in its owner even if
+  a different scope calls `poll_ready`. Disposal cancels pending tasks,
+  subscriptions and actions. Capture a cancellation token if a worker
+  outside the graph needs to stop too.
+- A callback can dispose its own scope. Registration into the retired scope
+  is rejected. The callback can finish using its existing borrows. The graph
+  drops the closures, inputs and private family rules before releasing their
+  `cx.alloc` storage. An active child also keeps its parent's storage alive.
+- A `Child` can be disposed or used with `scope_in`. Only an appropriately
+  branded `Scope` can be entered. `Parent` is sealed to preserve that
+  distinction.
+- Persistent contexts retain the existing slot reuse semantics. A disposed
+  derived cell panics on read. An input retains its value until reuse. Once
+  reused, an old handle can identify a new value of the same type. Discard
+  handles with their owners. A persistent collection or family is emptied
+  on disposal.
+- Ordinary writes are immediately visible. If a transaction unwinds, the
+  next flush delivers outstanding changes. A successful staged transaction
+  publishes the queued writes together. Cancellation or an error discards
+  the queue, even when another reference to the mutation survives.
+
+See [owner delivery](tests/owner_delivery.rs), [scope teardown](tests/fresh_lifecycle.rs),
+[input lifetimes](tests/input_lifecycle.rs) and [async cases](tests/async_work.rs)
+for executable examples. [Scope tests](tests/scopes.rs) exercise slot reuse,
+child disposal and randomized updates against a direct model.
 
 ## Threads and Dioxus
 
@@ -332,8 +390,8 @@ ends it: children first, then cleanups (newest first), then its cells.
   watcher) has a creation number; a flush round gathers the pending ones
   and delivers them in that order (one family needs no sort; several, a
   stable sort merging their runs). Effects an apply makes pending go to
-  the next round. The differential test compares the delivery order with
-  craft_reactive's, with effects of two closure types made interleaved.
+  the next round. The differential test compares delivery with
+  registration order for two interleaved effect types.
 - **`on_change(h, f)`.** An output that calls `f` when cell `h`'s value
   changes, by the cell's own equality cutoff, without cloning it.
 - **Dioxus (`dioxus` feature).** `Store` (an owned `Cx` behind `Rc`),
@@ -430,13 +488,16 @@ rule took 14.0 ns per cell on 16 threads before, 5.8 now.
 
 ## Against Dioxus' signals
 
+These tables record historical measurements. Current examples compare
+Dioxus with `craft_planes`. The retired engine column is archival.
+
 `examples/dioxus_compare.rs` and `examples/dioxus_memory.rs` (`--features
 dioxus`): dioxus-signals 0.7.10 in a `VirtualDom`'s app scope, run as an
 app runs them: a write, then the scheduler's queued tasks
 (`process_events`: memos recompute, effects run), then the reads. Effects
 are made as `use_effect` makes them (a reactive context and a task).
 
-| ns per op | dioxus | craft_reactive | craft_planes | |
+| ns per op | dioxus | retired engine | craft_planes | |
 |---|---:|---:|---:|---:|
 | scalar write + read through one memo | 415.4 | 21.7 | 20.3 | 20x |
 | the same, scheduler run once per 1,000 writes | 319.8 | 22.0 | 20.3 | 16x |
@@ -448,7 +509,7 @@ are made as `use_effect` makes them (a reactive context and a task).
 | same value written + read through one memo | 383.0 | 21.4 | 18.2 | 21x |
 | making a signal and a memo over it (/pair) | 1231.5 | 69.5 | 24.5 | 50x |
 
-| live heap per thing | dioxus | craft_reactive | craft_planes | |
+| live heap per thing | dioxus | retired engine | craft_planes | |
 |---|---:|---:|---:|---:|
 | signal / input u64 | 144.0 B, 2 allocations | 54.1 B, 0 | 34.0 B, 0 | 4.2x |
 | memo over one signal (with it, read) | 1217.9 B, 20 | 179.5 B, 0 | 115.9 B, 0 | 10.5x |
@@ -457,7 +518,7 @@ are made as `use_effect` makes them (a reactive context and a task).
 
 Churn (`examples/dioxus_churn.rs`), ns per row, best of five:
 
-| | dioxus | craft_reactive | craft_planes | |
+| | dioxus | retired engine | craft_planes | |
 |---|---:|---:|---:|---:|
 | mount + run + unmount: a signal, a memo, an effect | 3,610 to 3,920 | 886 to 896 | 153 to 157 | 23 to 25x |
 | dependency switch (memo + effect): write, run, read | 1,850 to 1,880 | 500 to 547 | 99 to 112 | 17 to 19x |
@@ -495,7 +556,7 @@ How they differ:
 ## Writing the value a cell already has
 
 `cx[h] = v` hands out `&mut T` before the value is written: every write
-through it is a change, as in craft_reactive (readers that recompute to
+through it is a change (readers that recompute to
 the same result stop it there, and effects compare their results, so a
 same-value write reruns direct readers only). `cx.set(h, v)` (inputs and
 state cells, `T: PartialEq`) compares first: an equal value marks nothing.
@@ -509,10 +570,12 @@ remains the comparing write.
 
 ## Checks
 
-- `tests/differential.rs`: random graphs (inputs, derived cells with
-  dynamic dependencies, effects, a collection with a mapped sum and key
-  reads, a family) and random writes, on both engines: every value and
-  every effect's deliveries equal. 100,000 seeds (`SEEDS=`). Under Miri, the two aliasing errors it found are fixed (raw chunk and column pointers); a clean full Miri run is not confirmed yet (slow: it interprets both engines).
+- `tests/differential.rs` evaluates random programs from scratch at every
+  flush and compares values and effect deliveries, including their order,
+  with the running engine. The default is 3,000 seeds. Override with
+  `SEEDS=100000` for a longer run.
+- [Proofs and regression checks](../README.md) explain the Verus entry
+  points, executable kernels, independent models and trust boundaries.
 - `tests/threads.rs`: a `Cx<Shared>` with rules and an effect moves to
   another thread and keeps working; a handle of another context panics
   (release builds too); a named brand's handles are 8 bytes and a second
@@ -550,11 +613,11 @@ remains the comparing write.
   frames; slots left computing are dirty again, a value they had leaked.)
 - `tests/memory.rs`, `examples/compare.rs`: the numbers below.
 
-## Results (x86-64, release)
+## Historical results (x86-64, release)
 
 Memory, live heap bytes per thing:
 
-| | craft_reactive | craft_planes | |
+| | retired engine | craft_planes | |
 |---|---:|---:|---:|
 | input u64 | 54.1 | 34.0 | 1.6x |
 | derive over one input (with it) | 179.5 | 115.9 | 1.5x |
@@ -569,9 +632,9 @@ Memory, live heap bytes per thing:
 (Handles of the default brand are 16 bytes: a rule capturing one is 8
 bytes larger than with a named brand.)
 
-Speed, ns per op (best of five), craft_reactive's bench workloads:
+Speed, ns per op (best of five), original engine workloads:
 
-| | craft_reactive | craft_planes | |
+| | retired engine | craft_planes | |
 |---|---:|---:|---:|
 | shared cell read by 10,000 chain entries (/entry) | 27.0 | 3.3 | 8.2x |
 | shared cell read by 10,000 family members (/member) | 60.0 | 50.0 | 1.2x |
@@ -629,12 +692,9 @@ warmups per process. Timing ends at CPU scene generation and app settling.
 | Scroll six rows | 0.484 | 0.497 | 0.741 | 1.370 |
 | Toggle read state | 0.138 | 0.155 | 0.651 | 0.933 |
 
-## Parity with craft_reactive
+## Features and coverage
 
-Goal (2026-12-07): every feature of craft_reactive, at no cost to the
-paths that have them now.
-
-| craft_reactive | here |
+| Feature | Implementation and checks |
 |---|---|
 | `input`, `derive`, `effect`, `transaction`, `flush`, `set`, `untracked` | yes |
 | `keyed`, `insert`, `remove`, `get`, `get_mut`, `iter`, `len`, `keys` | yes (`len`, `keys`: whole reads, as `iter`) |
@@ -653,7 +713,7 @@ paths that have them now.
 | scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write), and Solid 2.0's `affects` (what is pending is declared; `reload` is always quiet) | yes (`src/actions.rs`, `tests/actions.rs`) |
-| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported; differences below) |
+| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` | yes (`tests/transitions.rs`, differences below) |
 | `bindings`, `bindings_around`, `bind`, `bind_boxed`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): bindings deliver once per flush, after the effects have settled (a binding about to deliver while effects are pending goes back to pending: in its own `apply`, nothing on the effects' path) |
 | `trace`, `dependencies`, `__audit` (the `audit` feature), `__census` | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `ROUND_LIMIT`, `take_diagnostics` | here a flush past its round limit (`DEFAULT_ROUND_LIMIT`, `cx.set_round_limit(n)` for effects that chain many rounds, an animation's) is a bug: it panics in every build, the graph left sound (as Solid's loops throw); nothing is left to report, so no diagnostics |
@@ -666,30 +726,10 @@ keeps the closures from being inlined into `run` (3 to 5% on every
 workload), so other builds do not have it. It reports and changes
 nothing.)
 
-Also: `Keyed::entry(key)` (`Entry`, an entry as a place: `get`,
-`get_mut`, `None` while the key is absent). Left out as duplicates or
-meaningless here: `field_of` (a second way to make a model: `cx.model`), `dispose_scope` (`dispose` takes a
-scope), `Cx::end` (dropping the context), `poll_delivered` (`poll_ready`),
-`__node_count`, `__slot_readers`, `__subsets` (craft_reactive's node
-counts; `__census` counts cells).
-
-Checked against craft_reactive's public API (every `pub fn`, type, trait
-and const in its `src/`, by name): what has no namesake here is named
-otherwise (`Child`/`Scoped`/`HandlerId`: `Scope`, `Handler`; the chain's
-stage and order types `Filter`, `FilterMap`, `Inspect`, `SortBy`,
-`SortWith`, `SortedBy`, `Take`, `Positioned`, `Unordered`, `Rank`,
-`KeyRank`, `CmpRank`, …: `FilterS`, `MapS`, `Ordered`, `KeyFn`, `CmpFn`,
-`Bag`, `Window`; `Place`, `PlaceMut`, `Read`, `Write`: `Index` and
-`IndexMut`; `Input::field`, `FieldOf`, `FieldAt`, `Part`, `Marker`: `model`'s
-`Field`, `Lend`), or is its own machinery with no user-facing feature of
-its own (`Aspects`, `ALL`: aspect bitsets, here a slot per field; the
-pipeline layer `Pipeline`, `Sink`, `View`, `Listener`, `Ties`, `BySlot`,
-`Threads`, `__chunked`; `Build`, `Collects`, `Summable`, `Multipliable`:
-bounds), or comes from its doc examples (`Editor`, `Pair`, `Settings`).
-
-Here and not there: `settle` on threads, `SharedCx`, `Writer`, brands,
-`map` over a collection, `on_change`, `track`, `depend_on`, the Dioxus
-bridge.
+`Keyed::entry(key)` exposes a place for one entry. `get` and `get_mut`
+return `None` while the key is absent. Use `cx.model` for field-level
+subscriptions, `cx.poll_ready()` to drive tasks and `cx.__census()` for
+diagnostic cell counts.
 
 ### Holds (transitions)
 
@@ -713,7 +753,7 @@ answers (it has no last value of its own; as Solid's memos first read
 in a transition), and an async cell with no answer yet is a boundary's
 fallback.
 
-Differences from Solid, by design (as craft_reactive's):
+Differences from Solid by design
 - Writes show within their tick (no microtask batching): a read right
   after a write returns it.
 - An input is never held: read outside rules, it is its latest write.

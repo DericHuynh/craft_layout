@@ -161,6 +161,10 @@ pub(crate) struct Flat {
     /// walk. (Each node's corner and size as the last walk placed it, from
     /// its parent's corner, are the rectangles' record's: `Rects::placed`.)
     steady: Vec<bool>,
+    /// Axes on which a descendant has had a half-device-pixel edge.
+    /// A sticky bit can only cause an extra visit. Unsnapped trees keep
+    /// this empty, and changing scale rebuilds the tree.
+    ties: Vec<u8>,
     /// The children of long stacks in runs (`craft_planes::runs`): a
     /// child's corner (`Rects::placed`) and published rectangle add its run's
     /// shift, so a stretch of siblings moves at once.
@@ -192,6 +196,28 @@ const NO_KEY: u64 = u64::MAX;
 /// Stacks with this many children from on keep them in runs.
 const RUNS_FROM: usize = 32;
 
+/// An offset in logical layout units that preserves the physical pixel
+/// grid. Length and scale are both fixed point, so the product, rather
+/// than the length divided by scale, must be a whole physical pixel.
+/// Even without snapping, an odd layout-unit offset can change the
+/// parity of a child's half-to-even centered position.
+#[inline]
+fn grid_preserving(offset: Len, scale: Option<Len>, ties: u8, axis: usize) -> bool {
+    const PIXEL: i128 = craft_flat::PX as i128 * craft_flat::declare::Factor::PER_ONE as i128;
+    // snap_edge rounds ties away from zero. Crossing the origin at
+    // a tie can move an edge an extra pixel, even on an integral shift.
+    offset == 0 || (ties & (1 << axis) == 0 && offset & 1 == 0
+        && scale.is_none_or(|s| (offset as i128 * s as i128) % PIXEL == 0))
+}
+
+/// The low 32 bits of a Q16 length times a Q16 scale are its fractional
+/// device pixel, including for negative lengths.
+#[inline]
+fn tied_axes(edges: [Len; 4], scale: Len) -> u8 {
+    let half = |e: Len| (e as u32).wrapping_mul(scale as u32) == 1 << 31;
+    u8::from(half(edges[0]) || half(edges[1])) | (u8::from(half(edges[2]) || half(edges[3])) << 1)
+}
+
 impl Flat {
     /// A tree built from the scene, down from `root`.
     pub(crate) fn build(view: &impl View, root: El, rects: Rc<crate::Rects>, space: alloc::sync::Arc<craft_space::Space>) -> Flat {
@@ -206,7 +232,7 @@ impl Flat {
         debug_assert_eq!(root, crate::ROOT, "the root in slot 0");
         tree.share_links(space);
         rects.unplace_all();
-        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, visited: 0, edits: Edits::default(), free: alloc::collections::BTreeSet::new(), transformed: alloc::collections::BTreeSet::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), lost: Vec::new(), open_left: Vec::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, visited: 0, edits: Edits::default(), free: alloc::collections::BTreeSet::new(), transformed: alloc::collections::BTreeSet::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), lost: Vec::new(), open_left: Vec::new(), steady: Vec::new(), ties: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -370,6 +396,7 @@ impl Flat {
         // is built again, so that it is the inputs' (each one warned of).
         if !self.uncarried.is_empty() { return false; }
         self.edits = Edits::default();
+        if touched.is_empty() && relinked.is_empty() && moved.is_empty() { return true; }
         self.run = self.run.wrapping_add(1).max(1);
         for el in moved {
             let i = el.0 as usize;
@@ -668,7 +695,7 @@ impl Flat {
     /// else those below the parents of what the solve laid out or changed
     /// (`Tree::reached`: elsewhere every place stands).
     /// Publishes them to the rectangles (`Rects::put`): how many changed.
-    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, shifts: bool) -> usize {
+    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, stable_links: bool, shifts: bool) -> usize {
         let mut published = 0;
         let mut visited = 0;
         let rects = self.rects.clone();
@@ -692,8 +719,12 @@ impl Flat {
         // reached.
         // (Nothing laid out and nothing changed: nothing moved. A solve of
         // the whole tree reports every slot changed.)
-        if !all && reached.is_empty() && changed.is_empty() { return 0; }
-        let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!all).then(|| {
+        if !all && reached.is_empty() && changed.is_empty() { self.visited = 0; return 0; }
+        // Once the walk starts at the root, no other start can survive
+        // pruning. Avoid sorting a candidate for every reached descendant
+        // during continuous resizing. Only `changed` is sorted.
+        let at_root = all || changed.first() == Some(&0) || reached.contains(&0);
+        let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!at_root).then(|| {
             let mut tops: Vec<usize> = Vec::with_capacity(changed.len() + reached.len());
             // A slot whose size changed moves its siblings: its parent's
             // subtree. One laid out at the same size places its own
@@ -703,12 +734,15 @@ impl Flat {
             let by_more = |p: FlatNode| matches!(self.tree.decl(p), Decl::Grid(_) | Decl::Stack(Stack { wrap: Some(_), .. }));
             for &slot in &changed {
                 let Some(n) = self.tree.node_at(slot as usize) else { continue };
-                tops.push(self.tree.parent(n).unwrap_or(n).slot());
+                let top = self.tree.parent(n).unwrap_or(n);
+                if top.slot() == 0 { return None; }
+                tops.push(top.slot());
             }
             for &slot in reached {
                 if changed.binary_search(&slot).is_ok() { continue; }
                 let Some(n) = self.tree.node_at(slot as usize) else { continue };
                 let top = match self.tree.parent(n) { Some(p) if by_more(p) => p, _ => n };
+                if top.slot() == 0 { return None; }
                 tops.push(top.slot());
             }
             tops.sort_unstable();
@@ -732,9 +766,11 @@ impl Flat {
             Some(starts)
         }).flatten();
         let slots = self.tree.slots();
+        if scale.is_some() && self.ties.len() < slots { self.ties.resize(slots, 0); }
         // The nodes a walk enters: what was laid out or resized, and the
         // ancestors of those.
         let whole = starts.is_none();
+        let shifts = shifts && !whole;
         // Per parent, the farthest corner a child left (`lost`): only past
         // every place a child left do the siblings after a child move as it
         // does.
@@ -787,21 +823,23 @@ impl Flat {
             if let Some(l) = self.open_left.get_mut(m) { *l = 0; }
         }
         self.marked.clear();
-        if self.open.len() < slots { self.open.resize(slots, false); }
-        if self.open_left.len() < slots { self.open_left.resize(slots, 0); }
-        if self.steady.len() < slots { self.steady.resize(slots, false); }
-        if !whole {
+        let prune = !whole || stable_links;
+        if prune {
+            if self.open.len() < slots { self.open.resize(slots, false); }
+            if shifts {
+                if self.open_left.len() < slots { self.open_left.resize(slots, 0); }
+                if self.steady.len() < slots { self.steady.resize(slots, false); }
+            }
             for &slot in changed.iter().chain(reached) {
                 let mut at = self.tree.node_at(slot as usize);
                 while let Some(n) = at {
                     let s = n.slot();
-                    if s >= self.open.len() { self.open.resize(s + 1, false); self.open_left.resize(s + 1, 0); }
                     if self.open[s] { break; }
                     self.open[s] = true;
                     self.marked.push(s as u32);
                     at = self.tree.parent(n);
                     // Its parent waits on one more open child.
-                    if let Some(p) = at { self.open_left[p.slot()] += 1; }
+                    if shifts && let Some(p) = at { self.open_left[p.slot()] += 1; }
                 }
             }
         }
@@ -836,6 +874,20 @@ impl Flat {
                 let s = node.slot();
                 let parent_node = tree.parent(node);
                 let parent = parent_node.map(|p| p.slot());
+                if let Some(scale) = scale {
+                    // Include retained descendants when a subtree changes
+                    // parent. Each ancestor acquires each bit at most once.
+                    let axes = tied_axes(r, scale) | self.ties[s];
+                    if axes != 0 {
+                        let mut at = parent_node;
+                        while let Some(p) = at {
+                            let seen = &mut self.ties[p.slot()];
+                            if *seen & axes == axes { break; }
+                            *seen |= axes;
+                            at = tree.parent(p);
+                        }
+                    }
+                }
                 // Its parent is the nearest ancestor walked (preorder).
                 if let Some(p) = parent { while above.last().is_some_and(|&(a, _)| a as usize != p) { above.pop(); } } else { above.clear(); }
                 let (pn, pw, ps) = match above.last() { Some(&(_, [n, w, s])) if parent.is_some() => (n, w, s), _ => ([0, 0], [0, 0], [0, 0]) };
@@ -848,11 +900,17 @@ impl Flat {
                 let before = if known { [pw[0] + corner[0], pw[1] + corner[1]] } else { here };
                 let local = [here[0] - pn[0], here[1] - pn[1]];
                 let size = [r[1] - r[0], r[3] - r[2]];
-                let is_open = !whole && open.get(s).copied().unwrap_or(true);
-                if let (Some(p), Some(pnode)) = (parent, parent_node) && !whole {
+                let is_open = prune && open[s];
+                // A resize can start at the root even when most branches
+                // have no dependency on the changed dimensions. Keep the
+                // existing run handling on walks starting below the root.
+                if whole && prune && !is_open && here == before && local == corner && was.is_some_and(|w| w.size == size) {
+                    return WalkStep::Skip;
+                }
+                if shifts && let (Some(p), Some(pnode)) = (parent, parent_node) {
                     if is_open {
                         open_left[p] = open_left[p].saturating_sub(1);
-                    } else if shifts && known && open_left[p] == 0 && steady[p] {
+                    } else if known && open_left[p] == 0 && steady[p] {
                         // Its size stands and no sibling after it changed:
                         // in a stack whose children move together, it and
                         // every later sibling moved as it did, from their
@@ -860,7 +918,9 @@ impl Flat {
                         // they move at once.
                         let d = [local[0] - corner[0], local[1] - corner[1]];
                         let parent_moved = [pn[0] - pw[0], pn[1] - pw[1]];
-                        let whole_px = scale.is_none_or(|px| px > 0 && d[0] % px == 0 && d[1] % px == 0 && parent_moved[0] % px == 0 && parent_moved[1] % px == 0);
+                        let ties = self.ties.get(p).copied().unwrap_or(0);
+                        let whole_px = (0..2).all(|a| grid_preserving(d[a], scale, ties, a)
+                            && grid_preserving(parent_moved[a], scale, ties, a));
                         // Past every place a child left: the siblings
                         // after it moved as it did.
                         let past_lost = |axis: usize| lost_at.get(&p).is_none_or(|m| corner[axis] > m[axis]);
@@ -871,7 +931,7 @@ impl Flat {
                             let c = closing.get(&p)?.as_ref()?;
                             c.iter().filter(|(at, _, _)| at[axis] >= corner[axis]).map(|&(_, room, f)| {
                                 let by = room[axis] + gap;
-                                scale.is_none_or(|px| px > 0 && by % px == 0).then_some((f, by))
+                                grid_preserving(by, scale, ties, axis).then_some((f, by))
                             }).collect()
                         };
                         if whole_px && let Decl::Stack(stack) = tree.decl(pnode) && d[1 - stack.axis] == 0 && tree.shown_count(pnode) >= RUNS_FROM && tree.shifts_together(pnode)
@@ -921,7 +981,12 @@ impl Flat {
                 rects.place(s as u32, crate::rects::Placed { corner: [local[0] - by[0], local[1] - by[1]], size });
                 // Whether its size across its own stack stands (its
                 // children's cross places do then).
-                steady[s] = was.is_some_and(|w| match tree.decl(node) { Decl::Stack(stack) => w.size[1 - stack.axis] == size[1 - stack.axis], _ => false });
+                if shifts {
+                    steady[s] = was.is_some_and(|w| w.size == size || match tree.decl(node) {
+                        Decl::Stack(stack) => w.size[1 - stack.axis] == size[1 - stack.axis],
+                        _ => false,
+                    });
+                }
                 let r = r.map(snap);
                 above.push((s as u32, [here, before, [r[0], r[2]]]));
                 {
@@ -933,9 +998,10 @@ impl Flat {
                 }
                 // Below a node only moved, by whole device pixels, nothing
                 // moved from it: its children keep their rectangles.
+                if !prune || is_open || !was.is_some_and(|w| w.size == size) { return WalkStep::Enter; }
                 let moved = [here[0] - before[0], here[1] - before[1]];
-                let whole_px = scale.is_none_or(|px| px > 0 && moved[0] % px == 0 && moved[1] % px == 0);
-                if whole || !known || !whole_px || is_open { WalkStep::Enter } else { WalkStep::Skip }
+                let ties = self.ties.get(s).copied().unwrap_or(0);
+                if (0..2).all(|a| grid_preserving(moved[a], scale, ties, a)) { WalkStep::Skip } else { WalkStep::Enter }
             };
             if whole { tree.walk_steps(&mut visit) } else { tree.walk_from_steps(n, origin, &mut visit) }
         }

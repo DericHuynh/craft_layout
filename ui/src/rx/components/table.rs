@@ -342,6 +342,7 @@ pub struct Table<'b, K: 'static, V: 'static> {
     escape: Option<Escape>,
     rtl: Option<bool>,
     typeahead: bool,
+    query: Option<Binding<'b, String>>,
     search_text: Option<CellText<'b, K, V>>,
     row_label: Option<CellText<'b, K, V>>,
     tree: Option<TableTree<'b, K>>,
@@ -357,6 +358,13 @@ pub struct Table<'b, K: 'static, V: 'static> {
     press_up: bool,
     touch_selection: bool,
     style: StyleRefinement,
+}
+
+impl<'b, K: 'static, V: 'static> crate::rx::DragPreview<'b> for Table<'b, K, V> {
+    type Item = K;
+    fn preview_slot(&mut self) -> &mut Option<crate::rx::drag::PreviewContent<'b, K>> {
+        self.dnd.get_or_insert_with(Default::default).preview_slot()
+    }
 }
 
 impl<K: 'static, V: 'static> Styled for Table<'_, K, V> {
@@ -378,7 +386,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
             caps: Default::default(),
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, bodies: Vec::new(), footer: None, columns: Vec::new(), layout: None, width_change: None, selected: None, sort: None,
             on_activate: None, row_href: None, on_row_click: None, checks: false, selection: SelectionBinding::new(Mode::Single), disabled: None,
-            focus_mode: FocusMode::Row, escape: None, rtl: None, typeahead: true, search_text: None, row_label: None, tree: None, page: None, mac: None,
+            focus_mode: FocusMode::Row, escape: None, rtl: None, typeahead: true, query: None, search_text: None, row_label: None, tree: None, page: None, mac: None,
             empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, touch_selection: false, style: StyleRefinement::default(),
         }
     }
@@ -421,8 +429,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn column(mut self, make: impl FnOnce(Columns<'b, K, V>) -> Column<'b, K, V>) -> Self { self.columns.push(make(Columns(core::marker::PhantomData))); self }
     /// Presents these rows as a treegrid with an expandable tree column.
     pub fn tree(mut self, tree: TableTree<'b, K>) -> Self { self.tree = Some(tree); self }
-    /// The focused row's key, kept where the app says: by default the one
-    /// selected row.
+    /// Bind the keyboard cursor. By default it also selects a single row.
+    /// If filtering hides the focused row, the cursor moves to a nearby
+    /// row or clears when there are no results. To keep a selected key
+    /// across filter changes, use [`selection`](Self::selection).
     pub fn selected(mut self, key: impl IntoBinding<'b, Option<K>>) -> Self { self.selected = Some(key.into_binding()); self }
     /// The sort (a column's index and its order), kept where the app says.
     pub fn sort(mut self, sort: impl IntoBinding<'b, Option<(usize, SortOrder)>>) -> Self { self.sort = Some(sort.into_binding()); self }
@@ -456,7 +466,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     }
     /// The rows selected, kept where the app says (`Vec<K>`,
     /// `BTreeSet<K>`, [`Picked<K>`], or `Option<K>` for one), with no
-    /// checkboxes: [`selected`](Self::selected) is then the focused row.
+    /// checkboxes. The keyboard cursor is independent of this value.
+    /// To keep a single choice while filtering, pass an `Option<K>` binding
+    /// and use `.behavior(Behavior::Replace).disallow_empty()`. Use
+    /// [`selected`](Self::selected) to observe the cursor separately.
     pub fn selection<S: SelectionValue<K>>(self, value: impl IntoBinding<'b, S>) -> Self {
         SelectionControl::selection(self, value)
     }
@@ -491,6 +504,17 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// A mouse press selects as the button comes up, not as it goes down
     /// (React Aria's `shouldSelectOnPressUp`).
     pub fn select_on_press_up(mut self) -> Self { self.press_up = true; self }
+    /// Filter body rows by an external query, retaining the footer and the
+    /// order of each group. A matching descendant keeps its ancestors.
+    /// Without [search_text](Self::search_text), the first text column is used.
+    pub fn search(mut self, query: impl IntoBinding<'b, String>) -> Self {
+        self.query = Some(query.into_binding());
+        self
+    }
+    /// Use the same label for typeahead and filtering.
+    pub fn search_by<L: Into<Text>>(self, label: impl Fn(&V) -> L + 'b) -> Self {
+        self.search_text(move |_, row| label(row))
+    }
     /// Supplies typeahead text for each row independently of its visible cells.
     pub fn search_text<L: Into<Text>>(mut self, text: impl Fn(&Ctx<'b>, &V) -> L + 'b) -> Self {
         self.search_text = Some(Box::new(move |cx, rows, key| cx.get(rows, key).map_or_else(Text::default, |v| text(cx, v).into())));
@@ -600,7 +624,7 @@ impl<'b, K: Ord + Clone + 'static> TableHierarchy<'b, K> {
     }
 
     fn branch(&self, cx: &Ctx<'b>, key: &K) -> Option<bool> {
-        self.read(cx, |tree| tree.is_folder(key).then(|| cx[self.expanded].contains(key)))
+        self.read(cx, |tree| tree.is_folder(key).then(|| tree.is_expanded(key)))
     }
 
     fn set_expanded(&self, cx: &mut Ui<'b>, key: K, expanded: bool) {
@@ -803,7 +827,7 @@ fn active_outline(el: crate::rx::Element<'_>) -> crate::rx::Element<'_> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { mut caps, collection, keys, order: source_order, bodies, footer, columns, layout, width_change, selected, sort, on_activate, row_href, on_row_click, checks, mut selection, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style } = table;
+    let Table { mut caps, collection, keys, order: source_order, bodies, footer, columns, layout, width_change, selected, sort, on_activate, row_href, on_row_click, checks, mut selection, disabled, focus_mode, escape, rtl, typeahead, query, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style } = table;
     let rtl = rtl.unwrap_or_else(super::rtl_here);
     let width_change = width_change.map(|f| &**cx.alloc(f));
     let (columns, original, pins, tree) = if let Some(layout) = layout.as_ref() {
@@ -845,6 +869,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if let Some(url) = row_href.and_then(|href| href(k)) { crate::platform::platform().open_url(&url); }
         if let Some(action) = on_activate { action(cx, k); }
     };
+    let has_disabled = disabled.is_some();
     let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &K| false };
     let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
     let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
@@ -910,6 +935,17 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let horizontal = layout.is_some().then(|| Horizontal::new(cx, rtl, widths, pins, move |cx| lead(cx) as f32 * CHECK));
     let headings = sorters.iter().any(Option::is_some) || bounds.iter().any(|(_, max)| max.is_finite());
     let keys: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = &**cx.alloc(keys);
+    let search_text = search_text.map(|f| &*cx.alloc(f)).or_else(|| texts.iter().find_map(Option::as_ref));
+    let query = query.map(|q| {
+        let value = cx.place(q);
+        cx.derive(move |cx| super::navigation::Search::new(cx, &cx[value]))
+    });
+    let filtering = move |cx: &Ctx<'b>| query.is_some_and(|q| !cx[q].is_empty());
+    let matches = move |cx: &Ctx<'b>, k: &K| {
+        query.is_none_or(|q| cx[q].is_empty() || search_text.is_some_and(|words| {
+            cx[q].matches_label(&words(cx, collection, k))
+        }))
+    };
     let visible_sort = move |cx: &Ctx<'b>| {
         let (index, order) = cx[sort]?;
         original.iter().position(|&id| id == index).map(|column| (column, order))
@@ -923,6 +959,10 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             list.sort_by(|a, b| { let o = by(cx, collection, a, b); if way == SortOrder::Descending { o.reverse() } else { o } });
         }
     };
+    let filter_and_sort = move |cx: &Ctx<'b>, keys: &mut Vec<K>| {
+        if filtering(cx) { keys.retain(|key| matches(cx, key)); }
+        sort_keys(cx, keys);
+    };
     let bodies: &'b [TableRows<'b, K>] = cx.alloc(bodies);
     let footer = footer.map(|footer| &*cx.alloc(footer));
     let footer_keys = footer.map(|footer| cx.derive(move |cx| (footer.keys)(cx).into_iter()
@@ -934,16 +974,32 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             let available: BTreeSet<_> = keys(cx).into_iter().filter(|key| {
                 !footer_keys.is_some_and(|footer_keys| cx[footer_keys].contains(key))
             }).collect();
-            let nodes = hierarchy(cx).into_iter().filter(|(key, _)| available.contains(key)).collect::<Vec<_>>();
+            let mut nodes = hierarchy(cx).into_iter().filter(|(key, _)| available.contains(key)).collect::<Vec<_>>();
+            if filtering(cx) {
+                // The input is in preorder. Visit children first so every
+                // matching row brings the path to its root into the result.
+                let mut keep = BTreeSet::new();
+                for (key, parent) in nodes.iter().rev() {
+                    if keep.contains(key) || matches(cx, key) {
+                        keep.insert(key.clone());
+                        if let Some(parent) = parent { keep.insert(parent.clone()); }
+                    }
+                }
+                nodes.retain(|(key, _)| keep.contains(key));
+            }
             let nodes = if sorting(cx) { sort_tree_rows(nodes, |siblings| sort_keys(cx, siblings)) } else { nodes };
             let mut tree = outline.borrow_mut();
+            if filtering(cx) {
+                let parents = nodes.iter().filter_map(|(_, parent)| parent.clone()).collect();
+                tree.set_expanded(&parents);
+            }
             tree.rebuild(nodes);
             tree.stamp()
         });
         let shown = cx.derive(move |cx| {
             let _ = cx[built];
             let mut tree = outline.borrow_mut();
-            tree.set_expanded(&cx[expanded]);
+            if !filtering(cx) { tree.set_expanded(&cx[expanded]); }
             tree.stamp()
         });
         let shown = cx.alloc(super::tree::Shown { tree: outline, shown });
@@ -959,7 +1015,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             if let Some(order) = &tree_order {
                 let members: BTreeSet<K> = keys.into_iter().collect();
                 keys = order.iter().filter(|key| members.contains(key)).cloned().collect();
-            } else { sort_keys(cx, &mut keys); }
+            } else { filter_and_sort(cx, &mut keys); }
             keys
         };
         let mut groups: Vec<Vec<K>> = if bodies.is_empty() { alloc::vec![body(keys(cx))] }
@@ -978,11 +1034,15 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         }
         (None, Some(tree), _) => RowsOf::Nested(tree.shown),
         (None, None, Some(inner)) => {
-            let sorted = cx.derive(move |cx| if sorting(cx) { let mut list = keys(cx); sort_keys(cx, &mut list); list } else { Vec::new() });
+            // Keep the indexed order fast path for an empty query.
+            let sorting: &'b dyn Fn(&Ctx<'b>) -> bool = if query.is_none() { sorting } else {
+                cx.alloc(move |cx: &Ctx<'b>| sorting(cx) || filtering(cx))
+            };
+            let sorted = cx.derive(move |cx| if sorting(cx) { let mut list = keys(cx); filter_and_sort(cx, &mut list); list } else { Vec::new() });
             RowsOf::Ordered(cx.alloc(TableOrder { inner, sorting, sorted, st: RefCell::new(Synced::default()) }))
         }
         (None, None, None) => {
-            let list = cx.derive(move |cx| { let mut list = keys(cx); sort_keys(cx, &mut list); list });
+            let list = cx.derive(move |cx| { let mut list = keys(cx); filter_and_sort(cx, &mut list); list });
             let at = cx.derive(move |cx| cx[list].iter().enumerate().map(|(i, k)| (k.clone(), i)).collect::<BTreeMap<_, _>>());
             RowsOf::Plain(list, at)
         }
@@ -1181,20 +1241,23 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     if checks || touch_checks.is_some() {
         let mut header = check_box().role(Role::ColumnHeader).aria_structure(Structure { col_index: Some(1), ..Structure::default() });
         if mode == Mode::Multiple {
-            // Every row selected (none shown: not), or some.
-            let every = move |cx: &Ctx<'b>| { rows.follow(cx); let p = read(cx); logic.borrow().is_select_all(&p, &RowsNow { rows, cx }, |k| selectable(cx, k)) };
-            let has_data = move |cx: &Ctx<'b>| {
+            // Hidden selections survive a search, but the header describes
+            // only the rows that can be checked in the current view.
+            let has_data = cx.derive(move |cx| {
                 rows.follow(cx);
-                if footer.is_none() { rows.len(cx) > 0 }
-                else { rows.keys_at(cx, 0, rows.len(cx)).iter().any(|key| selectable(cx, key)) }
-            };
-            let some = move |cx: &Ctx<'b>| { rows.follow(cx); match read(cx) { Picked::All => has_data(cx), Picked::Keys(keys) => keys.iter().any(|k| rows.place(cx, k).is_some() && !is_footer(cx, k)) } };
+                let n = rows.len(cx);
+                if footer.is_none() && !has_disabled { return n > 0; }
+                (0..n).step_by(32).any(|start| rows.keys_at(cx, start, (start + 32).min(n))
+                    .iter().any(|k| !off(cx, k) && !is_footer(cx, k)))
+            });
+            let every = move |cx: &Ctx<'b>| { rows.follow(cx); cx[has_data] && logic.borrow().is_select_all(&read(cx), &RowsNow { rows, cx }, |k| selectable(cx, k)) };
+            let some = move |cx: &Ctx<'b>| { rows.follow(cx); match read(cx) { Picked::All => cx[has_data], Picked::Keys(keys) => keys.iter().any(|k| selectable(cx, k)) } };
             let all_box = super::Checkbox::new(Binding::split(every, move |cx, _| {
                 let mut picked = read(cx);
                 { let c: &Ctx<'b> = cx; logic.borrow_mut().toggle_all(&mut picked, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
                 write(cx, &picked);
             })).indeterminate(move |cx| some(cx) && !every(cx)).accessibility_label(crate::strings::KitMessage::SelectAllRows)
-                .disabled(move |cx| !has_data(cx));
+                .disabled(move |cx| !cx[has_data]);
             header = header.child(all_box);
         }
         if let Some(visible) = touch_checks { header = header.style_with(move |cx, s| if cx[visible] { s } else { s.hidden() }); }
@@ -1234,17 +1297,27 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         }
         if let Some(h) = horizontal { cell = h.freeze(cell, pins[i]); }
         // The width grip, over the heading's end.
-        let from = cx.input(0.0f32);
+        let from = cx.input(None::<f32>);
         let mut grip = div().w(crate::style::px(6.0)).h_full().cursor(crate::style::Cursor::ColResize)
             .role(Role::Separator).aria_label(crate::strings::KitMessage::ResizeHandle)
             .on(crate::rx::Click, |_, event| event.stop_propagation())
+            .state(State::Dragging, move |cx| cx[from].is_some())
+            .when(State::Dragging, move |s| s.bg(colors.primary).shadow_md())
+            .on(crate::rx::DragCancel, move |cx, _| {
+                if let Some(start) = cx[from].take() { cx[widths][i] = start; }
+            })
             .on(crate::rx::Drag, move |cx, event| {
                 use crate::events::DragPhase;
                 match event.phase {
-                    DragPhase::Start => cx[from] = cx[widths][i],
-                    DragPhase::Move => { let (lo, hi) = bounds[i]; let w = (cx[from] + if rtl { -event.delta.0 } else { event.delta.0 }).clamp(lo, hi); if cx[widths][i] != w { cx[widths][i] = w; } }
+                    DragPhase::Start => cx[from] = Some(cx[widths][i]),
+                    DragPhase::Move => if let Some(start) = cx[from] {
+                        let (lo, hi) = bounds[i];
+                        let w = (start + if rtl { -event.delta.0 } else { event.delta.0 }).clamp(lo, hi);
+                        if cx[widths][i] != w { cx[widths][i] = w; }
+                    }
                     DragPhase::End => {
-                        if let (Some(save), Some(id)) = (width_change, &ids[i]) && cx[from] != cx[widths][i] {
+                        let Some(start) = cx[from].take() else { return };
+                        if let (Some(save), Some(id)) = (width_change, &ids[i]) && start != cx[widths][i] {
                             save(cx, id, cx[widths][i]);
                         }
                     }
@@ -1366,7 +1439,6 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             cx[column] = None;
         }
     });
-    let search_text = search_text.map(|f| &*cx.alloc(f)).or_else(|| texts.iter().find_map(Option::as_ref));
     let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 && !loading.is_some_and(|f| f(cx)) };
 
     let mut root = crate::rx::column().size_full().role(if tree.is_some() { Role::TreeGrid } else if is_grid { Role::Grid } else { Role::Table })
@@ -1569,15 +1641,15 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     let st = state.clone();
     let is_selected = move |cx: &Ctx<'c>| !is_footer && st.is_selected(cx);
     let st = state.clone();
-    let is_cursor = move |cx: &Ctx<'c>| st.is_focused(cx);
-    let st = state.clone();
     let is_off = move |cx: &Ctx<'c>| st.is_disabled(cx);
     let me = GridKey::Row(k.clone());
     // The focused drop button speaks for itself during a keyboard drag.
     let announces_cursor = move |cx: &Ctx<'c>| zone.is_none_or(|zone| !zone.has_keyboard_target(crate::rx::outer(cx)));
     let row_focused = move |cx: &Ctx<'c>| focus.is(cx, &Some(me.clone())) && announces_cursor(cx);
     let kk = k.clone();
-    let (sel, cur, o) = (is_selected.clone(), is_cursor.clone(), is_off.clone());
+    // A filter may move the keyboard cursor while the selected key stays
+    // hidden. The active outline shows focus. Only selected rows get a fill.
+    let (sel, o) = (is_selected.clone(), is_off.clone());
     let mut line = active_outline(crate::rx::row().role(Role::Row)).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border)
         .state(State::Disabled, is_off.clone())
         // Focus stays on the table; the focused row (or cell) is announced.
@@ -1595,7 +1667,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         .style_with(move |cx, s| {
             if o(cx) { return s.opacity(0.5); }
             let s = if is_footer { s } else { s.cursor_pointer() };
-            if sel(cx) || cur(cx) { s.bg(colors.accent) } else { s }
+            if sel(cx) { s.bg(colors.accent) } else { s }
         })
         .on(crate::rx::Click, { let k = k.clone(); move |cx, event| {
             let g = GridKey::Row(k.clone());
@@ -1605,7 +1677,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         let key = k.clone();
         line = line.aria_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
     }
-    if selectable_rows && !is_footer { line = line.state(State::Selected, is_selected); }
+    if selectable_rows && !is_footer { line = line.state(State::Selected, is_selected.clone()); }
     if !is_footer && let Some(href) = row_href.and_then(|href| href(&k)) { line = line.href(href.as_str()); }
     let me = cx.node_ref();
     line = line.node_ref(me);
@@ -1780,9 +1852,9 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             cell = cell.child(f(cx, entry, state));
         }
         if let Some(h) = horizontal && pins[i] != ColumnPin::Free {
-            let (sel, cur) = (state.clone(), state.clone());
+            let sel = is_selected.clone();
             cell = h.freeze(cell, pins[i]).style_with(move |cx, style| {
-                if sel.is_selected(cx) || cur.is_focused(cx) { style.bg(colors.accent) } else { style }
+                if sel(cx) { style.bg(colors.accent) } else { style }
             });
         }
         line = line.child(cell);

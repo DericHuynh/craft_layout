@@ -1,5 +1,5 @@
 //! Models: a struct whose fields are cells of their own
-//! (`#[derive(Model)]`, craft_reactive's). A rule reading one field does
+//! (`#[derive(Model)]`). A rule reading one field does
 //! not run for a change of another.
 //!
 //! A model is its value, an input (the whole: `cx[app]`), and a slot per
@@ -32,6 +32,9 @@ pub trait Model: Sized + 'static {
     fn __cells<R: 'static, B: Brand>(whole: Field<R, Self, B>) -> Self::Cells<R, B>;
     #[doc(hidden)]
     fn __ups(parent: u32, next: &mut u32, ups: &mut Vec<u32>);
+    #[cfg(feature = "diagnostics")]
+    #[doc(hidden)]
+    fn __names(names: &mut Vec<&'static str>) { names.resize(names.len() + Self::NODES as usize, "?"); }
     #[doc(hidden)]
     fn __split<'a>(value: &'a mut Self, whole: Lend<'a>) -> Self::Mut<'a>;
 }
@@ -84,11 +87,24 @@ impl<R, F, B: Brand> Field<R, F, B> {
     /// Its first slot below (a model's first field).
     #[doc(hidden)]
     pub fn __first(self) -> u32 { self.first }
-    fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> { C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id()); self.value }
+    fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
+        C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id());
+        if C::SCOPED && cx.gr().fams[fam_of(self.value) as usize].kind == Kind::Retired { disposed(); }
+        self.value
+    }
 }
 
 impl<R, F, B: Brand, C: Brand> Handle<C> for Field<R, F, B> where B: Under<C> {
     fn raw(self) -> u64 { if self.node == WHOLE_NODE { self.value } else { id(self.af, self.node) } }
+    fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.stamp), root); }
+}
+
+#[cfg(feature = "diagnostics")]
+impl<R, F, B: Brand, C: Brand> DiagnosticTarget<C> for Field<R, F, B> where B: Under<C> {
+    fn diagnostic_id<M: Mode>(self, cx: &Cx<M, C>) -> u64 {
+        self.of(cx);
+        <Self as Handle<C>>::raw(self)
+    }
 }
 
 /// A model type's aspect slots: no values; each slot's nested model above;
@@ -120,6 +136,7 @@ struct Aspects<T>(PhantomData<T>);
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A model: `value` as an input, each field a handle of its own
     /// (`#[derive(Model)]`).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn model<T: Model + Shares<M> + Outlives<B>>(&mut self, value: T) -> T::Cells<T, B> {
         let v = self.input_in(value);
         let n = T::NODES;
@@ -137,6 +154,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// A block of `T::NODES` aspect slots in family `af` (one freed, or
     /// new), each slot's nested model above set.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn aspect_block<T: Model>(&self, af: u32) -> u32 {
         let n = T::NODES;
         let fam = &mut self.g().fams[af as usize];
@@ -149,7 +167,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         };
         let mut rel = Vec::with_capacity(n as usize);
         T::__ups(NO_UP, &mut 0, &mut rel);
-        for (i, u) in rel.into_iter().enumerate() { ups[base as usize + i] = if u == NO_UP { NO_UP } else { base + u }; }
+        for (i, &u) in rel.iter().enumerate() { ups[base as usize + i] = if u == NO_UP { NO_UP } else { base + u }; }
+        #[cfg(feature = "diagnostics")]
+        {
+            let root = core::any::type_name::<T>().rsplit("::").next().unwrap();
+            let mut names = Vec::with_capacity(n as usize);
+            T::__names(&mut names);
+            let diagnostics = &mut self.g().diagnostics;
+            for (i, (&parent, name)) in rel.iter().zip(names).enumerate() {
+                let prefix = if parent == NO_UP { root } else {
+                    diagnostics.name(id(af, base + parent)).unwrap_or(root)
+                };
+                let path = alloc::format!("{prefix}.{name}");
+                diagnostics.created(id(af, base + i as u32), Some(path));
+            }
+        }
         base
     }
 
@@ -173,6 +205,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// iteration, sums and maps, as a write to the entry). Made once per
     /// entry (asked for again, a lookup), from a rule too. Reading it with
     /// the key absent panics.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn cells_of<K: Ord + Clone, V: Model, H: Under<B>>(&self, c: Keyed<K, V, H>, key: &K) -> V::Cells<V, B> {
         let f = fam_of(c.of(self));
         let s = match self.keyed_ref::<K, V>(f).index.get(key) {
@@ -183,15 +216,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 self.keyed_slot::<K, V>(f, key.clone()).0
             }
         };
-        // Its cells hold the slot: never reused.
-        self.g().fams[f as usize].marks.clear(GHOST, s);
         let af = self.aspect_fam::<V>();
         let fam = &self.gr().fams[af as usize];
-        // SAFETY: an `AspectCol`.
-        let entries = unsafe { &mut *(*(fam.ops as *const dyn Ops<M, B> as *const AspectCol)).entries.get() };
+        // SAFETY: an `AspectCol`. Parallel readers only use the shared
+        // lookup. Creating a block or claiming a slot needs the graph thread.
+        let entries = unsafe { &*(*(fam.ops as *const dyn Ops<M, B> as *const AspectCol)).entries.get() };
         let base = match entries.get(&(f, s)) {
             Some(&b) => b,
             None => {
+                #[cfg(feature = "std")]
+                if self.gr().running == PAR { par::conflict() }
+                // Its cells hold the slot: never reused.
+                self.g().fams[f as usize].marks.clear(GHOST, s);
                 let b = self.aspect_block::<V>(af);
                 // SAFETY: an `AspectCol`.
                 let col = unsafe { &*(self.gr().fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol) };
@@ -217,6 +253,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `entry`'s fields as cells ([`cells_of`](Self::cells_of) with the
     /// entry's collection and key): a row gets its record's cells from the
     /// entry it was given.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn cells<K: Ord + Clone, V: Model, H: Under<B>>(&self, entry: &crate::Entry<K, V, H>) -> V::Cells<V, B> {
         self.cells_of(entry.collection(), entry.key())
     }
@@ -282,7 +319,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &self.gr().fams[fam_of(v) as usize];
         let root: *mut R = match fam.kind {
             // SAFETY: the root value is an input of `R`, slot `slot_of(v)`.
-            Kind::Input => unsafe { (&mut *self.input_vals::<R>(v)).as_mut_ptr().add(slot_of(v) as usize) },
+            Kind::Input => unsafe { (&mut *self.input_vals::<R>(v)).as_mut_ptr().add(slot_of(v) as usize).cast::<R>() },
             // A collection's entry (its key's type left out: the layout is
             // the same).
             Kind::Keyed => {
@@ -458,6 +495,7 @@ macro_rules! __model_impl {
                 let _ = &mut next;
                 $cells { $($field: $crate::__model_cell!([$($kind)?] whole, next, $name, $ty, $field),)* __whole: whole }
             }
+            $crate::__model_diagnostic_names!($([$($kind)?] $ty, $field;)*);
             fn __ups(parent: u32, next: &mut u32, ups: &mut $crate::__Vec<u32>) {
                 let _ = (&parent, &next, &ups);
                 $({
@@ -531,6 +569,31 @@ macro_rules! __model_cell {
         $next += 1 + <$ty as $crate::Model>::NODES;
         <$ty as $crate::Model>::__cells($whole.__child::<$ty>(n, n + 1, n + 1 + <$ty as $crate::Model>::NODES, ::core::mem::offset_of!($name, $field)))
     }};
+}
+
+// Select in this crate: a downstream Model's crate need not have a
+// diagnostics feature of its own.
+#[doc(hidden)]
+#[cfg(not(feature = "diagnostics"))]
+#[macro_export]
+macro_rules! __model_diagnostic_names {
+    ($($tokens:tt)*) => {};
+}
+
+#[doc(hidden)]
+#[cfg(feature = "diagnostics")]
+#[macro_export]
+macro_rules! __model_diagnostic_names {
+    (@child [] $ty:ty, $names:ident) => {};
+    (@child [model] $ty:ty, $names:ident) => { <$ty as $crate::Model>::__names($names); };
+    ($($kind:tt $ty:ty, $field:ident;)*) => {
+        fn __names(names: &mut $crate::__Vec<&'static str>) {
+            $(
+                names.push(::core::stringify!($field));
+                $crate::__model_diagnostic_names!(@child $kind $ty, names);
+            )*
+        }
+    };
 }
 
 #[doc(hidden)]

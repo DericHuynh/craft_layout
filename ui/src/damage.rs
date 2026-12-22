@@ -16,6 +16,9 @@ use alloc::vec::Vec;
 use vstd::prelude::*;
 use crate::memory::VecMemory;
 
+#[path = "damage/partition.rs"]
+pub mod partition;
+
 /// A half-open rectangle of device pixels: `x0 <= x < x1`, `y0 <= y < y1`.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -163,19 +166,22 @@ pub fn intersection(a: &IRect, b: &IRect) -> IRect {
     }
 }
 
-/// Push four rectangles covering the pixels of `r` outside `cut` onto `out`,
-/// each within `r`: the bands above and below `cut`, and beside it. Some may
-/// be empty.
+/// Four bands of `r` outside `cut`. Treat an inverted cut as empty:
+/// opposing bands would otherwise overlap when a clip is off screen.
+#[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
+#[cfg_attr(verus_keep_ghost, verus_spec(b =>
     ensures
-        final(out)@.len() == old(out)@.len() + 4,
-        forall|i: int| 0 <= i < old(out)@.len() ==> final(out)@[i] == old(out)@[i],
-        forall|i: int| old(out)@.len() <= i < final(out)@.len() ==> includes(*r, #[trigger] final(out)@[i]),
-        forall|x: int, y: int| #[trigger] contains(*r, x, y) && !contains(*cut, x, y)
-            ==> exists|i: int| old(out)@.len() <= i < final(out)@.len() && #[trigger] contains(final(out)@[i], x, y),
+        forall|x: int, y: int| #[trigger] partition::pixel(b.0, x, y) + partition::pixel(b.1, x, y)
+            + partition::pixel(b.2, x, y) + partition::pixel(b.3, x, y)
+            == if contains(*cut, x, y) { 0 } else { partition::pixel(*r, x, y) },
+        includes(*r, b.0), includes(*r, b.1), includes(*r, b.2), includes(*r, b.3),
     no_unwind))]
-pub fn subtract<M: VecMemory>(r: &IRect, cut: &IRect, out: &mut Vec<IRect>) {
+fn bands(r: &IRect, cut: &IRect) -> (IRect, IRect, IRect, IRect) {
+    if is_empty(cut) {
+        let empty = IRect { x0: 0, y0: 0, x1: 0, y1: 0 };
+        return (*r, empty, empty, empty);
+    }
     // The rows `cut` spans, within `r`.
     let mid_y0 = if r.y0 > cut.y0 { r.y0 } else { cut.y0 };
     let mid_y1 = if r.y1 < cut.y1 { r.y1 } else { cut.y1 };
@@ -183,6 +189,24 @@ pub fn subtract<M: VecMemory>(r: &IRect, cut: &IRect, out: &mut Vec<IRect>) {
     let bottom = IRect { x0: r.x0, y0: if cut.y1 > r.y0 { cut.y1 } else { r.y0 }, x1: r.x1, y1: r.y1 };
     let left = IRect { x0: r.x0, y0: mid_y0, x1: if cut.x0 < r.x1 { cut.x0 } else { r.x1 }, y1: mid_y1 };
     let right = IRect { x0: if cut.x1 > r.x0 { cut.x1 } else { r.x0 }, y0: mid_y0, x1: r.x1, y1: mid_y1 };
+    (top, bottom, left, right)
+}
+
+/// Append four bands covering each pixel of `r` outside `cut` exactly once.
+/// Some bands may be empty.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures
+        final(out)@.len() == old(out)@.len() + 4,
+        forall|x: int, y: int| #[trigger] partition::visits(final(out)@, x, y)
+            == partition::visits(old(out)@, x, y) + (if contains(*cut, x, y) { 0 } else { partition::pixel(*r, x, y) }),
+        forall|i: int| 0 <= i < old(out)@.len() ==> final(out)@[i] == old(out)@[i],
+        forall|i: int| old(out)@.len() <= i < final(out)@.len() ==> includes(*r, #[trigger] final(out)@[i]),
+        forall|x: int, y: int| #[trigger] contains(*r, x, y) && !contains(*cut, x, y)
+            ==> exists|i: int| old(out)@.len() <= i < final(out)@.len() && #[trigger] contains(final(out)@[i], x, y),
+    no_unwind))]
+pub fn subtract<M: VecMemory>(r: &IRect, cut: &IRect, out: &mut Vec<IRect>) {
+    let (top, bottom, left, right) = bands(r, cut);
     M::append(out, top);
     M::append(out, bottom);
     M::append(out, left);
@@ -191,17 +215,19 @@ pub fn subtract<M: VecMemory>(r: &IRect, cut: &IRect, out: &mut Vec<IRect>) {
     proof! {
         let n = old(out)@.len() as int;
         assert(out@[n] == top && out@[n + 1] == bottom && out@[n + 2] == left && out@[n + 3] == right);
+        assert(out@.take(n) =~= old(out)@);
+        assert(out@.take(n + 4) =~= out@);
+        assert forall|x: int, y: int| #[trigger] partition::visits(out@, x, y)
+            == partition::visits(old(out)@, x, y) + (if contains(*cut, x, y) { 0 } else { partition::pixel(*r, x, y) }) by {
+            partition::visits_step(out@, n, x, y);
+            partition::visits_step(out@, n + 1, x, y);
+            partition::visits_step(out@, n + 2, x, y);
+            partition::visits_step(out@, n + 3, x, y);
+        }
         assert forall|x: int, y: int| #[trigger] contains(*r, x, y) && !contains(*cut, x, y)
             implies exists|i: int| n <= i < out@.len() && #[trigger] contains(out@[i], x, y) by {
-            if y < cut.y0 {
-                assert(contains(out@[n], x, y));
-            } else if y >= cut.y1 {
-                assert(contains(out@[n + 1], x, y));
-            } else if x < cut.x0 {
-                assert(contains(out@[n + 2], x, y));
-            } else {
-                assert(contains(out@[n + 3], x, y));
-            }
+            assert(partition::pixel(top, x, y) + partition::pixel(bottom, x, y)
+                + partition::pixel(left, x, y) + partition::pixel(right, x, y) == 1);
         }
     }
 }

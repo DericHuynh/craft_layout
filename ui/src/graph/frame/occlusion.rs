@@ -109,7 +109,10 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
             return;
         };
         let (bounds, offset) = view_placed(el, place.origin);
-        let own = own_place(&entered(data, &place), data, bounds, self.scale);
+        // Layer choice can precede segment recomputation. Test the fill
+        // against the scrollport at the same layout position used for
+        // its child clip, even when the cached offset is a frame behind.
+        let own = own_place(&moved_by(place.clone(), offset), data, bounds, self.scale);
         let port = self.port[0];
         let segment = &data.segment;
         for (i, footprint) in segment.footprints.iter().enumerate() {

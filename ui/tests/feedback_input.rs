@@ -146,12 +146,10 @@ struct French;
 impl craft_ui::strings::Strings<Game> for French {
     fn text(&self, message: &Game) -> String {
         use craft_ui::strings::isolate;
-        match message {
-            Game::Joined(name, n) => match n {
-                0 | 1 => format!("{} joueur : {} a rejoint", isolate(n.to_string()), isolate(name)),
-                _ => format!("{} joueurs : {} a rejoint", isolate(n.to_string()), isolate(name)),
-            },
-            _ => String::new(),
+        let Game::Joined(name, n) = message;
+        match n {
+            0 | 1 => format!("{} joueur : {} a rejoint", isolate(n.to_string()), isolate(name)),
+            _ => format!("{} joueurs : {} a rejoint", isolate(n.to_string()), isolate(name)),
         }
     }
 }
@@ -340,7 +338,7 @@ fn row53_a_launcher_search_is_heard_without_looking() {
                 }
                 event.stop_propagation();
             }).child(TextInput::new(query).label(Text::untranslated("Search files")).id(Ids::Field)))
-            .child(text(move |cx| Text::data(match results(cx).len() { 0 if cx[query].is_empty() => String::new(), 0 => String::from("No results"), 1 => String::from("1 result"), n => format!("{n} results") })).live())
+            .child(text(move |cx| Text::data(match results(cx).len() { 0 if cx[query].is_empty() => String::new(), 0 => String::from("No results"), 1 => String::from("1 result"), n => format!("{n} results") })).id(Ids::Status).live())
             .child(text(move |cx| Text::data({ let r = results(cx); r.get(cx[selected]).map_or(String::new(), |f| format!("{f}, {} of {}", cx[selected] + 1, r.len())) })).live())
             .into()
     });
@@ -348,6 +346,7 @@ fn row53_a_launcher_search_is_heard_without_looking() {
     let _ = app.announcements();
     app.type_text("re");
     let heard = app.announcements();
+    assert_eq!(app.text(Ids::Status), "3 results");
     assert!(heard.iter().any(|s| s == "3 results"), "the count is announced: {heard:?}");
     assert!(heard.iter().any(|s| s == "report.pdf, 1 of 3"), "and the first result: {heard:?}");
     app.press(Key::Down);

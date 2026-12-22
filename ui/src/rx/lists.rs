@@ -53,7 +53,8 @@ pub struct EntryRow<'a, 'c, 'b, K, V> {
 /// [`Ui::sort_by`], [`Ui::select`]): those an entry's pick gives a rank
 /// (`S`), by rank, ties in key order. It follows the collection per key: an
 /// edit that does not change whether an entry is kept, or where it sorts,
-/// changes nothing here. A filter of a collection ranks all alike
+/// changes nothing here. Use [`contains_key`](Self::contains_key) for visibility
+/// or [`get`](Self::get) for the visible entry. A filter of a collection ranks all alike
 /// (`S = ()`).
 pub struct Selection<'b, K: 'static, V: 'static, S: 'static = ()> {
     source: Keyed<'b, K, V>,
@@ -100,6 +101,20 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selecti
             return cx.keys_in_order(self.ranks);
         }
         self.sorted(cx, |s| s.iter().map(|(_, k)| k.clone()).collect())
+    }
+    /// Whether this key is in the selection. A rule tracks only this key's
+    /// membership, including when it is currently absent. Moving the entry
+    /// in the sort order leaves a membership-only reader alone.
+    pub fn contains_key<'c>(&self, cx: &Ctx<'c>, key: &K) -> bool where 'b: 'c {
+        cx.get(self.kept, key).is_some()
+    }
+    /// Borrow the source value if this selection includes it. A rule follows
+    /// the value only while it is visible. Neither lookup builds a key list
+    /// or repeats the predicate for a selection that's already up to date.
+    ///
+    /// `let details = cx.derive(move |cx| shown.get(cx, &cx[selected]?).cloned());`
+    pub fn get<'a, 'c>(&self, cx: &'a Ctx<'c>, key: &K) -> Option<&'a V> where 'b: 'c {
+        if self.contains_key(cx, key) { cx.get(self.source, key) } else { None }
     }
     /// How many entries it keeps.
     pub fn len<'c>(&self, cx: &Ctx<'c>) -> usize where 'b: 'c { self.sorted(cx, |s| s.len()) }
@@ -309,7 +324,7 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, R: Ord + Clone + 'static>
     type Then<S: Ord + Clone + 'static> = (S, R);
     fn collection(self) -> Keyed<'b, K, V> { self.source.within() }
     fn rank(self, cx: &Ctx<'b>, key: &K) -> Option<R> { cx.get(self.ranks, key).cloned() }
-    fn kept(self, cx: &Ctx<'b>, key: &K) -> bool { cx.get(self.kept, key).is_some() }
+    fn kept(self, cx: &Ctx<'b>, key: &K) -> bool { self.contains_key(cx, key) }
     fn then<S: Ord + Clone + 'static>(self, cx: &Ctx<'b>, key: &K, first: impl FnOnce() -> Option<S>) -> Option<(S, R)> {
         let rest = cx.get(self.ranks, key)?.clone();
         first().map(|first| (first, rest))

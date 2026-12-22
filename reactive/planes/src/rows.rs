@@ -39,6 +39,8 @@ struct SiteCol<M: Mode, B: Brand, T, D> {
 }
 
 impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
+    #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
+    fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         // SAFETY: a placed slot holds its target.
@@ -157,8 +159,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     ) -> Site<T, D, B> {
         B::check(table.stamp, self.root_id());
         self.before_write();
-        let compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_> = Box::new(compute);
-        let deliver: Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_> = Box::new(deliver);
+        let compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_> = Box::new(move |cx, row, target| hot::call(|| compute(cx, row, target)));
+        let deliver: Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_> = Box::new(move |cx, target, value| hot::call(|| deliver(cx, target, value)));
         // SAFETY: they outlive the brand (`Outlives<B>`); only the bound
         // changes.
         let compute = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_>, Box<dyn Fn(&Cx<M, B>, u32, &D) -> T>>(compute) };
@@ -230,7 +232,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fam.reused = true;
             fam.marks.set(DIRTY, row);
             fam.marks.pend(row);
-            if !fam.queued { fam.queued = true; g.pending.push(f); }
+            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, f);
             fam.fresh |= fam.fenced;
         })
     }

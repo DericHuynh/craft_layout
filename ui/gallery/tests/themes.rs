@@ -174,18 +174,42 @@ fn mixed_themes_keep_every_text_legible() {
 /// the storybook's.
 #[test]
 fn a_storys_canvas_takes_the_components_theme() {
+    use craft_ui::render::PaintOp;
+    use craft_ui::style::Background;
+    use craft_ui::theme::ColorToken;
+
     let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.check_frames();
     let mut now = 0.0;
     app.frame(now);
-    app.harness().click(craft_ui_gallery::Story::ALL[0]);
+    app.harness().click(craft_ui_gallery::Story::Button);
     step(&mut app, &mut now, 300.0);
-    let canvas = |app: &mut WebApp| app.harness().text_contrasts().into_iter().find(|c| c.text == "Canvas").map(|c| c.background).expect("the canvas's label");
-    let stage = canvas(&mut app);
+
+    // The label belongs to the shell. Sample the actual painted surface
+    // under the button's counter, which belongs to the component scope.
+    let preview = |app: &mut WebApp| {
+        let harness = app.harness();
+        let (x, y) = harness.bounds("#Ids::Value").center();
+        let background = harness.paint().ops.into_iter().rev().find_map(|op| match op {
+            PaintOp::Quad { bounds, background: Some(Background::Solid(color)), .. } if bounds.contains(x, y) => Some(color),
+            _ => None,
+        }).expect("a painted background under the counter");
+        assert_eq!(background, harness.theme_at("#Ids::Value").color(ColorToken::Background));
+        background
+    };
+    let shell = behind(&mut app, "Canvas");
+    assert!(dark(shell) && dark(preview(&mut app)));
     pick(&mut app, &mut now, Scope::Components, Preset::Light);
-    assert_eq!(canvas(&mut app), stage, "the canvas's frame is the storybook's");
+    let light = preview(&mut app);
+    assert!(!dark(light), "the component canvas turned light");
+    assert_eq!(behind(&mut app, "Canvas"), shell, "the frame stays in the storybook theme");
     assert!(dark(behind(&mut app, "Examples")), "the storybook stays dark");
     pick(&mut app, &mut now, Scope::Ui, Preset::Light);
-    assert!(!dark(canvas(&mut app)), "and follows the storybook's");
+    assert!(!dark(behind(&mut app, "Canvas")), "the frame follows the storybook");
+    assert_eq!(preview(&mut app), light, "changing the shell preserves the preview");
+    pick(&mut app, &mut now, Scope::Components, Preset::Midnight);
+    assert!(dark(preview(&mut app)), "the component canvas is dark again");
+    assert!(!dark(behind(&mut app, "Canvas")), "the frame stays light");
 }
 
 #[test]
@@ -231,4 +255,49 @@ fn the_catalog_redraws_its_icons_in_the_storybook_theme() {
         }
     }
     assert_eq!(drawings.len(), 3, "outline, detailed, and diagram icons each use different paths");
+}
+
+#[test]
+fn system_appearance_tracks_only_the_scope_that_chose_it() {
+    use craft_ui::{condition::Pref, env};
+    let mut app = WebApp::rx(1280., 900., gallery);
+    let mut now = 0.;
+    app.frame(now);
+    pick(&mut app, &mut now, Scope::Components, Preset::Ocean);
+    app.harness().click(ThemeIds::UiTheme);
+    step(&mut app, &mut now, 300.);
+    app.harness().click(ThemeIds::System(Scope::Ui));
+    for dark_mode in [false, true, false] {
+        env::set(env::Pref(Pref::Dark), dark_mode);
+        step(&mut app, &mut now, 300.);
+        assert_eq!(dark(behind(&mut app, "Examples")), dark_mode);
+        let description = "Tiles reflow with their container's width, values ease to new targets, and the chart redraws from a memo.";
+        assert!(!dark(behind(&mut app, description)), "the component scope keeps Ocean");
+    }
+}
+
+/// The live browser defaults to System. Both theme names and their swatches
+/// share the narrow sidebar with the button's dropdown indicator.
+#[test]
+fn both_theme_pickers_keep_the_chevron_inside_the_button() {
+    use craft_ui::render::PaintOp;
+    let mut app = WebApp::rx(1280., 900., gallery);
+    let mut now = 0.;
+    app.frame(now);
+    for (scope, id) in [(Scope::Components, ThemeIds::ComponentTheme), (Scope::Ui, ThemeIds::UiTheme)] {
+        for choice in [ThemeIds::System(scope), ThemeIds::Pick(scope, Preset::Wireframe)] {
+            app.harness().click(id);
+            step(&mut app, &mut now, 300.);
+            app.harness().click(choice);
+            step(&mut app, &mut now, 300.);
+            let h = app.harness();
+            let button = h.bounds(id);
+            let chevron = h.paint_of(id).ops.into_iter().find_map(|op| match op {
+                PaintOp::Icon { bounds, .. } => Some(bounds),
+                _ => None,
+            }).expect("theme dropdown indicator");
+            assert!(chevron.x >= 0. && chevron.x + chevron.width <= button.width,
+                "{choice:?} puts {chevron:?} outside {button:?}");
+        }
+    }
 }

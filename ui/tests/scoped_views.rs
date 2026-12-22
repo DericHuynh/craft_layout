@@ -121,7 +121,7 @@ fn tree_options_preserve_open_folders_and_row_identity() {
 fn report_contains_real_reads_and_escapes_app_text() {
     let mut app = Harness::instrumented(360.0, 160.0, |cx| {
         let n = cx.input(0u32);
-        column()
+        column().text_xl()
             .child(Button::new(Text::untranslated("Add")).id(Ids::Increment).on_click(move |cx| cx[n] += 1))
             .child(text(move |cx| Text::data(format!("<script>alert(1)</script> {}", cx[n]))).id(Ids::Value))
             .into()
@@ -130,6 +130,7 @@ fn report_contains_real_reads_and_escapes_app_text() {
     app.work();
     app.click(Ids::Increment);
     let report = app.inspector_html();
+    assert!(report.contains("inherited text size 20 "));
     assert!(report.contains("text · 2 runs  "));
     assert!(report.contains("&lt;script&gt;alert(1)&lt;/script&gt; 1"));
     assert!(!report.contains("<script>alert(1)"));

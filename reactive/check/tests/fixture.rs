@@ -6,8 +6,8 @@ use std::process::Command;
 
 fn run(args: &[&str]) -> std::process::Output {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/fixture/Cargo.toml");
-    let which: &[&str] = if args.contains(&"--bin") { &[] } else { &["--bins"] };
-    Command::new(env!("CARGO_BIN_EXE_cargo-craft")).arg("craft").arg("check").args(["--manifest-path", manifest]).args(which).args(args).output().expect("runs")
+    let which: &[&str] = if args.contains(&"--bin") { &[] } else { &["--bins", "--keep-going"] };
+    Command::new(env!("CARGO_BIN_EXE_cargo-craft")).arg("craft").arg("check").args(["--manifest-path", manifest, "--locked"]).args(which).args(args).output().expect("runs")
 }
 
 /// (binary, error code, the start of each craft note), from the JSON run.
@@ -33,11 +33,11 @@ fn notes() -> Vec<(String, String, Vec<String>)> {
 fn every_mistake_is_explained_and_nothing_else() {
     let found = notes();
     let expect: &[(&str, &str, &[&str])] = &[
-        ("handle_escapes_root", "E0521", &["craft: a handle borrows the root or scope"]),
+        ("handle_escapes_root", "E0521", &["craft: a handle from `fresh` cannot outlive its root or child scope"]),
         ("plain_vec", "E0499", &[]),
         ("plain_vec", "E0596", &[]),
         ("read_while_writing", "E0502", &["craft: `&cx[x]` keeps all of `cx` borrowed"]),
-        ("scope_handle_escapes", "E0521", &["craft: a handle borrows the root or scope"]),
+        ("scope_handle_escapes", "E0521", &["craft: a handle from `fresh` cannot outlive its root or child scope"]),
         ("two_cells", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
         ("two_fields", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two fields", "cx.fields(settings)"]),
         ("ui_handler", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),

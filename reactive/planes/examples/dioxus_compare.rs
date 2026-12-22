@@ -1,9 +1,9 @@
-//! Dioxus' signals against craft_reactive and craft_planes, ns per op:
+//! Dioxus' signals against craft_planes in ns per operation.
 //! `cargo run --release --features dioxus --example dioxus_compare`.
 //!
 //! Dioxus runs as an app does: a write, then the scheduler's queued tasks
-//! (`process_events`: memos recompute, effects run), then the reads. Our
-//! engines: a write, then the reads (effects: a transaction, which flushes).
+//! (`process_events`: memos recompute, effects run), then the reads. Craft
+//! pulls on read and flushes effects at the end of a transaction.
 
 include!("common/dioxus.rs");
 
@@ -15,21 +15,20 @@ fn time(ops: u64, mut f: impl FnMut()) -> f64 {
     (0..5).map(|_| { let t = Instant::now(); f(); t.elapsed().as_nanos() as f64 / ops as f64 }).fold(f64::INFINITY, f64::min)
 }
 
-/// One row: Dioxus' time from `dx`, then the same workload on both engines.
+/// Measure the same workload on Dioxus and Craft.
 macro_rules! row {
     ($name:expr, $ops:expr, $dx:expr, |$cx:ident| { $($setup:tt)* } => $run:block) => {{
         if std::env::var("BENCH").map_or(true, |b| $name.contains(b.as_str())) {
             let dioxus: f64 = $dx;
-            let reactive = craft_reactive::root(|$cx| { $($setup)* time($ops, || $run) });
             let planes = craft_planes::root(|$cx| { $($setup)* time($ops, || $run) });
-            println!("{:<52} {:>9.1} {:>9.1} {:>9.1} {:>7.1}x", $name, dioxus, reactive, planes, dioxus / planes);
+            println!("{:<52} {:>9.1} {:>12.1} {:>9.1}x", $name, dioxus, planes, dioxus / planes);
         }
     }};
 }
 
 fn main() {
     stale_reads();
-    println!("{:<52} {:>9} {:>9} {:>9} {:>8}", "ns per op", "dioxus", "reactive", "planes", "planes");
+    println!("{:<52} {:>9} {:>12} {:>10}", "ns per op", "dioxus", "craft_planes", "dx/planes");
 
     row!("scalar write + read through one memo", 100_000, {
         let mut dx = Dx::new();

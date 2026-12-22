@@ -1,14 +1,12 @@
-//! The browser binding: the renderer on WebGPU, drawing the app
-//! `export_app!` runs into a canvas. `web/craft-canvas.js` calls these when
-//! the browser has WebGPU, and keeps its 2D renderer otherwise.
+//! WebGPU binding for browser apps built with `export_app!`.
+//! `runWebGPU` in `web/craft-canvas.js` attaches the renderer and drives
+//! frames. Interactive apps require WebGPU and report attachment failures.
 //!
 //! Frames are drawn into a texture that keeps its pixels between frames:
 //! an incremental frame redraws only its damage there, each rectangle a
-//! scissored pass (`craft_ui::render::Frame`, the same verified damage the 2D canvas
-//! replays), so a frame costs what changed, not the whole canvas (a phone's
-//! canvas is millions of pixels). The texture is then copied to the
-//! canvas's current texture and presented, so what is on screen is always a
-//! finished frame. A resize redraws in the same task that resizes the
+//! scissored pass from `craft_ui::render::Frame`. The host copies the
+//! finished frame to the canvas's current texture and presents it.
+//! A resize redraws in the same task that resizes the
 //! canvas (`craft-canvas.js` calls [`craft_gpu_frame`] from its resize
 //! observer), so a cleared canvas is never shown.
 
@@ -145,9 +143,8 @@ fn error(context: &str, error: impl core::fmt::Display) -> JsValue {
 pub async fn craft_gpu_attach(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
     let (width, height) = (canvas.width().max(1), canvas.height().max(1));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::BROWSER_WEBGPU, ..wgpu::InstanceDescriptor::new_without_display_handle() });
-    // The adapter and device first: the canvas gets a WebGPU context only
-    // once WebGPU is sure to draw, so a failure leaves it free for the 2D
-    // renderer (a canvas keeps the first kind of context it gives).
+    // Acquire the adapter and device before binding the canvas to WebGPU.
+    // A canvas keeps the first kind of context it gives.
     let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.map_err(|e| error("no WebGPU adapter", e))?;
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor { label: Some("craft_ui"), ..Default::default() })

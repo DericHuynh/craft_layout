@@ -137,6 +137,26 @@ impl Graph<'_> {
             let (scrolls, effects) = self.choose_layers();
             chosen = scrolls;
             chosen.extend(effects);
+            // A translated ancestor changes where an overlay lands, not
+            // its content. Keep the previous raster origin (including any
+            // queued damage), and only move the composite. The current
+            // layout origin still resolves each descendant's local offset.
+            for layer in &mut chosen {
+                if !matches!(layer.kind, LayerKind::Effect(EffectLayer { overlap: true, .. }))
+                    || layer.settled() || !frame::framed() { continue; }
+                let Some(prev) = self.compositor.effect_of(layer.el).map(|i| &self.compositor.layers[i]) else { continue };
+                if prev.settled() || !matches!(prev.kind, LayerKind::Effect(EffectLayer { overlap: true, .. })) { continue; }
+                let (x, y) = layer.place.shift;
+                let (px, py) = prev.place.shift;
+                if (x, y) == (px, py) { continue; }
+                let (Some(dx), Some(dy)) = (x.checked_sub(px), y.checked_sub(py)) else { continue };
+                let Some(data) = self.data(layer.el) else { continue };
+                layer.place.shift = (px, py);
+                layer.offset = (dx, dy);
+                if let LayerKind::Effect(effect) = &mut layer.kind {
+                    effect.bounds = layer.place.device(data.ink_in());
+                }
+            }
         }
         self.compositor.overlaps = chosen.iter().filter(|layer| matches!(layer.kind, LayerKind::Effect(EffectLayer { overlap: true, .. }))).map(|layer| layer.el).collect();
         let keys = |layers: &[Layer]| -> Vec<Key> { layers.iter().map(Layer::key).collect() };
@@ -220,7 +240,27 @@ impl Graph<'_> {
                 self.set_effect_root(el, true);
             }
         }
+        // A newly active scroll layer draws ahead of the visible canvas.
+        // Its newly acquired tiles can include previously culled glyphs.
+        // Their distances were measured in the old canvas space.
+        if entered.iter().any(|&i| chosen[i].is_scroll()) {
+            self.stale.invalidate_distances();
+        }
         self.compositor.layers = chosen;
+        // A scrollport may grow past its opaque backdrop and demote in
+        // the same solve. Its previous footprint restores only the old
+        // area. Paint the newly flat children through their current clip
+        // too, even if none of their own segments changed.
+        for layer in gone.iter().filter(|layer| layer.is_scroll()) {
+            let el = layer.el;
+            let Some(data) = self.data(el).filter(|data| Graph::visible(data) && data.scroll().is_some()) else { continue };
+            let (_, parent, owner) = self.context_at(el);
+            let clip = frame::child_place(&self.tree, el, data, &parent, self.scale).clip;
+            if !damage::is_empty(&clip) {
+                self.add_layer_damage(owner, clip);
+                if self.flash_active() { self.flash_paint.push((el, clip)); }
+            }
+        }
         // Chosen again after the recompute (`backdrops_changed`): its
         // candidates follow their layer to its new index, or its tiles to
         // sleep. A layer that went damages where it showed instead.
@@ -300,9 +340,20 @@ impl Graph<'_> {
             let LayerKind::Effect(EffectLayer { overlap, .. }) = layer.kind else { continue };
             let el = layer.el;
             let Some(data) = self.data(el).filter(|data| data.effect_root) else { continue };
-            let bounds = layer.place.device(data.ink_in());
+            let mut bounds = layer.place.device(data.ink_in());
             let solid = if overlap { None } else { self.solid_of(el, &layer.place) };
-            self.compositor.layers[i].kind = LayerKind::Effect(EffectLayer { bounds, solid, overlap });
+            let layer = &mut self.compositor.layers[i];
+            // The tile allocator starts at zero. New ink on the negative
+            // side of the old anchor may now be visible. Return to canvas
+            // coordinates and let retile paint every required tile afresh.
+            if overlap && ((layer.offset.0 > 0 && bounds.x0 < 0) || (layer.offset.1 > 0 && bounds.y0 < 0)) {
+                bounds = layer.to_canvas(&bounds);
+                layer.place.shift = (layer.place.shift.0 + layer.offset.0, layer.place.shift.1 + layer.offset.1);
+                layer.offset = (0, 0);
+                layer.tiles.clear();
+                layer.damage.clear();
+            }
+            layer.kind = LayerKind::Effect(EffectLayer { bounds, solid, overlap });
         }
     }
 

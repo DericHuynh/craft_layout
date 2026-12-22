@@ -91,22 +91,25 @@ pub fn page(cx: &mut rx::Ui) {
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
         // Side by side, or stacked on a narrow screen.
-        // Beside each other the side column keeps about its 340 px (the list
-        // takes nearly all the room left); stacked, each fills its line.
-        .child(rx::row().gap_4().items_start().flex_wrap().child(people.min_w(px(300.0)).grow(1000.0)).child(side.flex_1().flex_basis(px(340.0))))
+        .child(rx::row().gap_4().items_start().flex_wrap()
+            .child(people.flex_1().flex_basis(px(380.0)))
+            .child(side.flex_1().flex_basis(px(320.0))))
 }
 
 fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
-    use rx::components::{Button, skeleton, spinner};
+    use rx::components::{Button, Separator, skeleton, spinner};
     let page = cx.input(0usize);
     let people = cx.resource(move |cx| cx[page], fetch_people);
     let (value, pending) = (people.value, people.pending);
     // Until the first page lands: placeholders.
     let fallback = rx::show(move |cx| cx[value].is_none()).then(|_| {
-        let mut rows = rx::div().gap_3();
+        let mut rows = rx::div().gap_1();
         for _ in 0..4 {
-            rows = rows.child(rx::row().items_center().gap_3().child(skeleton().size_8().rounded_full()).child(skeleton().h_4().flex_1()));
+            rows = rows.child(rx::row().items_center().gap_3().py_2()
+                .child(skeleton().size_8().rounded_full())
+                .child(skeleton().h_4().flex_1())
+                .child(skeleton().h_3().w_16()));
         }
         rows.into()
     });
@@ -118,16 +121,17 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(card_title(M::Contributors, rx::show(move |cx| cx[pending]).then_element(|_| spinner().size(Axes::BOTH, px(14.0)))))
         .child(fallback)
         .child(list)
+        .child(Separator::horizontal())
         .child(
-            rx::row().items_center()
+            rx::row().items_center().flex_wrap().gap_2()
                 .justify_between()
-                .child(caption(rx::text(move |cx| M::Page(cx[page] + 1))))
+                .child(caption(rx::text(move |cx| M::Page(cx[page] + 1))).tabular_nums())
                 .child(
                     rx::row().items_center()
                         .gap_2()
-                        .child(Button::icon_only(IconName::ChevronLeft, KitMessage::Previous).id(Ids::Prev).outline().with_size(Size::Small).disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
-                        .child(Button::icon_only(IconName::ChevronRight, KitMessage::Next).id(Ids::Next).outline().with_size(Size::Small).on_click(move |cx| cx[page] += 1))
-                        .child(Button::new(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx))),
+                        .child(Button::icon_only(IconName::ChevronLeft, KitMessage::Previous).id(Ids::Prev).outline().disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
+                        .child(Button::icon_only(IconName::ChevronRight, KitMessage::Next).id(Ids::Next).outline().on_click(move |cx| cx[page] += 1))
+                        .child(Button::new(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().on_click(move |cx| people.reload(cx))),
                 ),
         )
 }
@@ -138,9 +142,10 @@ fn person_row<'c>(person: Person, cell: rx::Input<'c, Person>) {
     use rx::components::Avatar;
     rx::row().items_center()
         .gap_3()
-        .py_1()
-        .child(Avatar::new().name(Text::data(&person.name)).with_size(Size::Small))
-        .child(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&person.name)))).child(caption(rx::text(move |cx| M::Commits(cx[cell].commits)))).flex_1())
+        .py_2()
+        .child(Avatar::new().name(Text::data(&person.name)).with_size(Size::Medium))
+        .child(rx::label(Text::data(&person.name)).text_sm().font_medium().min_w_0().flex_1())
+        .child(caption(rx::text(move |cx| M::Commits(cx[cell].commits))).tabular_nums())
 }
 
 /// A request that fails every other attempt; a failure shows with a retry.
@@ -158,17 +163,17 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         match state {
             0 => rx::row().items_center().gap_2().child(spinner().size(Axes::BOTH, px(14.0))).child(caption(rx::label(M::Requesting))),
             1 => rx::row().items_center().gap_2()
-                .child(rx::icon(IconName::CircleCheck).size(Axes::BOTH, px(16.0)).text_color(rgb(0x16a34a)))
+                .child(rx::icon(IconName::CircleCheck).size_4().text_color(colors().success))
                 .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => Text::from(s.clone()), _ => Text::default() }))),
             _ => rx::div().gap_2()
-                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Err(error)) => Text::from(error.clone()), _ => Text::default() }))))
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size_4().text_color(colors().danger)).child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Err(error)) => Text::from(error.clone()), _ => Text::default() }))))
                 .child(rx::row().child(Button::new(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1))),
         }
     });
     card()
-        .child(card_title(M::Flaky, Tag::new(M::HalfErrors).warning()))
+        .child(card_title(M::Flaky, Tag::new(M::HalfErrors).warning().outline()))
         .child(body)
-        .child(rx::row().child(Button::new(M::RequestAgain).id(Ids::Fail).ghost().with_size(Size::Small).on_click(move |cx| cx[attempt] += 1)))
+        .child(rx::row().child(Button::new(M::RequestAgain).id(Ids::Fail).outline().icon(IconName::Refresh).on_click(move |cx| cx[attempt] += 1)))
 }
 
 /// An optimistic like: the count moves at once, and settles on the
@@ -184,12 +189,12 @@ fn likes<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(
             rx::row().items_center()
                 .gap_3()
-                .child(Button::new(M::Like).id(Ids::Like).icon(IconName::Heart).primary().loading(move |cx| cx[saving]).on_click(move |cx| {
+                .child(Button::new(M::Like).id(Ids::Like).icon(IconName::Heart).primary().loading_by(saving).on_click(move |cx| {
                     cx[shown] += 1;
                     cx[saving] = true;
                     cx.task(sleep(LATENCY), move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; cx[saving] = false; });
                 }))
-                .child(rx::div().text_xl().font_bold().child(rx::text(move |cx| M::Count(cx[shown]))))
+                .child(rx::text(move |cx| M::Count(cx[shown])).text_xl().font_bold().tabular_nums())
         )
         .child(caption(rx::label(M::MovesFirst)))
 }

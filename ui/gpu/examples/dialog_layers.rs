@@ -9,7 +9,6 @@ fn main() {
     let (w, h, scale) = (980.0f32, 1894.0f32, 2.25f32);
     let target = Target::new(&gpu.device, (w * scale) as u32, (h * scale) as u32);
     let reference = Target::new(&gpu.device, (w * scale) as u32, (h * scale) as u32);
-    let mut diverged = false;
     craft_ui::debug::set_compositing(true);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
@@ -60,7 +59,7 @@ fn main() {
                 let knob = app.harness().paint().ops.iter().find_map(|op| match op { craft_ui::render::PaintOp::Quad { bounds, .. } if bounds.width == 16.0 && (bounds.y - b.y - 1.78).abs() < 0.5 && bounds.x < b.x + 40.0 => Some(bounds.x), _ => None });
                 print!("knob {knob:?} ");
             }
-            if !diverged {
+            {
                 gpu.draw(&mut app, &reference, scale);
                 let (a, b) = (gpu.read(&target), gpu.read(&reference));
                 let dw = (w * scale) as usize;

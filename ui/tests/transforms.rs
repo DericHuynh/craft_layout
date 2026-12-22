@@ -573,3 +573,26 @@ fn own_frames_map_to_the_window_through_rotations() {
     let centre = (badge.x + 5.0, badge.y + 5.0);
     assert!((centre.0 - corner.0).abs() <= 0.5 && (centre.1 - corner.1).abs() <= 0.5, "badge centre {centre:?}, rotated corner {corner:?}");
 }
+
+#[test]
+fn removing_the_last_transform_between_down_and_up_preserves_the_hit() {
+    let mut web = app(|cx| {
+        let count = cx.input(0);
+        row().size_full()
+            .child(div().w(px(180.0)).h(px(40.0)).focusable().id(Ids::Box)
+                .when(craft_ui::a11y::State::Focus, |s| s.translate_x(4.0)))
+            .child(column().child(Button::new(Text::untranslated("Click"))
+                .id(Ids::Child).on_click(move |cx| cx[count] += 1))
+                .child(text(move |cx| Text::data(cx[count].to_string()))))
+            .into()
+    });
+    web.harness().focus(Ids::Box);
+    web.frame(16.0);
+    // The first hit changes focus. The release must use the new coordinate
+    // system even though another paint has not run.
+    let h = web.harness();
+    let at = h.bounds(Ids::Child).center();
+    h.pointer_down(at).pointer_up(at);
+    assert!(h.exists("1"));
+    web.frame(32.0);
+}

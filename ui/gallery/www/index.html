@@ -3,23 +3,127 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
   <title>craft_ui Gallery</title>
+  <!-- This boundary paints before any JS module, font, Wasm or GPU setup.
+       artifact.sh takes the same header and markup for the bundled page. -->
+  <script>
+    (() => {
+      let saved;
+      try { saved = localStorage.getItem('craft.gallery.theme.v1'); } catch {}
+      // Same format and validation as themes/preferences.rs. Never inject
+      // arbitrary storage strings into styles, markup or executable code.
+      const accents = { dark: '#62e0c2', light: '#006b60', midnight: '#818cf8', ocean: '#0369a1',
+        forest: '#10b981', rose: '#e11d48', sunset: '#f97316', wireframe: '#18181b' };
+      const valid = s => s === 'system' || s === 'custom' || Object.hasOwn(accents, s);
+      const root = document.documentElement;
+      if (saved && saved.length <= 40) {
+        const [theme, components, base, accent, radius, extra] = saved.split('|');
+        if (extra === undefined && valid(theme) && valid(components) &&
+            /^[01]$/.test(base) && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(accent) &&
+            /^(\d|1\d|20)$/.test(radius) && theme !== 'system') {
+          const custom = theme === 'custom';
+          const dark = custom ? base === '1' : ['dark', 'midnight', 'forest', 'sunset'].includes(theme);
+          root.style.colorScheme = dark ? 'dark' : 'light';
+          const color = custom ? accent.slice(0, 7) : accents[theme];
+          const channels = color.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255)
+            .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+          const luminance = channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+          root.style.setProperty('--accent', color);
+          root.style.setProperty('--on-accent', luminance > .179 ? 'black' : 'white');
+          if (dark ? luminance < .16 : luminance > .23) root.style.setProperty('--indicator', 'var(--ink)');
+          if (custom) root.style.setProperty('--radius', radius + 'px');
+          if (theme === 'wireframe') root.dataset.wireframe = '';
+        }
+      }
+    })();
+  </script>
   <style>
-    html, body { margin: 0; height: 100%; background: #f4f4f5; overflow: hidden; }
-    canvas { display: block; width: 100%; height: 100vh; height: 100dvh; outline: none; }
+    :root {
+      --ground: light-dark(#f3f6f9, #0e1219);
+      --ink: light-dark(#141d2c, #f3f6fc);
+      --muted: light-dark(#526278, #a9b6c9);
+      --line: light-dark(#dce3eb, #2c3543);
+      --accent: light-dark(#006b60, #62e0c2);
+      --radius: 10px;
+      background: var(--ground); color: var(--ink);
+      font: 14px/1.5 Inter, system-ui, sans-serif;
+    }
+    :root[data-wireframe] { --radius: 0px; --ground: white; --ink: black; --muted: #444; }
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+    #app { display: block; width: 100%; height: 100dvh; outline: none; touch-action: none; }
+    #status {
+      position: fixed; inset: 0; z-index: 1; background: var(--ground);
+      display: grid; place-content: center; justify-items: center;
+      padding: 24px; text-align: center; overflow: auto;
+    }
+    #status[hidden] { display: none; }
+    #status[role=alert] { grid-template-columns: minmax(0, 32rem); overflow-wrap: anywhere; }
+    .loading-mark {
+      width: 52px; height: 52px; display: grid; place-items: center;
+      border-radius: var(--radius); background: var(--accent);
+      color: var(--on-accent, light-dark(white, #0e1219));
+    }
+    .loading-brand { margin: 14px 0 0; font-size: 22px; font-weight: 750; letter-spacing: -.04em; }
+    .loading-caption { margin: 2px 0 20px; color: var(--muted); }
+    .loading-track {
+      height: 3px; width: min(172px, 65vw); background: var(--line);
+      border-radius: var(--radius); overflow: hidden;
+    }
+    .loading-track::before {
+      content: ''; display: block; height: 100%; background: var(--indicator, var(--accent));
+      width: 42%; border-radius: inherit; animation: loading 1.35s ease-in-out infinite;
+    }
+    @keyframes loading { from { transform: translateX(-100%); } to { transform: translateX(240%); } }
+    @media (prefers-reduced-motion: reduce) {
+      .loading-track::before { animation: none; width: 100%; }
+    }
+    [data-wireframe] .loading-track::before { animation: none; width: 100%; }
+    @media (forced-colors: active) {
+      .loading-mark { border: 1px solid CanvasText; }
+      .loading-track::before { background: Highlight; forced-color-adjust: none; }
+    }
   </style>
 </head>
 <body>
   <canvas id="app" tabindex="0" aria-label="craft_ui pattern gallery"></canvas>
-  <script type="module">
-    import init, * as gallery from './craft_ui_gallery.js';
-    import { run } from './craft-canvas.js';
-    const exports = await init();
-    // `?renderer=2d` draws with the 2D canvas, for comparison, as does a
-    // module built without the `gpu` feature (which has no GPU exports).
-    const gpu = new URLSearchParams(location.search).get('renderer') === '2d' || !gallery.craft_gpu_attach ? null : { attach: gallery.craft_gpu_attach, frame: gallery.craft_gpu_frame };
-    window.craft = await run(document.getElementById('app'), exports, { gpu });
-    console.info(`craft_ui gallery: drawing with ${window.craft.renderer}`);
+  <div id="status" role="status" aria-atomic="true">
+    <div class="loading-mark" aria-hidden="true">
+      <svg width="30" height="30" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round"
+           stroke-linejoin="round" fill="none" stroke-width="1.7">
+        <path d="M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5"/>
+      </svg>
+    </div>
+    <div class="loading-brand" dir="ltr">craft_ui</div>
+    <div class="loading-caption">Loading the gallery…</div>
+    <div class="loading-track" aria-hidden="true"></div>
+  </div>
+  <script>
+    (() => {
+      const lang = navigator.language.split('-')[0];
+      const caption = { es: 'Cargando la galería…', ar: 'جارٍ تحميل المعرض…', ja: 'ギャラリーを読み込んでいます…' }[lang];
+      if (caption) {
+        const label = document.querySelector('.loading-caption');
+        label.lang = lang;
+        label.dir = 'auto';
+        label.textContent = caption;
+      }
+    })();
   </script>
+<script type="module">
+const canvas = document.getElementById('app');
+const status = document.getElementById('status');
+try {
+  const [gallery, { runWebGPU }] = await Promise.all([import('./craft_ui_gallery.js'), import('./craft-canvas.js')]);
+  window.craft = await runWebGPU(canvas, gallery, { status });
+} catch (error) {
+  if (status.getAttribute('role') !== 'alert') {
+    status.setAttribute('role', 'alert');
+    status.textContent = 'Could not load the gallery. Check your connection and reload the page.';
+    canvas.style.display = 'none';
+  }
+  console.error(error);
+}
+</script>
 </body>
 </html>

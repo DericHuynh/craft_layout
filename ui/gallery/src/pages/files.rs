@@ -1,6 +1,6 @@
 //! Picking and dropping files share one selection policy. The sample app
 //! acknowledges chunks locally so it never transmits a visitor's data.
-use crate::ui::rx::{caption, card, heading};
+use crate::ui::rx::{caption, card, card_title, heading};
 use alloc::{string::String, vec};
 use core::cell::Cell;
 use craft_ui::{
@@ -88,6 +88,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let status = rx::div()
         .role(Role::Status)
         .live()
+        .text_sm()
+        .text_color(colors().muted_foreground)
         .child(rx::text(move |cx| match cx[selection_error] {
             Some(FileError::Cancelled) => M::Dismissed,
             Some(FileError::Unavailable) => M::Unavailable,
@@ -107,6 +109,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         .flex_wrap()
         .child(
             Button::new(M::Cancel)
+                .outline()
                 .disabled(move |cx| {
                     !matches!(
                         upload.state(cx),
@@ -120,6 +123,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         )
         .child(
             Button::new(M::Retry)
+                .icon(IconName::Refresh)
+                .primary()
                 .disabled(move |cx| !matches!(upload.state(cx), UploadState::Failed(_)))
                 .on_click(move |cx| {
                     cx[selection_error] = None;
@@ -133,13 +138,13 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
             card()
                 .child(trigger)
                 .child(caption(rx::label(M::Hint)))
-                .child(status)
+                .child(card_title(M::Progress, controls).flex_wrap().pt_4().border_t_1().border_color(Sides::ALL, colors().border))
                 .child(Progress::new(move |cx| upload.percent(cx)).label(M::Progress))
-                .child(controls),
+                .child(status),
         )
         .child(
             card()
-                .child(Button::new(M::Test).disabled(running).on_click(move |cx| {
+                .child(rx::row().child(Button::new(M::Test).outline().disabled(running).on_click(move |cx| {
                     fail_once.set(true);
                     cx[selection_error] = None;
                     upload.start(
@@ -150,7 +155,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
                             vec![b'x'; 1024 * 1024],
                         )],
                     );
-                }))
+                })))
                 .child(caption(rx::label(M::Explanation))),
         )
 }

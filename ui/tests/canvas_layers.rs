@@ -2,7 +2,7 @@
 //! compositing on and clips that cut shapes (`set_clips_cut`), a scrolling
 //! page's frames carry its layers, every frame inside the stream keeps the
 //! frame grammar, and the stream reads to its end as `drawLayers` in
-//! `web/craft-canvas.js` reads it.
+//! `web/craft-headless.js` reads it.
 
 use craft_ui::prelude::*;
 use craft_ui::web::{WebApp, frame_valid};

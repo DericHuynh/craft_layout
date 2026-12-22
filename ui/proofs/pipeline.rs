@@ -38,9 +38,10 @@
 //! A frame (`Frame`, `frame_ok`, `frame_shows`) repaints the canvas with
 //! passes (`layer_change_repaint`: layers entering or leaving need it
 //! repainted only where they show), repaints each layer's tiles with its
-//! own passes from what they showed before (`incremental_repaint_is_full_repaint`),
-//! and composites anew only inside the frame's composite rectangles,
-//! leaving the screen as it was elsewhere (`incremental_composite`). The
+//! own passes (`held_pixel`, from `retile`'s coverage and freshness guarantees),
+//! and submits composite rectangles in order. From the postcondition of
+//! `damage::partition::disjoint`, `partitioned_composite` derives a single
+//! composite over the requested union (`incremental_composite`). The
 //! screen and the canvas chain from frame to frame (`run_ok`).
 //!
 //! Outside the model, and so outside the theorem:
@@ -48,11 +49,11 @@
 //! - Effect layers (group opacity, transforms, solid and split layers):
 //!   the composite theorem is for opaque scroll layers at whole-pixel
 //!   offsets. Effect layers are covered by `check_composite` and the pixel
-//!   comparison in `wasm-demo/www/pixels.html`, not by a proof.
-//! - What a layer's tiles showed before (`LayerRun::before`) is a premise:
-//!   for a kept layer the last frame's tiles, for a woken one the tiles it
-//!   slept with (`sleep_then_wake_is_full_repaint`, not chained here), for
-//!   a new one nothing, damaged whole.
+//!   comparison in `wasm-demo/headless/pixels.html`, not by a proof.
+//! - Previously held pixels outside incoming damage (`LayerRun::before`)
+//!   are assumed correct. A woken layer can bring those pixels from sleep
+//!   (`sleep_then_wake_is_full_repaint` is not chained here). No correctness
+//!   premise applies to new tiles or pixels in the incoming damage.
 //! - craft_planes' other models (`dynamic`, `pull`, `settle`) are not
 //!   connected to `consistency`; the model's values are integers compared
 //!   by `!=`, where the code compares with the value type's `PartialEq`.
@@ -229,13 +230,17 @@ proof fn ideal_len<F: HitForest, S>(p: G, ui: Ui<F, S>, es: Seq<Event>, t: int)
     }
 }
 
-/// One layer's tiles this frame: what they showed before (`before`, the
-/// units `old` over its clear color: kept from the last frame, woken from
-/// sleep, `sleep_then_wake_is_full_repaint`, or new and damaged whole), and
-/// the passes repainting them (`LayerFrame::damage`).
+/// One sparse layer cache. `held_before` and `dirty` enter `retile`,
+/// `held` and `raster` come out. `passes` follow clipping to the cache and
+/// any required widening. A new layer starts with no held tiles.
 pub struct LayerRun {
     pub before: spec_fn(int, int) -> int,
     pub old: Seq<Op>,
+    pub held_before: Seq<(i32, i32)>,
+    pub dirty: Seq<IRect>,
+    pub ahead: IRect,
+    pub held: Seq<(i32, i32)>,
+    pub raster: Seq<IRect>,
     pub passes: Seq<Pass>,
 }
 
@@ -257,6 +262,9 @@ pub struct Frame {
     pub before: spec_fn(int, int) -> int,
     pub canvas: spec_fn(int, int) -> int,
     pub composited: bool,
+    /// Requests after clipping, joining and widening, before `disjoint`.
+    pub requests: Seq<IRect>,
+    /// The actual submitted rectangles returned by `disjoint`.
     pub rects: Seq<IRect>,
     pub shown_before: spec_fn(int, int) -> int,
     pub screen: spec_fn(int, int) -> int,
@@ -265,16 +273,48 @@ pub struct Frame {
 /// The canvas's units this frame.
 pub open spec fn root(f: Frame) -> Seq<Op> { f.new.filter(on_canvas(f.out_new)) }
 
-/// Layer `i`'s tiles repainted as `incremental_repaint_is_full_repaint`
-/// asks (checked per layer by `check_frame`, `check_units` on its kept
-/// tiles).
+/// The cache and renderer contracts at a layer boundary. Only a pixel of
+/// an existing tile outside the incoming damage needs a correct old value.
+/// Clipping, joining and widening must keep the requested raster on held
+/// tiles. The visible port, offset into layer space, fits in `ahead`.
 pub open spec fn layer_ok(apply: Apply, l: Shown, run: LayerRun) -> bool {
     &&& all_honest(apply, run.old)
     &&& forall|i: int| 0 <= i < run.passes.len() ==> all_honest(apply, #[trigger] run.passes[i].ops)
-    &&& forall|u: int, v: int| #[trigger] (run.before)(u, v) == render(apply, run.old, l.clear, u, v)
-    &&& forall|u: int, v: int| !damaged(run.passes, u, v) ==> #[trigger] stack(run.old, u, v) == stack(l.ops, u, v)
-    &&& forall|i: int, u: int, v: int| 0 <= i < run.passes.len() && #[trigger] contains(run.passes[i].rect, u, v) ==> stack(run.passes[i].ops, u, v) == stack(l.ops, u, v)
-    &&& forall|u: int, v: int| #[trigger] (l.tiles)(u, v) == repainted(apply, run.before, run.passes, l.clear, u, v)
+    &&& forall|u: int, v: int| #[trigger] tiles::held(run.held_before, u, v) && !covered(run.dirty, u, v) ==> {
+        &&& (run.before)(u, v) == render(apply, run.old, l.clear, u, v)
+        &&& stack(run.old, u, v) == stack(l.ops, u, v)
+    }
+    // Executable postconditions of tiles::retile.
+    &&& tiles::fresh_or_true(run.held, run.raster, run.held_before, run.dirty)
+    &&& tiles::ahead_held(run.held, run.ahead)
+    &&& forall|x: int, y: int| #[trigger] contains(l.port, x, y) ==> {
+        let (u, v) = (x - l.dx, y - l.dy);
+        0 <= u < tiles::REACH && 0 <= v < tiles::REACH && contains(run.ahead, u, v)
+    }
+    &&& forall|u: int, v: int| #[trigger] tiles::held(run.held, u, v) && covered(run.raster, u, v) ==> damaged(run.passes, u, v)
+    &&& forall|i: int, u: int, v: int| 0 <= i < run.passes.len() && #[trigger] contains(run.passes[i].rect, u, v)
+        && tiles::held(run.held, u, v) ==> stack(run.passes[i].ops, u, v) == stack(l.ops, u, v)
+    &&& forall|u: int, v: int| #[trigger] tiles::held(run.held, u, v)
+        ==> (l.tiles)(u, v) == repainted(apply, run.before, run.passes, l.clear, u, v)
+}
+
+/// Every held pixel is a fresh render. If no pass touches it, retile
+/// proves it belonged to a previous tile outside the incoming damage.
+/// Otherwise the last covering pass overwrites any prior contents.
+pub proof fn held_pixel(apply: Apply, l: Shown, run: LayerRun, u: int, v: int)
+    requires layer_ok(apply, l, run), all_honest(apply, l.ops), tiles::held(run.held, u, v),
+    ensures (l.tiles)(u, v) == render(apply, l.ops, l.clear, u, v),
+{
+    if !damaged(run.passes, u, v) {
+        assert(!covered(run.raster, u, v));
+        let i = choose|i: int| 0 <= i < run.held.len() && #[trigger] tiles::in_tile(run.held[i], u, v);
+        let t = run.held[i];
+        assert(tiles::has(run.held_before, t) && !covered(run.dirty, u, v));
+        let j = choose|j: int| 0 <= j < run.held_before.len() && #[trigger] run.held_before[j] == t;
+        assert(tiles::in_tile(run.held_before[j], u, v));
+        assert(tiles::held(run.held_before, u, v));
+    }
+    passes_pixel(apply, run.before, run.old, l.ops, run.passes, l.clear, u, v);
 }
 
 /// What the repaint and compositor theorems ask of a frame, given that its
@@ -299,9 +339,11 @@ pub open spec fn frame_ok(apply: Apply, f: Frame, bg: int) -> bool {
     // The screen: composited anew within `rects` (`incremental_composite`;
     // `check_composite`), or, with no layers, the canvas itself.
     &&& f.composited ==> {
-        &&& forall|x: int, y: int| #[trigger] (f.screen)(x, y) == if covered(f.rects, x, y) { composite(apply, f.canvas, f.layers, x, y) } else { (f.shown_before)(x, y) }
-        &&& forall|x: int, y: int| #[trigger] covered(f.rects, x, y) ==> composite_ok(apply, f.new, root(f), f.layers, x, y)
-        &&& forall|x: int, y: int| !#[trigger] covered(f.rects, x, y) ==> stack(f.old, x, y) == stack(f.new, x, y)
+        &&& partition::partitions(f.requests, f.rects)
+        &&& forall|x: int, y: int| #[trigger] (f.screen)(x, y) == submit(
+            f.rects, x, y, (f.shown_before)(x, y), |_prior: int| composite(apply, f.canvas, f.layers, x, y))
+        &&& forall|x: int, y: int| #[trigger] covered(f.requests, x, y) ==> composite_ok(apply, f.new, root(f), f.layers, x, y)
+        &&& forall|x: int, y: int| !#[trigger] covered(f.requests, x, y) ==> stack(f.old, x, y) == stack(f.new, x, y)
     }
     &&& !f.composited ==> {
         &&& f.layers.len() == 0
@@ -327,16 +369,28 @@ pub proof fn frame_shows(apply: Apply, f: Frame, bg: int)
         assert((f.canvas)(x, y) == repainted(apply, f.before, f.passes, bg, x, y));
     }
     honest_filter(apply, f.new, on_canvas(f.out_new));
-    // Each layer's tiles show its units (`incremental_repaint_is_full_repaint`).
-    assert forall|i: int, u: int, v: int| 0 <= i < f.layers.len() implies #[trigger] (f.layers[i].tiles)(u, v) == render(apply, f.layers[i].ops, f.layers[i].clear, u, v) by {
+    // Every sampled pixel lies in the prefetch region, hence in a held tile.
+    assert forall|i: int, x: int, y: int| 0 <= i < f.layers.len() && #[trigger] contains(f.layers[i].port, x, y) implies {
+        let l = f.layers[i];
+        let (u, v) = (x - l.dx, y - l.dy);
+        (l.tiles)(u, v) == render(apply, l.ops, l.clear, u, v)
+    } by {
         let (l, run) = (f.layers[i], f.runs[i]);
         assert(layer_ok(apply, l, run));
-        incremental_repaint_is_full_repaint(apply, run.before, run.old, l.ops, run.passes, l.clear);
-        assert((l.tiles)(u, v) == repainted(apply, run.before, run.passes, l.clear, u, v));
+        let (u, v) = (x - l.dx, y - l.dy);
+        assert(contains(run.ahead, u, v));
+        assert(tiles::held(run.held, u, v));
+        held_pixel(apply, l, run, u, v);
     }
     assert(tiles_true(apply, f.layers));
     if f.composited {
-        incremental_composite(apply, f.old, f.new, root(f), f.canvas, f.layers, f.rects, f.shown_before, f.screen, bg);
+        assert forall|x: int, y: int| #[trigger] (f.screen)(x, y) ==
+            if covered(f.requests, x, y) { composite(apply, f.canvas, f.layers, x, y) }
+            else { (f.shown_before)(x, y) } by {
+            partitioned_composite(f.requests, f.rects, x, y, (f.shown_before)(x, y),
+                |_prior: int| composite(apply, f.canvas, f.layers, x, y));
+        }
+        incremental_composite(apply, f.old, f.new, root(f), f.canvas, f.layers, f.requests, f.shown_before, f.screen, bg);
     } else {
         assert forall|x: int, y: int| #[trigger] (f.screen)(x, y) == render(apply, f.new, bg, x, y) by {
             assert((f.screen)(x, y) == (f.canvas)(x, y));

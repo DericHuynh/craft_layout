@@ -838,7 +838,7 @@ pub fn with_tooltip(element: Element<'_>, tip: impl Into<crate::rx::Text>) -> cr
 /// items, whose labels are hidden).
 #[crate::view]
 pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
-    tooltip_view(element, Tooltip::new(tip), when)
+    tooltip_view(element, Tooltip::new(tip), when, true)
 }
 
 /// A tooltip and its timing, after React Aria's `TooltipTrigger`: it shows
@@ -861,7 +861,7 @@ impl Tooltip {
     /// less: it goes at once).
     pub fn close_delay(mut self, ms: f64) -> Self { self.close_delay = ms; self }
     /// `element` with this tooltip.
-    pub fn on(self, element: Element<'_>) -> crate::rx::View<'_> { tooltip_view(element, self, |_| true) }
+    pub fn on(self, element: Element<'_>) -> crate::rx::View<'_> { tooltip_view(element, self, |_| true, false) }
 }
 
 /// How long after the last tooltip goes the next one still shows at once.
@@ -882,7 +882,7 @@ crate::local::window_local! {
 }
 
 #[crate::view]
-fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
+fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) -> bool + 'b, inline_trigger: bool) {
     use crate::motion::Motion;
     let Tooltip { tip, delay, close_delay } = t;
     crate::rx::view(move |cx| {
@@ -946,7 +946,7 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
             // A different trigger may open before this wait expires, for
             // example when Tab moves focus while the pointer stays still.
             claim(cx, f64::NEG_INFINITY);
-            cx.task(crate::tasks::sleep(delay), move |cx, ()| if wait.get() == run && wanted(cx) { show(cx) });
+            cx.task(crate::tasks::sleep(delay), move |cx, ()| if wait.get() == run && wanted(cx) && when(cx) { show(cx) });
         });
         // Something let go: it goes once nothing holds it, after the
         // close delay.
@@ -966,6 +966,15 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
                 if on && crate::events::focus_is_visible() && when(cx) { cx[focused] = true; wait.set(wait.get() + 1); show(cx); }
                 else if !on && cx[focused] { cx[focused] = false; leave(cx); }
             });
+        // An inline trigger is an action that can host its own portal.
+        // Activating it also cancels a pending hover, even when the
+        // pointer stays over the row after navigation.
+        if inline_trigger {
+            element = element.on(crate::rx::Click, move |cx, _| {
+                wait.set(wait.get() + 1);
+                hide(cx, Motion::Instant);
+            });
+        }
         // While shown, it describes its element.
         let described = element.semantics.as_ref().is_some_and(|s| s.description.is_some() || s.description_rule.is_some());
         let described_by_ref = element.semantics.as_ref().is_some_and(|s| s.description_source.is_some());
@@ -977,7 +986,8 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
         }
         let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
         let this = cx.this();
-        div().child(element).child(crate::rx::show(move |cx| cx[open] || (cx[leaving] && cx[opacity] > 0.0)).then(move |_| {
+        let host = if inline_trigger { element } else { div().child(element) };
+        host.child(crate::rx::show(move |cx| cx[open] || (cx[leaving] && cx[opacity] > 0.0)).then(move |_| {
             let open = open.within();
             let opacity = opacity.within();
             crate::rx::portal(div().role(Role::Tooltip).node_ref(tooltip.within())

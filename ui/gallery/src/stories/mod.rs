@@ -191,6 +191,7 @@ pub enum StoryMsg {
     #[text("Control sizes")] ControlSizesStory,
     #[text("One size for a row of controls: every button, field, switch and tab on it is that size's height.")] ControlSizesAbout,
     #[text("Controls")] Controls,
+    #[text("This example has no adjustable properties.")] NoAdjustableProperties,
     #[text("Code")] Code,
     #[text("Tests")] Test,
     #[text("{0} laid out")] LaidOut(u64),
@@ -413,7 +414,7 @@ pub enum StoryMsg {
     #[text("Picked: {0}")] Picked(String),
     #[text("Picked: nothing")] NothingPicked,
     #[text("Sidebar")] SidebarStory,
-    #[text("Navigation docked to an edge: it narrows to its icons, and over a narrow window it is a drawer.")] SidebarAbout,
+    #[text("Drag the edge to adjust the width. Collapse to an icon rail, or open the drawer on a narrow screen.")] SidebarAbout,
     #[text("Mailboxes")] Mailboxes,
     #[text("Inbox")] InboxPage,
     #[text("Sent")] SentPage,
@@ -790,7 +791,7 @@ pub enum StoryMsg {
     #[text("Density")] Density,
     #[text("Tight spacing")] TightSpacing,
     #[text("Resizable")] ResizableStory,
-    #[text("Panels side by side or stacked, with a handle between them to drag or move with the arrow keys, each within its range.")] ResizableAbout,
+    #[text("Drag the divider or use the arrow keys. Hold Shift with an arrow to move one pixel at a time.")] ResizableAbout,
     #[text("Navigator")] Navigator,
     #[text("Editor")] Editor,
     #[text("Resized {0} times")] Resizes(usize),
@@ -1274,13 +1275,96 @@ fn directed_code(rtl: bool, code: String) -> String {
 }
 
 
+/// The surface around a preview, inspector or test explorer. The preview
+/// supplies its own component theme inside this gallery-themed frame.
+pub(crate) fn surface<'b>() -> rx::Element<'b> {
+    rx::div().min_w_0().rounded_xl().border_1().border_color(Sides::ALL, colors().border)
+        .overflow_hidden().bg(colors().background)
+}
+
+fn section<'b>(icon: IconName, title: StoryMsg) -> rx::Element<'b> {
+    rx::row().items_center().gap_2()
+        .child(rx::icon(icon).size(Axes::BOTH, px(16.0)).text_color(colors().primary))
+        .child(rx::components::Typography::h2(title).text_sm().font_semibold())
+}
+
+fn arguments<'b>(story: Story, controls: Vec<(Arg, rx::View<'b>)>) -> rx::Element<'b> {
+    let mut rows = rx::div().id(Ids::Arguments).min_w_0();
+    if controls.is_empty() {
+        return rows.child(rx::components::Empty::new().description(M::NoAdjustableProperties).p_5());
+    }
+    for (i, (arg, control)) in controls.into_iter().enumerate() {
+        let label = if story == Story::Clipboard && arg == Arg::Cut { M::ArgCutText } else { arg.label() };
+        // Align with the first line of a wrapped choice group. Switches
+        // and labels share the same baseline as a single row of pills.
+        let mut row = rx::row().items_start().flex_wrap().gap_x_4().gap_y_1p5()
+            .py_2().px_5().mobile(|s| s.p_3());
+        if i > 0 { row = row.border_t_1().border_color(Sides::ALL, colors().border); }
+        rows = rows.child(row
+            .child(rx::div().w(px(176.0)).min_h_8().justify_center().flex_shrink_0()
+                .tablet(|s| s.w(px(144.0))).mobile(|s| s.w_full().min_h_0())
+                .text_sm().font_medium().text_color(colors().muted_foreground).child(rx::label(label)))
+            .child(rx::div().min_w_0().min_h_8().justify_center().grow(1.0).flex_basis(px(180.0)).child(control)));
+    }
+    rows
+}
+
+/// Shared by the interactive story and test-only configurations. An
+/// isolated fixture has no width switcher or control panel, so its
+/// keyboard order and accessibility checks stay local to its controls.
+pub(crate) fn preview<'b>(
+    story: Story,
+    narrow: rx::Derived<'b, bool>,
+    themes: crate::themes::Themes<'b>,
+    canvas: rx::View<'b>,
+    width: Option<rx::Input<'b, u8>>,
+) -> rx::Element<'b> {
+    use rx::components::{TabBar, Typography};
+    let mut bar = rx::row().items_center().justify_between().gap_2().px_5().py_2().mobile(|s| s.p_3())
+        .border_b_1().border_color(Sides::ALL, colors().border)
+        .child(section(IconName::Eye, M::Canvas));
+    if let Some(width) = width {
+        let width_tabs = TabBar::new(width).id(Ids::Width).segmented()
+            .icon_tab(0u8, IconName::Maximize, M::FullWidth).tab_tooltip(M::FullWidth)
+            .icon_tab(1, IconName::Smartphone, M::Phone).tab_tooltip(M::Phone);
+        bar = bar.child(rx::div().style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s }).child(width_tabs));
+    }
+    let stage = surface().id(Ids::Stage).child(bar)
+        // Only the phone simulation needs a separate backdrop. Keep the
+        // preview mounted, including its focus and edits, across width changes.
+        .child(themes.components(move |_| {
+            let phone = move |cx: &rx::Ctx<'b>| width.is_some_and(|w| cx[w] == 1) && !cx[narrow];
+            rx::row().justify_center().bg(colors().muted)
+                .style_with(move |cx, s| if phone(cx) { s.py_6() } else { s })
+                .child(rx::row().w_full().min_w_0().min_h(px(216.0)).items_center().justify_center()
+                    .bg(colors().background).text_color(colors().foreground)
+                    .style_with(move |cx, s| {
+                        if cx[narrow] { s.px_3().py_6().min_h(px(160.0)) }
+                        else if phone(cx) { s.max_w(px(375.0)).px_3().py_6().rounded_xl().border_1().border_color(Sides::ALL, colors().border) }
+                        else { s.px_12().py_10() }
+                    })
+                    .child(canvas))
+        }));
+
+    rx::div().gap_5().mobile(|s| s.gap_4())
+        .child(rx::div().gap_2()
+            .child(rx::row().items_center().gap_2().text_xs().font_medium().text_color(colors().muted_foreground)
+                .child(rx::label(M::Components))
+                .child(rx::div().size_1().rounded_full().bg(colors().muted_foreground.opacity(0.6)))
+                .child(rx::label(story.group().title())))
+            .child(rx::row().items_center().gap_3()
+                .child(icons::tile(story.gallery_icon(), 40.0))
+                .child(Typography::h1(story.title()).min_w_0().text_3xl().font_bold().tracking_tight().mobile(|s| s.text_2xl())))
+            .child(Typography::paragraph(story.about()).text_base().leading_normal().muted().mobile(|s| s.text_sm())))
+        .child(stage)
+}
+
 /// A story's page: where it is, its title and what it is for, the stage
 /// with the component, and the panel of its controls and code.
 #[view]
 pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) {
     use rx::components::TabBar;
     let Parts { canvas, controls, code } = (story.spec().parts)(cx);
-    // The stage's width: the page's, or a phone's.
     let width = cx.input(0u8);
     let panel = cx.input(0u8);
     // Code, line numbers and diff markers retain their reading order in RTL.
@@ -1288,58 +1372,30 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
     let canvas = if matches!(story, Story::CodeEditor | Story::DiffView) {
         env::provide(env::Layout, code_layout, move |_| canvas)
     } else { canvas };
-    let stage = rx::div().id(Ids::Stage)
-        .rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().shadow_sm()
-        .bg(colors().background)
-        .child(rx::row().items_center().justify_between().gap_2().px_4().py_2().border_b_1().border_color(Sides::ALL, colors().border).bg(colors().muted)
-            .child(rx::row().items_center().gap_2().text_xs().font_semibold().text_color(colors().muted_foreground)
-                .child(rx::div().size_2p5().rounded_full().bg(rgb(0xf87171)))
-                .child(rx::div().size_2p5().rounded_full().bg(rgb(0xfbbf24)))
-                .child(rx::div().size_2p5().rounded_full().bg(rgb(0x34d399)))
-                .child(rx::div().pl_2().child(rx::label(M::Canvas))))
-            .child(rx::div().style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s })
-                .child(TabBar::new(width).id(Ids::Width).segmented().icon_tab(0u8, IconName::Maximize, M::FullWidth).icon_tab(1, IconName::Smartphone, M::Phone))))
-        // The canvas is in the components' theme; the rest, the storybook's.
-        .child(themes.components(move |_| rx::row().justify_center().style_with(move |cx, s| if cx[narrow] { s.px_1() } else { s.px_6() }).py_12().min_h(px(240.0))
-            .bg(colors().muted)
-            .child(rx::row().w_full().items_center().justify_center().style_with(move |cx, s| if cx[narrow] { s.p_2() } else { s.p_6() }).rounded_xl().bg(colors().background).text_color(colors().foreground).shadow_md()
-                .style_with(move |cx, s| if cx[width] == 1 && !cx[narrow] { s.max_w(px(375.0)) } else { s })
-                .child(canvas))));
-    let mut rows = rx::div().id(Ids::Arguments);
-    for (i, (arg, control)) in controls.into_iter().enumerate() {
-        let label = if story == Story::Clipboard && arg == Arg::Cut { M::ArgCutText } else { arg.label() };
-        rows = rows.child(rx::row().items_center().gap_4().flex_wrap().py_3().px_4()
-            .style_with(move |_, s| if i > 0 { s.border_t_1().border_color(Sides::ALL, colors().border) } else { s })
-            .child(rx::div().style_with(move |cx, s| if cx[narrow] { s.w_full() } else { s.w(px(110.0)) }).text_sm().font_mono().text_color(colors().muted_foreground).child(rx::label(label)).flex_shrink_0())
-            .child(rx::div().min_w(px(180.0)).child(control).flex_1()));
-    }
-    let code_block = env::provide(env::Layout, code_layout, move |_| env::provide(env::Theme, Theme::dark().into(), move |_| rx::div().id(Ids::CodeBlock).p_4().bg(rgb(0x0f172a)).text_color(rgb(0xe2e8f0)).font_mono().text_sm()
-        .child(rx::text(move |cx| Text::data(cx[code].clone())))));
-    let addons = rx::div().id(Ids::Panel).rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
-        .child(rx::div().px_2().pt_1().border_b_1().border_color(Sides::ALL, colors().border)
-            .child(TabBar::new(panel).tab(0u8, M::Controls).tab_id(Ids::ControlsTab).tab(1, M::Code).tab_id(Ids::CodeTab)
-                .tab(2, M::SourceCode).tab_id(Ids::SourceTab)))
-        .child(rx::div().style_with(move |cx, s| if cx[panel] == 0 { s } else { s.hidden() }).child(rows))
-        .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block))
-        .child(rx::show(move |cx| cx[panel] == 2).then(move |rx::Row { cx, .. }| {
-            let source = cx.input(String::from(story.starter()));
-            env::provide(env::Layout, code_layout, move |_| rx::components::TextInput::new(source).code().multiline(16).read_only().label(M::SourceCode))
-        }));
-    // Its tests: its own and its component's, run here.
-    let tests = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
-        .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::Test)))
+
+    let preview = preview(story, narrow, themes, canvas, Some(width));
+    // TabBar owns selection, tab-panel visibility and the accessible
+    // relationships. Only mount the full source editor when requested.
+    let code_block = rx::div().id(Ids::CodeBlock).dir(Dir::Ltr).p_5().mobile(|s| s.p_3())
+        .bg(colors().muted.opacity(0.45)).text_color(colors().foreground)
+        .font_mono().text_sm().leading_relaxed().min_w_0().max_h(px(480.0)).scroll_both()
+        .child(rx::text(move |cx| Text::data(cx[code].clone())));
+    let source = rx::show(move |cx| cx[panel] == 2).then(move |rx::Row { cx, .. }| {
+        let source = cx.input(String::from(story.starter()));
+        env::provide(env::Layout, code_layout, move |_| rx::div().p_3().mobile(|s| s.p_2())
+            .child(rx::components::TextInput::new(source).code().multiline(16).read_only().label(M::SourceCode)))
+    });
+    let addons = surface().id(Ids::Panel)
+        .child(TabBar::new(panel).wrap().pt_2()
+            .tab(0u8, M::Controls).tab_id(Ids::ControlsTab).panel(0, arguments(story, controls))
+            .tab(1, M::Code).tab_id(Ids::CodeTab).panel(1, code_block)
+            .tab(2, M::SourceCode).tab_id(Ids::SourceTab).panel(2, source));
+    let tests = surface()
+        .child(rx::div().px_5().py_4().mobile(|s| s.p_3()).border_b_1().border_color(Sides::ALL, colors().border)
+            .child(section(IconName::CircleCheck, M::Test)))
         .child(crate::explorer::card(story));
-    rx::div().gap_5()
-        .child(rx::div().gap_2()
-            .child(rx::row().items_center().gap_1p5().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground)
-                .child(rx::label(M::Components))
-                .child(rx::icon(IconName::ChevronRight).size(Axes::BOTH, px(12.0)))
-                .child(rx::label(story.group().title())))
-            .child(rx::row().items_center().gap_3()
-                .child(icons::tile(story.gallery_icon(), 40.0))
-                .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(story.title()))))
-            .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(story.about()))))
-        .child(stage)
+
+    preview
         .child(addons)
         .child(tests)
 }

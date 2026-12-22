@@ -38,9 +38,18 @@ pub mod tests;
 pub use app::{GalleryMessage, Page, ShellMsg, app};
 pub use stories::{Story, StoryMsg, Arg, story_messages};
 pub use themes::{FlashScope, Preset, Scope, ThemeIds, ThemeMsg};
+#[cfg(all(feature = "rule-reload", debug_assertions, target_os = "linux"))]
+pub use pages::tasks::watch_rules;
 pub use pages::controls::ControlsMsg;
 pub use pages::notebook::Nb;
 pub use pages::design::Ds;
+
+/// Watch the gallery's Rust sources for supported edits. Keep the watcher
+/// alive while running the app so mounted views can receive updates.
+#[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
+pub fn watch_gallery() -> Result<craft_ui::hot::AutoWatcher, alloc::string::String> {
+    craft_ui::hot::automatic!()
+}
 
 /// Lookups over the gallery's semantic tree, shared by its Rust tests and
 /// its `craft_ui_script` scripts: the same function finds the same element
@@ -66,12 +75,12 @@ pub use craft_ui_gpu::web::{craft_gpu_attach, craft_gpu_frame, craft_gpu_frames,
 #[global_allocator]
 static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
 
-// Debug dependencies already link std for diagnostics. Use its panic
-// handler in those builds and keep the standalone release module no_std.
-#[cfg(all(target_arch = "wasm32", not(feature = "gpu"), debug_assertions))]
+// Debug diagnostics and the CLI and hot reload features already link std.
+// Only the standalone release module needs a panic handler of its own.
+#[cfg(all(target_arch = "wasm32", not(feature = "gpu"), any(debug_assertions, feature = "cli", feature = "hot-reload", feature = "auto-reload")))]
 extern crate std;
 
-#[cfg(all(target_arch = "wasm32", not(feature = "gpu"), not(debug_assertions)))]
+#[cfg(all(target_arch = "wasm32", not(any(feature = "gpu", debug_assertions, feature = "cli", feature = "hot-reload", feature = "auto-reload"))))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()

@@ -9,16 +9,71 @@
 //! it reads that theme, so the two never mix, and changing one repaints
 //! only what is under it.
 
+mod preferences;
+use preferences::{Choice, Preferences};
 use alloc::rc::Rc;
 use alloc::string::String;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::rx::components::Toggle;
+use craft_ui::rx::components::Binding;
 use craft_ui::style::Rgba;
 use craft_ui::theme::ColorToken;
 use crate::round;
 use crate::icons::{self, GalleryIcon, IconStyle};
+
+/// The shell, demo surfaces and menus use the same set of neutral tones.
+/// Keep chart and status colors distinguishable even when a custom accent
+/// is very close to the canvas color.
+fn gallery_theme(dark: bool, accent: Rgba) -> Theme {
+    use ColorToken::*;
+    let base = if dark { Theme::dark() } else { Theme::light() };
+    let tone = |night, day| Rgba::from(rgb(if dark { night } else { day }));
+    let canvas = tone(0x0e1219, 0xf3f6f9);
+    let surface = tone(0x191f29, 0xffffff);
+    let panel = tone(0x131922, 0xfcfdff);
+    let text = tone(0xf3f6fc, 0x141d2c);
+    let muted = tone(0xa9b6c9, 0x526278);
+    let edge = tone(0x2c3543, 0xdce3eb);
+    let secondary = tone(0x273140, 0xe9eef4);
+    let hover = secondary.mix(accent, 0.06);
+    let selected = panel.mix(accent, if dark { 0.13 } else { 0.09 });
+    let ink = if accent.contrast_ratio(selected) >= 4.5 { accent } else { text };
+    let good = tone(0x56dbac, 0x00744e);
+    let bad = tone(0xff91a1, 0xb62349);
+    let on_status = if dark { canvas } else { Rgba::WHITE };
+    let mut theme = craft_ui::theme::ThemeEdit::new().radius(8.0).apply(&base);
+    for (key, color) in [
+        (Background, surface), (Foreground, text), (Muted, canvas), (MutedForeground, muted),
+        (Sidebar, panel), (SidebarForeground, text), (SidebarBorder, edge),
+        (SidebarAccent, selected), (SidebarAccentForeground, ink),
+        (Border, edge), (InputBorder, tone(0x465367, 0xc2ccd9)),
+        (Popover, surface), (PopoverForeground, text),
+        (Secondary, secondary), (SecondaryForeground, text),
+        (SecondaryHover, hover), (SecondaryActive, selected),
+        (Accent, hover), (AccentForeground, text),
+        (TabBar, canvas), (TabBarSegmented, canvas), (Tab, canvas),
+        (TabForeground, muted), (TabActive, surface), (TabActiveForeground, text),
+        (List, surface), (ListEven, panel), (ListHead, panel), (ListHover, hover), (ListActive, selected),
+        (Table, surface), (TableEven, panel), (TableHead, panel), (TableHeadForeground, muted),
+        (TableHover, hover), (TableActive, selected), (TableRowBorder, edge),
+        (Success, good), (SuccessForeground, on_status), (Danger, bad), (DangerForeground, on_status),
+        (Info, tone(0x91bfff, 0x285caa)), (InfoForeground, on_status),
+        (Warning, tone(0xffc572, 0x935100)), (WarningForeground, on_status),
+        (ProgressBar, accent), (SliderBar, accent), (Skeleton, tone(0x425066, 0xd4dee9)),
+        (ChartGrid, edge), (ChartBullish, good), (ChartBearish, bad),
+        (Chart1, tone(0x75b9ff, 0x276dc0)), (Chart2, tone(0x51d6b7, 0x008975)),
+        (Chart3, tone(0xa196ff, 0x7561d2)), (Chart4, tone(0xffbf72, 0xc4781c)),
+        (Chart5, tone(0xf68daa, 0xca4776)),
+    ] {
+        theme = theme.with(key, color);
+    }
+    theme.with_accent(accent)
+}
+
+pub(crate) fn dark_theme() -> Theme {
+    gallery_theme(true, rgb(0x62e0c2).into())
+}
 
 /// A theme to pick: a preset, or the one made in the designer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -44,13 +99,13 @@ impl Preset {
     /// Its theme; `Custom` is the designer's.
     pub fn theme(self, custom: &Custom) -> Theme {
         match self {
-            Preset::Dark => Theme::dark(),
-            Preset::Light => Theme::light(),
-            Preset::Midnight => Theme::dark().with_accent(rgb(0x818cf8).into()),
-            Preset::Ocean => Theme::light().with_accent(rgb(0x0369a1).into()).with_extension(IconStyle::Detailed),
-            Preset::Forest => Theme::dark().with_accent(rgb(0x10b981).into()),
-            Preset::Rose => Theme::light().with_accent(rgb(0xe11d48).into()),
-            Preset::Sunset => Theme::dark().with_accent(rgb(0xf97316).into()),
+            Preset::Dark => dark_theme(),
+            Preset::Light => gallery_theme(false, rgb(0x006b60).into()),
+            Preset::Midnight => gallery_theme(true, rgb(0x818cf8).into()),
+            Preset::Ocean => gallery_theme(false, rgb(0x0369a1).into()).with_extension(IconStyle::Detailed),
+            Preset::Forest => gallery_theme(true, rgb(0x10b981).into()),
+            Preset::Rose => gallery_theme(false, rgb(0xe11d48).into()),
+            Preset::Sunset => gallery_theme(true, rgb(0xf97316).into()),
             Preset::Wireframe => Theme::wireframe().with_extension(IconStyle::Diagram),
             Preset::Custom => custom.theme(),
         }
@@ -63,10 +118,7 @@ pub struct Custom { pub dark: bool, pub accent: Rgba, pub radius: f32 }
 
 impl Custom {
     pub fn theme(&self) -> Theme {
-        let base = if self.dark { Theme::dark() } else { Theme::light() };
-        let mut theme = base.with_accent(self.accent);
-        theme.radius = self.radius;
-        theme
+        craft_ui::theme::ThemeEdit::new().radius(self.radius).apply(&gallery_theme(self.dark, self.accent))
     }
 }
 
@@ -75,6 +127,7 @@ const ACCENTS: [u32; 8] = [0x6366f1, 0x8b5cf6, 0xec4899, 0xe11d48, 0xf97316, 0xe
 
 #[messages]
 pub enum ThemeMsg {
+    #[text("System")] System,
     #[text("Dark")] Dark,
     #[text("Light")] Light,
     #[text("Midnight")] Midnight,
@@ -122,7 +175,7 @@ pub enum ThemeMsg {
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ThemeIds { UiTheme, ComponentTheme, Pick(Scope, Preset), DesignerLink, Designer, UseUi, UseComponents, UseBoth, Base, Radius, Preview, Accent(u32) }
+pub enum ThemeIds { UiTheme, ComponentTheme, Pick(Scope, Preset), System(Scope), DesignerLink, Designer, UseUi, UseComponents, UseBoth, Base, Radius, Preview, Accent(u32) }
 
 impl Names<kind::Id> for ThemeIds {}
 
@@ -144,8 +197,8 @@ impl FlashScope {
 /// which flash their updates.
 #[derive(Clone, Copy)]
 pub struct Themes<'b> {
-    pub ui: rx::Input<'b, Preset>,
-    pub components: rx::Input<'b, Preset>,
+    ui: rx::Input<'b, Choice>,
+    components: rx::Input<'b, Choice>,
     pub base: rx::Input<'b, u8>,
     pub accent: rx::Input<'b, Option<Rgba>>,
     pub radius: rx::Input<'b, f32>,
@@ -165,15 +218,37 @@ pub struct Themes<'b> {
 impl<'b> Themes<'b> {
     /// `flash`: which scopes flash their updates at first.
     pub fn new(cx: &mut rx::Ui<'b>, flash: FlashScope) -> Self {
-        let (ui, components) = (cx.input(Preset::Dark), cx.input(Preset::Dark));
-        let (base, accent, radius) = (cx.input(1u8), cx.input(Some(rgb(0x8b5cf6).into())), cx.input(10.0f32));
+        Self::with_preferences(cx, flash, Preferences::new(Choice::Fixed(Preset::Dark)))
+    }
+
+    /// Only the live browser shell persists preferences. A test running
+    /// inside its own harness cannot read or overwrite the user's settings.
+    #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
+    pub fn browser(cx: &mut rx::Ui<'b>, flash: FlashScope) -> Self {
+        let initial = Preferences::load();
+        let themes = Self::with_preferences(cx, flash, initial.clone());
+        let previous = core::cell::RefCell::new(initial);
+        cx.effect(move |cx| Preferences {
+            ui: cx[themes.ui], components: cx[themes.components], custom: cx[themes.custom].clone(),
+        }, move |_, next| {
+            if *previous.borrow() != next {
+                next.save();
+                previous.replace(next);
+            }
+        });
+        themes
+    }
+
+    fn with_preferences(cx: &mut rx::Ui<'b>, flash: FlashScope, pref: Preferences) -> Self {
+        let (ui, components) = (cx.input(pref.ui), cx.input(pref.components));
+        let (base, accent, radius) = (cx.input(pref.custom.dark as u8), cx.input(Some(pref.custom.accent)), cx.input(pref.custom.radius));
         let custom = cx.derive(move |cx| Custom { dark: cx[base] == 1, accent: cx[accent].unwrap_or(rgb(0x8b5cf6).into()), radius: round(cx[radius]) });
-        let ui_theme = cx.derive(move |cx| Rc::new(cx[ui].theme(&cx[custom])));
-        let components_theme = cx.derive(move |cx| Rc::new(cx[components].theme(&cx[custom])));
+        let ui_theme = cx.derive(move |cx| Rc::new(cx[ui].resolve(cx, &cx[custom])));
+        let components_theme = cx.derive(move |cx| Rc::new(cx[components].resolve(cx, &cx[custom])));
         Themes { ui, components, base, accent, radius, custom, ui_theme, components_theme, open_ui: cx.input(false), open_components: cx.input(false), design: cx.input(false), flash: cx.input(flash) }
     }
 
-    fn picked(self, scope: Scope) -> rx::Input<'b, Preset> { match scope { Scope::Ui => self.ui, Scope::Components => self.components } }
+    fn picked(self, scope: Scope) -> rx::Input<'b, Choice> { match scope { Scope::Ui => self.ui, Scope::Components => self.components } }
 
     /// `children` in the components' scope: their theme, and their update
     /// flashes (which hold under it, whatever the storybook's say).
@@ -192,31 +267,34 @@ impl<'b> Themes<'b> {
     }
 
     /// The quick switch: dark or light, for the UI and the components.
-    pub fn dark_toggle(self) -> rx::components::Toggle<'b> {
+    pub fn dark_mode(self) -> Binding<'b, bool> {
         let ui = self.ui;
         let components = self.components;
-        Toggle::new(rx::components::Binding::split(move |cx| cx[ui].theme(&cx[self.custom]).dark, move |cx, dark: bool| {
-            let to = if dark { Preset::Dark } else { Preset::Light };
+        Binding::split(move |cx| cx[self.ui_theme].dark, move |cx, dark: bool| {
+            let to = Choice::Fixed(if dark { Preset::Dark } else { Preset::Light });
             cx[ui] = to;
             cx[components] = to;
-        }))
+        })
     }
 }
 
-/// A theme's colors in a row of dots: its background, foreground,
-/// primary, accent and border.
-fn swatch<'b>(theme: impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b) -> rx::Element<'b> {
-    let mut row = rx::row().items_center().p_1().gap_1().rounded_full().border_1().border_color(Sides::ALL, colors().border)
+/// Keep the main pair in the sidebar so long names leave room for the
+/// chevron. The open menu shows the full palette.
+fn swatch<'b>(theme: impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b, compact: bool) -> rx::Element<'b> {
+    let mut row = rx::row().items_center().rounded_full().border_1().border_color(Sides::ALL, colors().border)
         .style_with({ let theme = theme.clone(); move |cx, s| s.bg(theme(cx).color(ColorToken::Background)) });
-    for token in [ColorToken::Foreground, ColorToken::Primary, ColorToken::Muted, ColorToken::Border] {
+    let tokens = [ColorToken::Foreground, ColorToken::Primary, ColorToken::Muted, ColorToken::Border];
+    let (padding, size, count) = if compact { (2., 10., 2) } else { (4., 12., tokens.len()) };
+    row = row.p(px(padding)).gap(Axes::BOTH, px(padding));
+    for token in tokens.into_iter().take(count) {
         let theme = theme.clone();
-        row = row.child(rx::div().size_3().rounded_full().style_with(move |cx, s| s.bg(theme(cx).color(token))));
+        row = row.child(rx::div().size(Axes::BOTH, px(size)).rounded_full().style_with(move |cx, s| s.bg(theme(cx).color(token))));
     }
     row
 }
 
-fn preset_theme<'b>(themes: Themes<'b>, preset: Preset) -> impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b {
-    move |cx| Rc::new(preset.theme(&cx[themes.custom]))
+fn preset_theme<'b>(themes: Themes<'b>, preset: Choice) -> impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b {
+    move |cx| Rc::new(preset.resolve(cx, &cx[themes.custom]))
 }
 
 impl<'b> Themes<'b> {
@@ -232,11 +310,12 @@ impl<'b> Themes<'b> {
         let trigger = rx::button().id(match scope { Scope::Ui => ThemeIds::UiTheme, Scope::Components => ThemeIds::ComponentTheme })
             .role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
             .aria_label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })
-            .flex_row().items_center().gap_2().w_full().px_2().h_10().rounded_lg().text_sm()
+            .flex_row().items_center().gap_1p5().w_full().px_1().h_9().rounded_lg().text_sm()
             .when(State::Hover, |s| s.bg(colors().accent))
-            .child(rx::div().text_color(colors().muted_foreground).child(rx::label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })).flex_1())
-            .child(swatch(current))
-            .child(rx::div().font_medium().child(rx::text(move |cx| Text::from(cx[picked].title()))))
+            .child(rx::label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })
+                .text_color(colors().muted_foreground).flex_1().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis())
+            .child(swatch(current, true))
+            .child(rx::text(move |cx| Text::from(cx[picked].title())).font_medium().text_no_wrap())
             .child(rx::icon(IconName::ChevronDown).size(Axes::BOTH, px(14.0)).text_color(colors().muted_foreground));
         rx::div().child(Popover::new().open(open).placement(Placement::BottomStart).trigger(trigger)
             .content(move |_| self.presets(scope)))
@@ -251,13 +330,17 @@ impl<'b> Themes<'b> {
         let picked = self.picked(scope);
         let open = self.open(scope);
         let mut list = rx::div().w(px(240.0)).gap_0p5();
-        for preset in Preset::ALL {
-            list = list.child(rx::button().id(ThemeIds::Pick(scope, preset)).role(craft_ui::a11y::Role::MenuItem).focusable().cursor_pointer()
+        for preset in core::iter::once(Choice::System).chain(Preset::ALL.map(Choice::Fixed)) {
+            let id = match preset {
+                Choice::System => ThemeIds::System(scope),
+                Choice::Fixed(p) => ThemeIds::Pick(scope, p),
+            };
+            list = list.child(rx::button().id(id).role(craft_ui::a11y::Role::MenuItem).focusable().cursor_pointer()
                 .aria_label(preset.title())
                 .flex_row().items_center().gap_3().px_2().py_1p5().rounded_md().text_sm()
                 .when(State::Hover, |s| s.bg(colors().accent))
                 .style_with(move |cx, s| if cx[picked] == preset { s.bg(colors().accent).font_semibold() } else { s })
-                .child(swatch(preset_theme(self, preset)))
+                .child(swatch(preset_theme(self, preset), false))
                 .child(rx::div().child(rx::label(preset.title())).flex_1())
                 .child(rx::icon(IconName::Check).size(Axes::BOTH, px(14.0)).style_with(move |cx, s| if cx[picked] == preset { s } else { s.invisible() }))
                 .on(Click, move |cx, _| { cx[picked] = preset; cx[open] = false; }));
@@ -293,9 +376,9 @@ impl<'b> Themes<'b> {
                 .child(Slider::new(self.radius).label(ThemeMsg::Radius).id(ThemeIds::Radius).range(0.0, 20.0).step(1.0).flex_1())
                 .child(rx::div().w(px(48.0)).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| ThemeMsg::Px(round(cx[self.radius]) as u32))))))
             .child(row(ThemeMsg::ApplyTo, rx::row().gap_2().flex_wrap()
-                .child(Button::new(ThemeMsg::UseUi).id(ThemeIds::UseUi).outline().icon(IconName::PanelLeft).on_click(move |cx| cx[self.ui] = Preset::Custom))
-                .child(Button::new(ThemeMsg::UseComponents).id(ThemeIds::UseComponents).outline().icon(IconName::Square).on_click(move |cx| cx[self.components] = Preset::Custom))
-                .child(Button::new(ThemeMsg::UseBoth).id(ThemeIds::UseBoth).primary().icon(IconName::Check).on_click(move |cx| { cx[self.ui] = Preset::Custom; cx[self.components] = Preset::Custom; }))));
+                .child(Button::new(ThemeMsg::UseUi).id(ThemeIds::UseUi).outline().icon(IconName::PanelLeft).on_click(move |cx| cx[self.ui] = Choice::Fixed(Preset::Custom)))
+                .child(Button::new(ThemeMsg::UseComponents).id(ThemeIds::UseComponents).outline().icon(IconName::Square).on_click(move |cx| cx[self.components] = Choice::Fixed(Preset::Custom)))
+                .child(Button::new(ThemeMsg::UseBoth).id(ThemeIds::UseBoth).primary().icon(IconName::Check).on_click(move |cx| { cx[self.ui] = Choice::Fixed(Preset::Custom); cx[self.components] = Choice::Fixed(Preset::Custom); }))));
         // The preview and the palette, in the theme being made.
         let flash = self.flash;
         let preview = env::provide_rule(env::Theme, move |cx| cx[custom_theme].clone(), move |cx| {
@@ -343,8 +426,8 @@ impl<'b> Themes<'b> {
             .child(rx::div().gap_2()
                 .child(rx::row().items_center().gap_3()
                     .child(icons::tile(GalleryIcon::ThemeDesigner, 40.0))
-                    .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(ThemeMsg::Designer))))
-                .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::DesignerAbout))))
+                    .child(rx::div().text_3xl().font_bold().tracking_tight().child(rx::label(ThemeMsg::Designer))))
+                .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::DesignerAbout))))
             .child(rx::grid().gap_6().bounds(size)
                 .style_with(move |cx, s| s.grid_cols(if cx[size].width > 820.0 { 2 } else { 1 }))
                 .child(controls)

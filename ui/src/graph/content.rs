@@ -349,46 +349,40 @@ pub(crate) fn text_align(data: &Node) -> f32 {
 }
 
 impl Graph<'_> {
-    /// The message `el`'s content came from: its one visible text, if that
-    /// was made from a message.
-    pub(crate) fn content_message(&self, el: El) -> Option<crate::name::NameId> {
-        let mut found = None;
-        let mut texts = 0;
-        let mut stack = vec![el];
-        while let Some(id) = stack.pop() {
-            let Some(data) = self.data(id) else { continue };
-            if !Self::visible(data) {
-                continue;
-            }
-            if data.kind == NodeKind::Text && !data.text().is_empty() {
-                texts += 1;
-                found = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.label_message);
-            }
-            stack.extend(self.children(id));
-        }
-        if texts == 1 { found } else { None }
-    }
-
     /// The text shown by `el` and its descendants, for tests and lookups.
     pub(crate) fn text_content(&self, el: El) -> String {
+        self.content_label(el, &mut Vec::new()).0
+    }
+
+    /// Read a control's name in tree order. Only a single visible text
+    /// contributing the whole name can identify the message it came from.
+    pub(super) fn content_label(&self, el: El, stack: &mut Vec<El>) -> (String, Option<crate::name::NameId>) {
         let mut out = String::new();
-        let mut stack = vec![el];
+        let mut message = None;
+        stack.clear();
+        stack.push(el);
         while let Some(id) = stack.pop() {
             let Some(data) = self.data(id) else { continue };
             if !Self::visible(data) {
                 continue;
             }
-            if data.kind == NodeKind::Text && !data.text().is_empty() {
-                if !out.is_empty() {
-                    out.push(' ');
+            if data.kind == NodeKind::Text {
+                let text = data.public_text();
+                if !text.is_empty() {
+                    if out.is_empty() {
+                        message = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.label_message);
+                    } else {
+                        message = None;
+                        out.push(' ');
+                    }
+                    out.push_str(text);
                 }
-                out.push_str(data.public_text());
             }
-            let mut children = self.children(id);
-            children.reverse();
-            stack.extend(children);
+            let from = stack.len();
+            stack.extend(self.tree.children(id));
+            stack[from..].reverse();
         }
-        out
+        (out, message)
     }
 }
 

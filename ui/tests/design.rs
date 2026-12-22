@@ -34,7 +34,7 @@ fn with_layout_changes_its_subtree_and_the_nearest_scope_wins() {
     {
         let seen = std::rc::Rc::new(std::cell::Cell::new(None));
         let probe = seen.clone();
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = column()
             .child(narrow_row(0))
             .child(env::provide(env::Layout, EQUAL, move |_| {
@@ -63,7 +63,7 @@ fn a_design_bundles_tokens_and_rules_and_parts_can_be_overridden() {
         let dark = std::rc::Rc::new(std::cell::Cell::new(false));
         let probe = dark.clone();
         let brand = Design::new().theme(Theme::dark).layout(EQUAL);
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = env::refine(env::Design, brand, move |_| {
             probe.set(craft_ui::theme::theme().dark);
             column()
@@ -92,7 +92,7 @@ const NO: Shrink = Shrink::None;
 #[test]
 fn layout_rules_pass_down_the_tree_and_parents_edit_what_children_get() {
     {
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = column()
             // Equal shares here and below (the default mode cascades).
             .with_layout_edits(LayoutEdit::new().row_items(Shrink::Equal))
@@ -114,7 +114,7 @@ fn layout_rules_pass_down_the_tree_and_parents_edit_what_children_get() {
 #[test]
 fn terminals_are_the_root_or_a_value() {
     {
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = column()
             .child(narrow_row(0))
             // The built-in rules are a value: injected, not a source.
@@ -134,7 +134,7 @@ fn terminals_are_the_root_or_a_value() {
 #[test]
 fn lookups_find_scopes_offering_nodes_and_parents() {
     {
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = env::provide(env::Layout, EQUAL, |_| {
             column()
                 // Inside the scope an element edits its subtree...
@@ -160,7 +160,7 @@ fn lookups_find_scopes_offering_nodes_and_parents() {
 #[test]
 fn a_childs_own_mode_overrides_its_parents_edit() {
     {
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = column()
             .with_layout_edits(LayoutEdit::new().row_items(Shrink::Equal))
             .with_child_layout_edits(Inherit::From(Terminal::Value(LayoutDefaults::NONE)))
@@ -178,7 +178,7 @@ fn a_childs_own_mode_overrides_its_parents_edit() {
 #[test]
 fn inside_a_scope_parents_still_edit_what_children_get() {
     {
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = env::provide(env::Layout, EQUAL, |_| row_editing(0, LayoutEdit::new().row_items(NO)));
                 view
         });
@@ -191,7 +191,7 @@ fn changing_an_edit_relays_the_subtree() {
     {
         let off = HostCell::new(false);
         let off_in = off.clone();
-        let app = Harness::rx(1000.0, 200.0, move |cx| {
+        let app = Harness::rx(1000.0, 200.0, move |_| {
                 let view: View<'_> = column()
             .style_with(move |cx, s| if off_in.get(cx) { s.with_layout_edits(LayoutEdit::new().row_items(Shrink::None)) } else { s })
             .child(column().child(narrow_row(0)))

@@ -31,11 +31,36 @@ impl Graph<'_> {
         None
     }
 
+    /// Resolve after mounting, once per opening. Match the last typed ID
+    /// segment inside this scope, never an identically named background node.
+    pub(crate) fn initial_focus(&self, scope: El, initial: Option<crate::name::NameId>) -> Option<El> {
+        if let Some(name) = initial {
+            let matches = self.exposed_in_order(scope, |_, node| node.id().is_some_and(|id| id.last_name() == name));
+            if let Some(target) = matches.into_iter().find_map(|el| self.entry_focus(el)) {
+                return Some(target);
+            }
+        }
+        // A dismiss button in a sheet header comes first in Tab order.
+        // Prefer the first task in the sheet when opening, keeping Close
+        // available when it is the only stop. Explicit targets win above.
+        let first = self.entry_focus(scope)?;
+        if self.data(first).and_then(|node| node.id())
+            .is_some_and(|id| id.last_name() == crate::name::intern(&crate::name::Part::Close))
+        {
+            return self.entry_focus_except(scope, Some(first)).or(Some(first));
+        }
+        Some(first)
+    }
+
     /// Where focus goes when the scope `el` opens: its first Tab stop;
     /// else its selected focusable element (the chosen option); else its
     /// first focusable one. What an element keeps out of Tab's order
     /// (`State::ArrowsOnly`: a grid row's controls) is no Tab stop here.
     pub(crate) fn entry_focus(&self, el: El) -> Option<El> {
+        self.entry_focus_except(el, None)
+    }
+
+    fn entry_focus_except(&self, el: El, except: Option<El>) -> Option<El> {
         let mut focusable = Vec::new();
         let mut stack = alloc::vec![(el, false)];
         while let Some((at, out)) = stack.pop() {
@@ -43,7 +68,7 @@ impl Graph<'_> {
             if !Self::exposed(data) {
                 continue;
             }
-            if Self::takes_focus(data) {
+            if Some(at) != except && Self::takes_focus(data) {
                 if !data.skip_tab && !out {
                     return Some(at);
                 }
@@ -267,7 +292,8 @@ impl Graph<'_> {
         };
         self.focus.modals.push((el, opener, visible, kind));
         if matches!(kind, FocusScope::Modal | FocusScope::Enter) {
-            self.focus.modal_focus = Some((el, visible));
+            let initial = self.focus.scope_setup.get(&el).and_then(|s| s.initial_focus);
+            self.focus.modal_focus = Some((el, visible, initial));
         }
     }
 
@@ -310,7 +336,7 @@ impl Graph<'_> {
                     self.focus.focus_return = Some(crate::focus::Return::to(target, visible));
                 }
             }
-            if self.focus.modal_focus.is_some_and(|(modal, _)| modal == el) {
+            if self.focus.modal_focus.is_some_and(|(modal, ..)| modal == el) {
                 self.focus.modal_focus = None;
             }
         } else if let Some(focused) = self.focus.focused
@@ -319,7 +345,7 @@ impl Graph<'_> {
         {
             // A focused child went away, but its scope is still open.
             let visible = self.data(focused).is_some_and(|d| d.state & FOCUS_VISIBLE != 0);
-            self.focus.modal_focus = Some((scope, visible));
+            self.focus.modal_focus = Some((scope, visible, None));
         }
     }
 

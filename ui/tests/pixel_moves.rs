@@ -144,7 +144,6 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) {
         .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1())
 }
 
-use craft_ui::app::Harness;
 
 
 fn area(rects: &[craft_ui::render::damage::IRect]) -> i64 {

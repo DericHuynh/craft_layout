@@ -562,7 +562,7 @@ listbox(c, sel).focus(Focus::Roving).virtualized(28.0).option(|t| ..).on_action(
 ### Phase 0: quick wins, no new abstractions (1–2 days)
 
 1. Use `cx.which` for per-row highlight and selection in List (`list.rs:299, 315`), Table (`table.rs:324`), Tree (`tree.rs:206`), Combobox (`combobox.rs:292-293`) and Select (`forms.rs:913`, single choice).
-   - *Test:* a counting rule per row; moving the highlight in a 1,000-row List runs ≤ 2 row rules. Mirror `reactive/tests/scopes.rs::a_selector_runs_the_old_and_the_new_row_alone`.
+   - *Test:* a counting rule per row; moving the highlight in a 1,000-row List runs ≤ 2 row rules. Mirror `reactive/planes/tests/members.rs::members_agree_with_a_rule_per_row_and_run_only_changed_rows`.
 2. Make List, Table and Tree announce the highlight: either claim `aria_active_descendant` on the highlighted row, or move to roving focus.
    - *Test:* an a11y snapshot after Down: the composite's `active_descendant == Some(row.id)` (`A11yNode.active_descendant`, `a11y.rs`).
 3. Give List section wrappers `Role::Group` named by their title (`list.rs:291`).

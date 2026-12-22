@@ -300,3 +300,79 @@ fn a_missed_target_fails_the_recorded_test_instead_of_panicking() {
     let outside = std::panic::catch_unwind(|| { counter().click("#Ids::Nowhere"); });
     assert!(outside.is_err(), "a panic in cargo test");
 }
+
+#[test]
+fn replay_preserves_rotations_clips_layer_alpha_and_icon_strokes() {
+    use craft_ui::components::IconName;
+    use craft_ui::render::{PaintOp, Scene};
+
+    let (_, trace) = trace::record(|| Harness::rx(240., 150., |_| {
+        column().p(px(20.)).child(
+            row().w(px(140.)).h(px(48.)).bg(rgb(0x123456))
+                .visual_rotate(90.).overflow_hidden().rounded(px(6.)).opacity(0.5)
+                .child(craft_ui::rx::icon(IconName::Star).w(px(24.)).h(px(24.)))
+                .child(text(|_| Text::untranslated("Replay")))
+        ).into()
+    }));
+    let original = &trace.actions().next().unwrap().1.frame;
+    let inset = original.clone();
+    let app = Harness::rx(500., 360., move |_| {
+        let inset = inset.clone();
+        column().p(px(40.)).child(
+            div().id(Ids::Count).w(px(180.)).h(px(160.)).opacity(0.5)
+                .paint(move |_, canvas, _| { canvas.scene(inset.clone(), 10., 20., 0.5); })
+        ).into()
+    });
+    let host = app.bounds(Ids::Count);
+    let scene = app.paint();
+    let inset_point = |(x, y): (f32, f32)| (host.x + 10. + x * 0.5, host.y + 20. + y * 0.5);
+    let turn = |scene: &Scene, (x, y): (f32, f32)| scene.iter().find_map(|op| match op {
+        PaintOp::PushTransform { matrix: [a, b, c, d, e, f] } => Some((a * x + c * y + e, b * x + d * y + f)),
+        _ => None,
+    }).expect("the replay keeps the recorded rotation");
+    for p in [(20., 20.), (160., 68.)] {
+        assert_eq!(turn(&scene, inset_point(p)), inset_point(turn(original, p)));
+    }
+    let stroke = |scene: &Scene| scene.iter().find_map(|op| match op {
+        PaintOp::Icon { stroke_width, bounds, .. } => Some((*stroke_width, bounds.width)),
+        _ => None,
+    }).expect("the icon survives replay");
+    let (width, size) = stroke(original);
+    assert_eq!(stroke(&scene), (width, size * 0.5), "stroke units are local to the icon");
+    assert!(scene.iter().any(|op| matches!(op, PaintOp::PushClip { radius, .. } if radius[0] == 3.)));
+    assert!(scene.iter().any(|op| matches!(op, PaintOp::PushLayer { opacity } if *opacity == 0.5)));
+    let alpha = |scene: &Scene| scene.iter().filter_map(|op| match op {
+        PaintOp::Quad { opacity, .. } | PaintOp::Icon { opacity, .. } | PaintOp::Glyphs { opacity, .. } => Some(*opacity),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let old = alpha(original);
+    assert!(old.len() >= 3, "record a quad, icon and glyphs");
+    assert_eq!(alpha(&app.paint_of(Ids::Count)), old.iter().map(|a| a * 0.5).collect::<Vec<_>>());
+}
+
+#[test]
+fn changing_a_replayed_rotation_damages_the_turned_extent() {
+    use std::rc::Rc;
+    let capture = |degrees| Rc::new(Harness::rx(220., 200., move |_| {
+        column().p(px(40.)).child(
+            row().w(px(120.)).h(px(30.)).visual_rotate(degrees).overflow_hidden().bg(rgb(0xeeeeee))
+                .child(text(|_| Text::untranslated("Turned ink")))
+        ).into()
+    }).paint());
+    let frames = [capture(90.), capture(180.)];
+    let mut app = craft_ui::web::WebApp::rx(480., 320., move |cx| {
+        let frames = frames.clone();
+        let n = cx.input(0usize);
+        column().p(px(20.))
+            .child(Button::new(Text::untranslated("Rotate")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+            .child(div().w(px(260.)).h(px(220.)).paint(move |cx, canvas, _| {
+                canvas.scene(frames[cx[n] % 2].clone(), 15., 35., 0.75);
+            })).into()
+    });
+    app.check_frames();
+    app.frame(0.);
+    for i in 1..=3 {
+        app.harness().click(Ids::More);
+        app.frame(i as f64 * 17.);
+    }
+}

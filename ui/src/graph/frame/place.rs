@@ -205,17 +205,31 @@ pub(super) fn mapped(op: &PaintOp, a: Affine2) -> PaintOp {
         PaintOp::Path { bounds, view, commands, fill, stroke, opacity } => {
             PaintOp::Path { bounds: a.rect(bounds), view: *view, commands: commands.clone(), fill: *fill, stroke: stroke.map(|(color, width)| (color, width * k)), opacity: *opacity }
         }
+        // The renderer scales the icon's 24-unit view box, stroke included.
         PaintOp::Icon { bounds, data, color, stroke_width, fill, opacity } => {
-            PaintOp::Icon { bounds: a.rect(bounds), data, color: *color, stroke_width: stroke_width * k, fill: *fill, opacity: *opacity }
+            PaintOp::Icon { bounds: a.rect(bounds), data, color: *color, stroke_width: *stroke_width, fill: *fill, opacity: *opacity }
         }
         PaintOp::Image { bounds, image, opacity } => PaintOp::Image { bounds: a.rect(bounds), image: *image, opacity: *opacity },
         PaintOp::PushClip { bounds, radius, corners } => PaintOp::PushClip { bounds: a.rect(bounds), radius: shown_radii(radius, k, &a.rect(bounds)), corners: *corners },
+        PaintOp::PushTransform { matrix } => {
+            // Points in a replay have already moved through the inset map A.
+            // Conjugate each nested transform M so M'(A(p)) = A(M(p)).
+            let [xx, yx, xy, yy, x, y] = *matrix;
+            let xy = if a.sy != 0.0 { xy * (a.sx / a.sy) } else { 0.0 };
+            let yx = if a.sx != 0.0 { yx * (a.sy / a.sx) } else { 0.0 };
+            PaintOp::PushTransform { matrix: [
+                xx, yx, xy, yy,
+                a.sx * x + a.tx - xx * a.tx - xy * a.ty,
+                a.sy * y + a.ty - yx * a.tx - yy * a.ty,
+            ] }
+        }
         other => other.clone(),
     }
 }
 
 /// `el`'s layout bounds in device pixels of its content space (the pixels
 /// they touch), as its segment records them.
+#[cfg(feature = "std")]
 pub(crate) fn device_bounds(tree: &Elements, el: El, data: &Node, scale: f32) -> Option<IRect> {
     device_bounds_in(tree, el, data, scale, origin_px(tree, el))
 }

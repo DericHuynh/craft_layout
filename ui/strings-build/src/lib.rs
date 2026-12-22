@@ -447,7 +447,7 @@ impl Parser {
 /// choice by a fact about a term by the variant for that fact.
 fn resolve(pattern: &[Element], terms: &[Term], inside: &mut Vec<String>, form: Option<&(String, String)>, at: usize) -> Result<Vec<Element>, Diagnostic> {
     let mut out: Vec<Element> = Vec::new();
-    let mut push = |out: &mut Vec<Element>, elements: Vec<Element>| {
+    let push = |out: &mut Vec<Element>, elements: Vec<Element>| {
         for element in elements {
             match (out.last_mut(), element) {
                 (Some(Element::Text(last)), Element::Text(more)) => last.push_str(&more),

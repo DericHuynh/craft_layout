@@ -92,3 +92,34 @@ fn a_committed_select_choice_clears_the_native_error_and_allows_the_next_click()
         assert_eq!(app.text(Ids::Count), "1");
     }
 }
+
+#[test]
+fn disabled_select_cannot_be_cleared() {
+    let mut app = Harness::rx(500.0, 300.0, |cx| {
+        let choice = cx.input(Some("Rust"));
+        Select::labeled(choice, |_, language| Text::untranslated(*language))
+            .items(["Rust", "Go"])
+            .accessibility_label(Text::untranslated("Language"))
+            .disabled(|_| true).clearable().w(px(220.0)).into()
+    });
+    app.click(Target::Named("Clear"));
+    assert_eq!(field(&app).value_text.as_deref(), Some("Rust"));
+    assert_eq!(field(&app).expanded, Some(false));
+}
+
+#[test]
+fn select_all_in_a_multi_select_skips_disabled_options() {
+    let mut app = Harness::rx(500.0, 300.0, |cx| {
+        let choices = cx.input(Vec::<&'static str>::new());
+        Select::new(choices).items(["Rust", "Go", "Ruby"])
+            .accessibility_label(Text::untranslated("Language"))
+            .disabled_items(|item| *item == "Go").id(Ids::Language).w(px(220.0)).into()
+    });
+    app.click(Ids::Language);
+    app.press_with(Key::Char('a'), Modifiers { control: true, ..Modifiers::default() });
+    let selected: Vec<_> = app.accessibility().into_iter()
+        .filter(|node| node.role == Role::Option && node.selected == Some(true))
+        .map(|node| node.name).collect();
+    assert_eq!(selected, ["Rust", "Ruby"]);
+    assert!(!field(&app).value_text.unwrap().contains("Go"));
+}

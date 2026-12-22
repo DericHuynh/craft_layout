@@ -158,6 +158,12 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 base.refine(&style);
                 work.push(Work::RestoreStyle(Some(style)));
             }
+            // A component can pass a motion choice through its style,
+            // including through named parts. Keep explicit element masks.
+            let transition = transition.or_else(|| base.component_motion().map(|motion| {
+                use crate::motion::Props;
+                (Props::COLORS | Props::OPACITY | Props::TRANSFORM, motion)
+            }));
             // Conditional styles that came with its style (a component's or a
             // look's `.when`) are its own conditions.
             super::element::take_layers(&mut conditions, &mut base);
@@ -172,7 +178,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 reactive
             };
             let Semantics { role, label, description, role_description, live, href, value, value_text, controls, label_source, description_source, details_source, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
-            let Overlay { anchor, anchor_point, modal, restore_target, restore_callback, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
+            let Overlay { drag, anchor, anchor_point, modal, initial_focus, restore_target, restore_callback, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas, flash } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
@@ -266,9 +272,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // Which conditions hold, a bit each: an output of the layout
             // family, from the graph's state.
             let holding: Option<Derived<'b, u64>> = if conditions.is_empty() { None } else {
-                if conditions.iter().any(|(c, _)| c.terms().iter().any(|k| matches!(k, crate::condition::Kind::Has(_)))) { graph::with(|graph| graph.watch_has(el)); }
                 let tests: Rc<[crate::condition::Condition]> = conditions.iter().map(|(c, _)| c.clone()).collect();
-                Some(super::layout::track_new(cx, el, super::layout::Track::Conditions(tests), super::layout::pick_conditions, 0))
+                Some(super::layout::track_new(cx, el, super::layout::Track::conditions(tests), super::layout::pick_conditions, 0))
             };
             // The inspector's layers: what each style layer sets.
             if crate::condition::recording_layers() {
@@ -322,12 +327,13 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 // first run gives the style it was made with (no condition
                 // holds yet): nothing to send.
                 let site = Rc::new(super::bind::StyleSite { layout, theme: own_theme.clone(), conditions, resolved: Default::default() });
-                let target = super::bind::StyleTarget { el, site, holding: None, made_with: reactive.is_empty() };
+                let target = super::bind::StyleTarget { el, site, made_with: reactive.is_empty() };
                 cx.bind(families.style, target, style_rule(super::template::style(base), reactive, holding, themed));
             }
-            if !handlers.is_empty() {
+            if !handlers.is_empty() || drag.is_some() {
                 let mut bound = crate::events::Handlers::default();
                 for bind in handlers { bind(&mut bound, cx, Some(crate::view::ElementRef(el))); }
+                if let Some(source) = drag { source.attach(cx, &mut bound, None); }
                 // Focus may have come to it (a modal's first field) before
                 // its handlers were in place: it hears it now.
                 let (has, within) = graph::with(|graph| match graph.focus.focused {
@@ -351,7 +357,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     graph::send(Command::Anchor(el, Some(crate::graph::AnchorSpec { to, placement, gap, point })));
                 });
             }
-            if let Some(kind) = modal { graph::send(Command::FocusScope(el, kind)); }
+            if let Some(kind) = modal { graph::send(Command::FocusScope(el, kind, initial_focus)); }
             if let Some(target) = restore_target { cx.rule_effect(move |cx| cx[target], move |_, target| graph::send(Command::RestoreTarget(el, target.map(|r| r.0)))); }
             if let Some(callback) = restore_callback { graph::send(Command::RestoreCallback(el, callback)); }
             if let Some(f) = dismiss {

@@ -27,22 +27,6 @@ fn font_runs(fonts: Option<Vec<u32>>, primary: u32, start: u32, end: u32, mut em
 
 pub(crate) const UNCLIPPED: IRect = IRect { x0: i32::MIN / 4, y0: i32::MIN / 4, x1: i32::MAX / 4, y1: i32::MAX / 4 };
 
-/// `rects` less `holes`.
-pub(super) fn less(rects: Vec<IRect>, holes: &[IRect]) -> Vec<IRect> {
-    let mut rects = rects;
-    let mut part = Vec::new();
-    for hole in holes {
-        let mut next = Vec::with_capacity(rects.len());
-        for piece in rects {
-            part.clear();
-            damage::subtract::<crate::memory::Heap>(&piece, hole, &mut part);
-            next.extend(part.iter().copied().filter(|p| !damage::is_empty(p)));
-        }
-        rects = next;
-    }
-    rects
-}
-
 /// `r` moved by `shift` (see `space::shifted`, verified).
 pub(super) fn shifted(r: IRect, (dx, dy): (i32, i32)) -> IRect {
     crate::space::shifted(&crate::space::bounded(&r), dx, dy)
@@ -194,7 +178,7 @@ pub(super) fn run_footprint(text: &mut TextSystem, glyphs: &GlyphPlanes, font: u
     if b[0] > b[2] { IRect::default() } else { px(b[0], b[1], b[2], b[3], scale, 0) }
 }
 
-/// A conservative footprint of `op`: every pixel the canvas renderer can
+/// A conservative footprint of `op`: every pixel a renderer can
 /// change while drawing it, antialiasing and shadows included. Shapes shade
 /// only the pixels their outline touches; shadows blur beyond it. A glyph
 /// run's is `run`, from its glyphs.
@@ -255,19 +239,63 @@ pub(super) fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
     }
 }
 
+/// A dirty walk can reuse the previous element's retired allocations
+/// once the diff has read both segments. One head and two small bodies
+/// per frame, keeping text buffers separate from boxes with no glyphs.
+#[derive(Default)]
+pub(super) struct SegmentRecycle {
+    head: Option<Box<SegmentHead>>,
+    bodies: [Option<Box<SegmentBody>>; 2],
+}
+
+impl SegmentRecycle {
+    pub(super) fn retire(&mut self, kind: NodeKind, old: Segment) {
+        let Some(mut head) = old.head else { return };
+        if let Some(body) = head.body.take() {
+            self.keep_body(kind, body);
+        }
+        *head = SegmentHead::default();
+        self.head = Some(head);
+    }
+
+    fn keep_body(&mut self, kind: NodeKind, mut body: Box<SegmentBody>) {
+        let slot = &mut self.bodies[usize::from(kind == NodeKind::Text)];
+        if slot.is_some() { return; }
+        // Refuse a previous frame's document or chart sized arrays.
+        // Exhaustive destructuring makes adding a field require a reset.
+        let SegmentBody { ops, glyphs: GlyphPlanes { ids, x, y }, footprints, opaque, flat, clip, transformed_glyphs } = &mut *body;
+        if ops.capacity().max(footprints.capacity()).max(opaque.capacity()).max(flat.capacity()) > 16
+            || ids.capacity().max(x.capacity()).max(y.capacity()) > 256
+        {
+            return;
+        }
+        ops.clear();
+        ids.clear();
+        x.clear();
+        y.clear();
+        footprints.clear();
+        opaque.clear();
+        flat.clear();
+        *clip = None;
+        *transformed_glyphs = false;
+        *slot = Some(body);
+    }
+}
+
 /// Compute `el`'s segment from its style, layout and inherited state.
 pub(crate) fn compute_segment(tree: &Elements, text: &mut TextSystem, el: El, data: &Node, inherited: &Inherited, scale: f32) -> Segment {
-    compute_segment_at(tree, text, el, data, inherited, scale, || raw_bounds(tree, el))
+    // The reference path always starts with fresh storage.
+    compute_segment_at(tree, text, el, data, inherited, scale, || raw_bounds(tree, el), &mut SegmentRecycle::default())
 }
 
 /// `compute_segment` for an element whose `raw_bounds` `bounds` gives.
-pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El, data: &Node, inherited: &Inherited, scale: f32, bounds: impl FnOnce() -> Option<Bounds>) -> Segment {
-    let mut segment = Segment::default();
+pub(super) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El, data: &Node, inherited: &Inherited, scale: f32, bounds: impl FnOnce() -> Option<Bounds>, recycle: &mut SegmentRecycle) -> Segment {
     if !inherited.visible || !Graph::visible(data) {
-        return segment;
+        return Segment::default();
     }
     // Built where it is laid out, then moved where it shows (`mapped`).
-    let Some(absolute) = bounds() else { return segment };
+    let Some(absolute) = bounds() else { return Segment::default() };
+    let mut segment = Segment { head: recycle.head.take(), ..Segment::default() };
     let shown = tree.view(el).map_or(Affine2::IDENTITY, transform_of);
     // Local unless it is turned or reads its children's places (gap rules).
     let (bounds, origin, local) = if is_local(data, &shown) {
@@ -281,10 +309,13 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
     let sided_style = sided(data);
     let style = &*sided_style;
     segment.bounds = px_bounds(&shown.rect(&bounds), 0.0, scale, 0);
-    let mut body = SegmentBody::default();
+    // Keep the initial body on the stack. Empty boxes never need a heap body.
+    let mut spare = recycle.bodies[usize::from(data.kind == NodeKind::Text)].take();
+    let mut fresh = SegmentBody::default();
+    let body = spare.as_deref_mut().unwrap_or(&mut fresh);
     let ops = &mut body.ops;
     let glyphs = &mut body.glyphs;
-    // Whether a recorded scene brought clips or layers (`CanvasOp::Scene`).
+    // Whether a recorded scene brought clips, transforms or layers (`CanvasOp::Scene`).
     let mut groups = false;
     if style.visible.unwrap_or(!inherited.hidden) {
         let has_border = style.border.iter().any(|&w| w > 0.0);
@@ -498,32 +529,41 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
                             ops.push(PaintOp::Glyphs { font, size: *size, color: *color, skew: 0.0, opacity, start, end });
                         });
                     }
-                    CanvasOp::Scene { scene, x, y, scale } => {
-                        // Its operations mapped into place; its glyphs after ours.
-                        let at = Affine2 { sx: *scale, sy: *scale, tx: bounds.x + x, ty: bounds.y + y };
+                    CanvasOp::Scene { scene, x, y, scale: zoom } => {
+                        // Trace frames already use logical coordinates. Resolve
+                        // device offsets in a raw frame before scaling it.
+                        let resolved;
+                        let scene = if scene.iter().any(|op| matches!(op, PaintOp::Shift { .. })) {
+                            resolved = scene.resolved(scale);
+                            &resolved
+                        } else {
+                            scene.as_ref()
+                        };
+                        let at = Affine2 { sx: *zoom, sy: *zoom, tx: bounds.x + x, ty: bounds.y + y };
                         let offset = glyphs.len() as u32;
-                        // Its clips and layers stay, balanced (a group left
-                        // open would hold the rest of the frame). A rotation
-                        // draws unrotated and a `Shift` goes: an element's
-                        // operations stay axis-aligned, landing at its own
-                        // shift (`append_op`, `PaintOp::Shift`).
-                        let mut open: Vec<bool> = Vec::new();
+                        let mut open = 0usize;
                         for op in scene.iter() {
-                            match op {
-                                PaintOp::PushTransform { .. } => { open.push(false); continue; }
-                                PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } => { open.push(true); groups = true; }
-                                PaintOp::PopClip => if open.pop() != Some(true) { continue },
-                                PaintOp::Shift { .. } => continue,
-                                _ => {}
-                            }
-                            ops.push(match mapped(op, at) {
-                                PaintOp::Glyphs { font, size, color, skew, opacity: own, start, end } => {
-                                    PaintOp::Glyphs { font, size, color, skew, opacity: own * opacity, start: start + offset, end: end + offset }
+                            let mut op = mapped(op, at);
+                            match &mut op {
+                                PaintOp::PushTransform { .. } | PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } => {
+                                    open += 1;
+                                    groups = true;
                                 }
-                                other => other,
-                            });
+                                PaintOp::PopClip if open == 0 => continue,
+                                PaintOp::PopClip => open -= 1,
+                                PaintOp::Shift { .. } => continue,
+                                PaintOp::Glyphs { opacity: own, start, end, .. } => {
+                                    *own *= opacity;
+                                    *start += offset;
+                                    *end += offset;
+                                }
+                                PaintOp::Quad { opacity: own, .. } | PaintOp::Path { opacity: own, .. }
+                                | PaintOp::Icon { opacity: own, .. } | PaintOp::Image { opacity: own, .. } => *own *= opacity,
+                            }
+                            ops.push(op);
                         }
-                        ops.extend(open.into_iter().filter(|&kept| kept).map(|_| PaintOp::PopClip));
+                        // An incomplete recording cannot clip the rest of the host.
+                        ops.extend((0..open).map(|_| PaintOp::PopClip));
                         let placed = &scene.glyphs;
                         glyphs.ids.extend_from_slice(&placed.ids);
                         glyphs.x.extend(placed.x.iter().map(|x| at.sx * x + at.tx));
@@ -538,7 +578,7 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
         }
     }
     if !shown.is_identity() {
-        body.ops = body.ops.iter().map(|op| mapped(op, shown)).collect();
+        for op in &mut body.ops { *op = mapped(op, shown); }
         for x in &mut body.glyphs.x {
             *x = shown.sx * *x + shown.tx;
         }
@@ -546,21 +586,21 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
             *y = shown.sy * *y + shown.ty;
         }
     }
-    body.footprints = body
-        .ops
-        .iter()
-        .map(|op| {
-            let run = match *op {
-                PaintOp::Glyphs { font, size, skew, start, end, .. } => run_footprint(text, &body.glyphs, font, size, skew, start as usize, end as usize, scale),
-                _ => IRect::default(),
-            };
-            footprint(op, run, scale)
-        })
-        .collect();
-    body.opaque = body.ops.iter().map(|op| opaque_of(op, scale)).collect();
-    body.flat = body.ops.iter().zip(&body.opaque).map(|(op, &(opaque, _))| flat_of(op, opaque, scale)).collect();
+    body.footprints.reserve_exact(body.ops.len());
+    body.opaque.reserve_exact(body.ops.len());
+    body.flat.reserve_exact(body.ops.len());
+    for op in &body.ops {
+        let run = match *op {
+            PaintOp::Glyphs { font, size, skew, start, end, .. } => run_footprint(text, &body.glyphs, font, size, skew, start as usize, end as usize, scale),
+            _ => IRect::default(),
+        };
+        let opaque = opaque_of(op, scale);
+        body.footprints.push(footprint(op, run, scale));
+        body.opaque.push(opaque);
+        body.flat.push(flat_of(op, opaque.0, scale));
+    }
     if groups {
-        nested_groups(&mut body);
+        nested_groups(body, scale);
     }
     segment.drawn = body.footprints.iter().fold(IRect::default(), |drawn, footprint| damage::union(&drawn, footprint));
     if clips(data) {
@@ -577,34 +617,56 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
         segment.drawn = IRect::default();
     }
     if !body.ops.is_empty() || body.clip.is_some() {
-        segment.body = Some(Box::new(body));
+        segment.body = Some(spare.unwrap_or_else(|| Box::new(fresh)));
+    } else if let Some(body) = spare {
+        recycle.keep_body(data.kind, body);
     }
     segment.set_local(local);
     segment.translate(origin.0, origin.1);
     segment
 }
 
-/// A recorded scene's clips and layers inside a segment: each `PushClip`
-/// or `PushLayer` and its `PopClip` take the footprint of what they hold,
-/// so that a clip changing damages what it shapes (a unit's identity holds
-/// no clip). What they hold covers nothing wholly: a clip may cut it.
-fn nested_groups(body: &mut SegmentBody) {
+/// A recorded frame's groups live inside one segment. Changes to either
+/// delimiter must damage everything drawn through it. Clips and transforms
+/// also invalidate the original opaque interiors of their contents.
+fn nested_groups(body: &mut SegmentBody, scale: f32) {
+    // Each drawable contributes only to its innermost group. On close,
+    // forward the group's union once to its parent, even for deeply
+    // nested clips. All footprints are in the same device space.
+    struct Group {
+        start: usize,
+        outer: Option<Mat>,
+        held: IRect,
+    }
     let mut open = Vec::new();
+    let mut transform: Option<Mat> = None;
     for i in 0..body.ops.len() {
         match body.ops[i] {
-            PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } => open.push(i),
-            PaintOp::PopClip => {
-                if let Some(start) = open.pop() {
-                    let held = body.footprints[start + 1..i].iter().fold(IRect::default(), |held, footprint| damage::union(&held, footprint));
-                    body.footprints[start] = held;
-                    body.footprints[i] = held;
-                }
+            PaintOp::PushTransform { matrix: [a, b, c, d, e, f] } => {
+                open.push(Group { start: i, outer: transform, held: IRect::default() });
+                let local = Mat { a, b, c, d, e: e * scale, f: f * scale };
+                transform = Some(transform.map_or(local, |outer| outer.then(local)));
             }
-            _ if !open.is_empty() => {
+            PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } => {
+                open.push(Group { start: i, outer: transform, held: IRect::default() });
+            }
+            PaintOp::PopClip => {
+                let Some(Group { start, outer, held }) = open.pop() else { continue };
+                body.footprints[start] = held;
+                body.footprints[i] = held;
+                transform = outer;
+                if let Some(parent) = open.last_mut() { parent.held = damage::union(&parent.held, &held); }
+            }
+            _ => {
+                let Some(group) = open.last_mut() else { continue };
+                if let Some(matrix) = transform {
+                    body.footprints[i] = matrix.rect(body.footprints[i]);
+                    body.transformed_glyphs |= matches!(body.ops[i], PaintOp::Glyphs { .. });
+                }
+                group.held = damage::union(&group.held, &body.footprints[i]);
                 body.opaque[i] = (IRect::default(), 0);
                 body.flat[i] = [IRect::default(); 2];
             }
-            _ => {}
         }
     }
 }
@@ -632,11 +694,16 @@ pub(super) fn localized(bounds: &Bounds, scale: f32) -> (Bounds, (i32, i32), Opt
     }
 }
 
-/// `op` moved by `(dx, dy)` logical pixels; glyph runs move with their
-/// planes (see `append_op`).
-/// Append `segment`'s operation `index` to `scene`, moved by `(dx, dy)`.
-pub(crate) fn append_op(scene: &mut Scene, segment: &Segment, index: usize, (dx, dy): (f32, f32)) {
+/// Append an operation at the segment origin. An embedded transform acts
+/// after the renderer's Shift, so its pivot must include the place offset too.
+pub(crate) fn append_op(
+    scene: &mut Scene, segment: &Segment, index: usize, (dx, dy): (f32, f32), shift: (f32, f32),
+) {
     match segment.ops[index] {
+        PaintOp::PushTransform { .. } => {
+            let translation = Affine2 { tx: dx + shift.0, ty: dy + shift.1, ..Affine2::IDENTITY };
+            scene.ops.push(mapped(&segment.ops[index], translation));
+        }
         PaintOp::Glyphs { font, size, color, skew, opacity, start, end } => {
             let base = scene.glyphs.len() as u32;
             let (s, e) = (start as usize, end as usize);

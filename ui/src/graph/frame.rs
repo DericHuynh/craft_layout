@@ -18,13 +18,13 @@
 //! opaquely; subtrees whose extent misses it are skipped, and long child
 //! lists are searched through an index of their extents.
 //!
-//! The decisions (an element's diff, occlusion, widening, the child index)
-//! are made by functions verified in place, in `crate::plan` and
-//! `crate::prune`; this module walks the tree and hands them flat data.
+//! Diff, occlusion and widening use functions verified in place in
+//! `crate::plan`. The incremental child index is checked against the
+//! verified flat reference in `crate::prune` by the index tests.
 //!
 //! `ui/proofs/repaint.rs` proves, with Verus, that the canvas then equals a
 //! full repaint at every pixel, given premises that `check_frame` tests
-//! against a fresh full paint and `wasm-demo/www/pixels.html` tests in a
+//! against a fresh full paint and `wasm-demo/headless/pixels.html` tests in a
 //! browser.
 //!
 //! The stages, in the order `Graph::paint_frame` runs them, each in its
@@ -141,8 +141,8 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The passes with their shifts folded into the coordinates
-    /// (`Scene::resolved`), as the 2D canvas draws them.
+    /// The root passes with shifts folded into the coordinates
+    /// (`Scene::resolved`) for comparison against a full paint.
     pub fn resolved(mut self, scale: f32) -> Frame {
         for pass in &mut self.passes {
             *pass = pass.resolved(scale);
@@ -187,30 +187,35 @@ impl Graph<'_> {
         }
         self.take_moved();
         self.demand_rect = self.demand();
-        self.wake_stale();
         let theme = crate::theme::current_theme();
         if !self.painted_theme.as_ref().is_some_and(|painted| alloc::rc::Rc::ptr_eq(painted, &theme)) {
             self.painted_theme = Some(theme);
             self.full_repaint = true;
         }
         self.frame += 1;
-        let mut scratch = Scratch { flash: self.flash_active(), ..Scratch::default() };
         let canvas = self.viewport_px();
-        let full = core::mem::take(&mut self.full_repaint);
+        // The canvas needs every pixel after a resize, including previously
+        // clipped pixels. The segments are cached in content space, so
+        // unchanged ones can be replayed through the new viewport directly.
+        let rebuild = core::mem::take(&mut self.full_repaint);
+        let full = core::mem::take(&mut self.canvas_cleared) || rebuild;
+        let mut scratch = Scratch { full, flash: self.flash_active(), ..Scratch::default() };
         // Concentric corners follow the layout just solved.
         self.resolve_concentric();
         // Which layers composite this frame, before anything paints.
         self.update_layers();
+        // Evaluate waiting segments in the same layer space as recompute.
+        // A resize can demote a layer until its backdrop is repainted.
+        self.wake_stale();
         drop(s_pre);
         let s_rc = crate::stages::span("paint.recompute");
-        if full {
+        if rebuild {
             for el in core::mem::take(&mut self.dirty) {
                 if let Some(data) = self.data_mut(el) {
                     data.queued = 0;
                 }
             }
             let body = self.body;
-            scratch.full = true;
             self.recompute(body, &Inherited::root(), &Place::root(canvas), None, true, &mut scratch);
         } else {
             self.recompute_dirty(&mut scratch);
@@ -224,6 +229,7 @@ impl Graph<'_> {
         // (effect roots coming or going) repaint in this frame too.
         if self.compositing && (full || !self.candidates.is_empty() || !self.damage.is_empty()) && self.backdrops_changed() {
             self.update_layers();
+            self.wake_stale();
             scratch.full = false;
             self.recompute_dirty(&mut scratch);
             self.settle_bounds();

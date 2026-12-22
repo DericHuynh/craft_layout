@@ -215,7 +215,7 @@ reader, with no per-key updates.
 ## Minor
 
 1. **`Keyed` isn't re-exported** (`model.rs`). Naming it in a struct needs a
-   direct `craft_reactive` dependency, and the `'static` in
+   direct dependency on the original engine, and the `'static` in
    `Keyed<'static, ..>` is engine detail. `Input` and `Derived` are
    re-exported from `craft_ui::rx`.
 2. **A selection has no length limit** (`dashboard.rs`). "The 8 most recent"

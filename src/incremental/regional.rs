@@ -974,21 +974,23 @@ pub(crate) fn replay_root<A: Scene + ?Sized>(
     proof! { document_root_closes_region(scene.order(), root); }
     *scene.viewport() = window;
     let ticket = scene.record(root).topology_index();
-    let snapshot = scene.take_topology();
-    if snapshot.is_none() {
-        let window = *scene.sizing_window();
-        match block::replay(scene, root, window) {
-            block::Attempt::Measured(computed) => {
-                scene.reset_edits(plan::empty_counts());
-                scene.note_flow(true);
-                return root_result(IncrementalRelayoutOutcome::Success { computed },
-                    #[cfg(verus_keep_ghost)] root_work(root, true, None, before, Some(Ok(computed)), None, no_root_preparation()));
+    let snapshot = match scene.take_topology() {
+        Some(snapshot) => Some(snapshot),
+        None => {
+            let window = *scene.sizing_window();
+            match block::replay(scene, root, window) {
+                block::Attempt::Measured(computed) => {
+                    scene.reset_edits(plan::empty_counts());
+                    scene.note_flow(true);
+                    return root_result(IncrementalRelayoutOutcome::Success { computed },
+                        #[cfg(verus_keep_ghost)] root_work(root, true, None, before, Some(Ok(computed)), None, no_root_preparation()));
+                }
+                block::Attempt::Rejected => return root_result(replay.fallback(),
+                    #[cfg(verus_keep_ghost)] root_work(root, true, None, before, Some(Err(())), None, no_root_preparation())),
+                block::Attempt::Unsupported => None,
             }
-            block::Attempt::Rejected => return root_result(replay.fallback(),
-                #[cfg(verus_keep_ghost)] root_work(root, true, None, before, Some(Err(())), None, no_root_preparation())),
-            block::Attempt::Unsupported => {}
         }
-    }
+    };
     scene.reset_edits(plan::empty_counts());
     let Some(measured) = sizing_pass::measure_region::<_, A::Memory, true>(scene, root) else {
         #[cfg(verus_keep_ghost)]
