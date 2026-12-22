@@ -132,7 +132,7 @@ fn run(seed: u64) {
                 let compare = |a: &i64, b: &i64| { tick(); (b / 3).cmp(&(a / 3)) };
                 let mut todo = &steps[..];
                 match sort {
-                    Sort::Key => go!(cx, from!(c => c.skip(0)), todo, end, read, [. .]),
+                    Sort::Key => go!(cx, from!(c => c.rev().rev()), todo, end, read, [. .]),
                     Sort::Compare => go!(cx, from!(c => c.sort_by(compare)), todo, end, read, [. .]),
                     Sort::By(n) => {
                         let by = move |cx: &Cx, k: &u32, v: &i64| { tick(); key(n, *k, *v, read(cx, n, *k)) };

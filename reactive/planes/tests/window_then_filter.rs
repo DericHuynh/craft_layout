@@ -4,6 +4,7 @@
 //! `random_windows.rs` tries every mixture.
 use craft_planes::{Cx, Keyed, Shared, root};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -55,8 +56,8 @@ fn a_filter_map_after_a_skip() {
 fn filters_and_windows_by_turns() {
     root(|cx| {
         let rows = rows(cx);
-        let chain = || rows.incremental().sort_by_key(|_, _, v| *v).filter(|_, k, _| *k != 5).skip(1).filter(|_, _, v| v % 4 != 0).take(4).map(|_, _, v| v - 90).filter(|_, _, v| v % 3 != 0).rev();
-        // 92 to 100 without 95; without 92 96 100; four; less 90, without 3 and 9.
+        let chain = || rows.incremental().sort_by_key(|_, _, v| *v).filter(|_, k, _| *k != 5).skip(2).filter(|_, _, v| v % 4 != 0).take(4).map(|_, _, v| v - 90).filter(|_, _, v| v % 3 != 0).rev();
+        // 93 to 100 without 95; without 96 100; four; less 90, without 3.
         let all = chain().collect(cx);
         let first = chain().first(cx);
         let last = chain().last(cx);
@@ -155,4 +156,80 @@ fn owned_borrowed_and_sent() {
         cx.insert(rows, 2, String::from("cow"));
         assert_eq!(cx[long], [(1, String::from("beebee")), (0, String::from("antant"))]);
     }).join().unwrap();
+}
+
+/// No entries, items of no size, and windows wider than any order.
+#[test]
+fn empty_and_wide() {
+    root(|cx| {
+        let rows = cx.keyed::<u32, ()>();
+        let even = |_: &Cx, k: &u32, _: &()| k % 2 == 0;
+        let none = rows.incremental().skip(usize::MAX).filter(even).skip(usize::MAX).skip(usize::MAX).rev().collect(cx);
+        let all = rows.incremental().take(usize::MAX).filter(even).take(usize::MAX).rev().skip(1).filter(even).last(cx);
+        let far = rows.incremental().take(usize::MAX).filter(even).nth(cx, usize::MAX);
+        let nothing = rows.incremental().take(0).filter(even).first(cx);
+        for _ in 0..3 {
+            assert_eq!((cx[none].len(), cx[all], cx[far], cx[nothing]), (0, None, None, None));
+            for k in 0..9 { cx.insert(rows, k, ()); }
+            assert_eq!((cx[none].len(), cx[all], cx[far], cx[nothing]), (0, Some((0, ())), None, None));
+            cx.retain(rows, |_, _| false);
+        }
+    });
+}
+
+/// Every closure asks the rows it goes over for keys they do not have,
+/// which gives those a place.
+#[test]
+fn closures_ask_for_missing_keys() {
+    let name = |k: u64| format!("a name too long for anything inline {k}");
+    root(|cx| {
+        let rows = cx.keyed::<String, String>();
+        for k in 0..20 { cx.insert(rows, name(k), name(k)); }
+        let none = move |cx: &Cx, by: &str, k: &String| (0..8).all(|n| cx.get(rows, &format!("{by} {n} {k}")).is_none());
+        let shown = rows.incremental().sort_by_key(move |cx, k, v| (none(cx, "sort", k), v.clone())).skip(2)
+            .filter(move |cx, k, v| none(cx, "filter", k) && !v.ends_with('3')).take(9)
+            .filter_map(move |cx, k, v| (none(cx, "map", k) && !v.ends_with('5')).then(|| v.clone())).collect(cx);
+        for i in 0..10 {
+            let mut want: Vec<_> = cx.iter(rows).map(|(_, v)| v.clone()).collect();
+            want.sort();
+            let want: Vec<_> = want.into_iter().skip(2).filter(|v| !v.ends_with('3')).take(9).filter(|v| !v.ends_with('5')).collect();
+            assert_eq!(cx[shown].iter().map(|e| e.1.clone()).collect::<Vec<_>>(), want);
+            cx.insert(rows, name(i * 7 % 31), name(i + 20));
+            cx.remove(rows, &name(i * 3 % 23));
+        }
+    });
+}
+
+/// Many of them settled on threads, over a projection of a map, reading
+/// computed cells.
+#[test]
+#[cfg(feature = "std")]
+fn settled_on_threads() {
+    let mut cx = Cx::<Shared>::new();
+    let rows = cx.keyed::<u32, i64>();
+    let x = cx.input(1i64);
+    let half = cx.derive(move |cx| cx[x] / 2);
+    let more = cx.map(rows, move |cx, _, v| v + cx[half]);
+    let kept = more.incremental().filter(|_, _, v| v % 7 != 0).collect(&mut cx);
+    let chains: Vec<_> = (0..12usize).map(|i| {
+        kept.incremental().sort_by_key(move |cx, _, v| (v * cx[half]) % 11).skip(i % 3).filter(move |cx, _, v| (v + cx[x]) % 3 != 0)
+            .take(6).filter_map(move |_, k, v| (v % (2 + i as i64) != 0).then_some(v * *k as i64)).rev().collect(&mut cx)
+    }).collect();
+    let mut model = BTreeMap::new();
+    for step in 0..if cfg!(miri) { 6 } else { 200u32 } {
+        for i in 0..step % 9 {
+            let k = (step * 5 + i * 11) % 40;
+            if i % 3 == 2 { cx.remove(rows, &k); model.remove(&k); } else { let v = (step * 31 + i * 17) as i64 % 100; cx.insert(rows, k, v); model.insert(k, v); }
+        }
+        let n = step as i64 / 4 % 9;
+        cx.set(x, n);
+        if step % 5 != 0 { cx.__settle_with(4, 1); }
+        for (i, shown) in chains.iter().enumerate() {
+            let mut items: Vec<(u32, i64)> = model.iter().map(|(k, v)| (*k, v + n / 2)).filter(|e| e.1 % 7 != 0).collect();
+            items.sort_by_key(|e| e.1 * (n / 2) % 11);
+            let mut want: Vec<_> = items.into_iter().skip(i % 3).filter(|e| (e.1 + n) % 3 != 0).take(6).filter(|e| e.1 % (2 + i as i64) != 0).map(|(k, v)| (k, v * k as i64)).collect();
+            want.reverse();
+            assert_eq!(cx[*shown], want, "step {step}, chain {i}");
+        }
+    }
 }
