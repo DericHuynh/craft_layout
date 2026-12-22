@@ -2,6 +2,7 @@
 //! at once, over and over, until `poll_ready`'s budget is gone, then the
 //! host is notified to call it again: each run fetches again. And a cell
 //! asked again by a read meanwhile has its new fetch thrown away.
+#![cfg(feature = "std")]
 use craft_planes::*;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

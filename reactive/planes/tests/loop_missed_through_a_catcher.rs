@@ -1,4 +1,5 @@
 //! A rule that catches cycles, run when only to be checked, is seen to be running.
+#![cfg(feature = "std")]
 #![allow(unused_imports)]
 use craft_planes::*;
 use std::{cell::{Cell, RefCell}, rc::Rc};

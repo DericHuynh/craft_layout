@@ -10,6 +10,7 @@
 //! Tree Borrows, as `crossbeam-epoch` (under `rayon`) breaks Stacked
 //! Borrows; leaks ignored, as the pools (statics) are never joined, which
 //! Miri counts as a leak.
+#![cfg(feature = "std")]
 
 use craft_planes::{Cx, Derived, Family, Input, Keyed, Pool, Shared};
 use rand::{Rng, SeedableRng, rngs::StdRng};

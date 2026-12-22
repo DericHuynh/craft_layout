@@ -1,5 +1,6 @@
 //! A thread that settles a context and ends takes nothing with it: the lists
 //! it computed with stayed behind, a megabyte and more after a long chain.
+#![cfg(feature = "std")]
 use craft_planes::{Cx, Shared};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};

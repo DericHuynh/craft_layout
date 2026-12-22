@@ -1,4 +1,5 @@
 //! A chain's stage catches a loop that forms after its first fold.
+#![cfg(feature = "std")]
 #![allow(unused_imports)]
 use craft_planes::*;
 use std::{cell::{Cell, RefCell}, rc::Rc};

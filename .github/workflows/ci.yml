@@ -39,6 +39,8 @@ jobs:
         run: cargo check --locked --target wasm32-unknown-unknown
       - name: Tests
         run: cargo test --locked --no-fail-fast --features oracle,diagnostics --lib --tests
+      - name: Tests with std alone
+        run: cargo test --locked --no-fail-fast --features std --lib --tests
       - name: Dioxus
         run: cargo test --locked --features dioxus --test dioxus --test dioxus_reuse
       - name: Hot reload

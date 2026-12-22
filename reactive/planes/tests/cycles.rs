@@ -62,6 +62,7 @@ fn a_long_loop_is_cut_short() {
 
 /// `catch_cycle` gives the loop as a value, and the rule that caught it
 /// follows the cells the loop goes by.
+#[cfg(feature = "std")]
 #[test]
 fn a_cycle_is_caught_and_followed() {
     root(|cx| {
@@ -81,6 +82,7 @@ fn a_cycle_is_caught_and_followed() {
 }
 
 /// Outside rules it works too, and with no `catch_cycle` a cycle panics.
+#[cfg(feature = "std")]
 #[test]
 fn a_cycle_is_caught_outside_rules() {
     root(|cx| {
@@ -98,6 +100,7 @@ fn a_cycle_is_caught_outside_rules() {
 
 /// A rule on the loop does not catch it: whichever cell is read first, the
 /// reader outside the loop is told.
+#[cfg(feature = "std")]
 #[test]
 fn a_rule_on_the_loop_does_not_catch_it() {
     for first in [0, 1] {
@@ -112,6 +115,7 @@ fn a_rule_on_the_loop_does_not_catch_it() {
 }
 
 /// Another panic passes through, and an effect shows the loop, then its end.
+#[cfg(feature = "std")]
 #[test]
 fn an_effect_catches_a_cycle() {
     root(|cx| {

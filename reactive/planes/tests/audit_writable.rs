@@ -1,4 +1,5 @@
 //! An edited `writable` is not a rule that lies.
+#![cfg(feature = "oracle")]
 use craft_planes::root;
 
 #[test]

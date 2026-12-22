@@ -1,6 +1,7 @@
 //! A rule's old value panics as it is dropped, the new one in its place:
 //! the rule runs again and finds nothing changed, but its readers had not
 //! been told.
+#![cfg(feature = "std")]
 
 use craft_planes::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};

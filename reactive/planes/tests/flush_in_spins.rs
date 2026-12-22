@@ -2,6 +2,7 @@
 //! first load, any app's first frame): each settle runs it again, it stops
 //! again, and is queued again: 100,000 rounds, then the panic "effects keep
 //! writing what they read". `flush` waits, as documented.
+#![cfg(feature = "std")]
 use craft_planes::{Cx, Shared};
 
 #[test]

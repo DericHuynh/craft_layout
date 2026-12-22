@@ -2,6 +2,7 @@
 //! guard is: by a rule reading it, by `settle`'s caller (few cells to
 //! settle), or by `is_pending`'s. The slot keeps `PRESENT` with no value
 //! ever written, and the context drops it: a drop of uninitialized memory.
+#![cfg(feature = "std")]
 use craft_planes::{Cx, Shared};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI64, Ordering::SeqCst};

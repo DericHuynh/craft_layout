@@ -2,6 +2,7 @@
 //! boundary and effects, delivered by `flush` (par 0), `flush_in` (1) and
 //! with `settle` between (2): no effect sees a new input with an old
 //! answer, and at rest each saw the last state.
+#![cfg(feature = "oracle")]
 use craft_planes::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::sync::{Arc, Mutex};

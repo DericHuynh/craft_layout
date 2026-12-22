@@ -31,6 +31,7 @@ fn cells_read_from_the_far_end() {
     });
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn a_long_chain_on_the_threads_of_settle() {
     craft_planes::__always_on_threads();

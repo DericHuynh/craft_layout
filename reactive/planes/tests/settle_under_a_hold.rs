@@ -1,3 +1,4 @@
+#![cfg(feature = "std")]
 use craft_planes::*;
 use std::sync::{Arc, Mutex};
 use std::future::poll_fn; use std::task::{Poll, Waker};

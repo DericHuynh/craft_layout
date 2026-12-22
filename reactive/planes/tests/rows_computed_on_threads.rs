@@ -2,6 +2,7 @@
 //! `flush_in`'s threads: each run pushes its value on the column's one
 //! list, with no lock. A data race from safe code: values lost (rows that
 //! show an old one), or the heap broken.
+#![cfg(feature = "std")]
 use craft_planes::{Cx, Pool, Shared, root_shared};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};

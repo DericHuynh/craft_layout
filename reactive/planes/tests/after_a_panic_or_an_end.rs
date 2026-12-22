@@ -94,6 +94,7 @@ fn changes_a_panicked_run_saw_and_the_next_did_not_ask_for() {
     });
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn a_context_whose_cleanup_panics_still_ends() {
     struct D(Rc<Cell<u32>>);
@@ -194,6 +195,7 @@ fn a_scope_whose_build_panics() {
     });
 }
 
+#[cfg(feature = "oracle")]
 #[test]
 fn a_writable_whose_fields_were_written_passes_the_audit() {
     root(|cx| {

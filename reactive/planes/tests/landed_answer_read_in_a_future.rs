@@ -4,6 +4,7 @@
 //! holds none yet: uninitialized memory. (With an earlier answer there: the
 //! old one, where a rule reads the landed one.) Under Miri the existing
 //! `tests/async.rs` (`async_cells_read_async_cells`) reports it too.
+#![cfg(feature = "std")]
 use craft_planes::{Async, Cx};
 use std::cell::RefCell;
 use std::future::Future;

@@ -8,6 +8,7 @@
 //!   is kept as its value;
 //! - `derive_in_place`'s rule has edited its value before the stop, and
 //!   edits it again when run alone.
+#![cfg(feature = "std")]
 use craft_planes::{Async, Cx, Derived, Input, Shared};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

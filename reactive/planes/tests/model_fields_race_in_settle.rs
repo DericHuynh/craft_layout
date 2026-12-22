@@ -6,6 +6,7 @@
 //! ```sh
 //! MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks" cargo +nightly miri test --features std --test model_fields_race_in_settle
 //! ```
+#![cfg(feature = "std")]
 use craft_planes::{Derived, Model, root_shared};
 
 #[derive(Model, Clone, PartialEq, Debug)]

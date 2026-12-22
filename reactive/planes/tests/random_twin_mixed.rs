@@ -1,4 +1,4 @@
-#![cfg(feature = "std")]
+#![cfg(feature = "oracle")]
 //! Twin contexts, one settled on threads, one flushed and read plainly, over
 //! programs that mix collections, chains, groups, maps, models, families,
 //! `which`, caught cycles, scopes that end, async cells and rules that panic.

@@ -4,6 +4,7 @@
 //! each step, what no fetch in flight can reach shows its newest value,
 //! and every delivery is of answers to the inputs it came with.
 //! FEAT picks the features (bits; 5: a value delivered twice in a row is let pass).
+#![cfg(feature = "oracle")]
 use craft_planes::*;
 use rand::{rngs::StdRng, Rng, SeedableRng, seq::IndexedRandom};
 use std::cell::{Cell, RefCell};

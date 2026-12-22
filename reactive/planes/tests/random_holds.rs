@@ -3,6 +3,7 @@
 //! no effect sees an input with the answer to another question, and at
 //! rest all is as computed from scratch, nothing pending, nothing left.
 //! FEAT picks the features (bits), FROM and N the seeds, OPS the length.
+#![cfg(feature = "oracle")]
 #![allow(dead_code)]
 use craft_planes::*;
 use rand::{rngs::StdRng, Rng, SeedableRng, seq::{SliceRandom, IndexedRandom}};

@@ -1,6 +1,7 @@
 //! Panics in the rules a chain's stages read (computed cells in two
 //! layers, a projection read by key, a map, a choice), sinks of every
 //! column, plain rows.
+#![cfg(feature = "oracle")]
 #![allow(clippy::all)]
 use craft_planes::*;
 use std::cell::Cell;

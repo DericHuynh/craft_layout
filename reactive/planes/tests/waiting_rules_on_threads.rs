@@ -4,6 +4,7 @@
 //! `Tasks::catching` (debug: "attempt to subtract with overflow"; Miri
 //! reports the race), and `is_pending` records nothing, so the cell
 //! keeps its first verdict for ever.
+#![cfg(feature = "std")]
 use craft_planes::{Cx, Shared};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
