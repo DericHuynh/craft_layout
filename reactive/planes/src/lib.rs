@@ -2851,7 +2851,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // register new work with the owner of the effect. Root is the
         // default here, child effects re-enter their scope on delivery.
         let outer = if B::SCOPED { core::mem::replace(&mut self.g.get_mut().sc.building, scope::ROOT) } else { 0 };
-        let guard = FlushGuard(self as *const Self, outer);
+        let mut guard = FlushGuard(self as *const Self, outer, failed);
         #[cfg(feature = "std")]
         self.unlend();
         // Mailbox callbacks can unwind too. Enter the guard before them.
@@ -2881,6 +2881,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if !self.deliver_round() && !self.deliver_released() { break; }
         }
         self.g.get_mut().round_now = 0;
+        let failed = guard.2.take();
         core::mem::forget(guard);
         if B::SCOPED { self.g.get_mut().sc.building = outer; }
         self.flushed();
@@ -3151,8 +3152,9 @@ impl<M: Mode, B: Brand> Drop for FrameGuard<M, B> {
     fn drop(&mut self) { unsafe { (*self.0).reset_frames() } }
 }
 
-/// `flush`'s: the frames reset, and the flush ends.
-struct FlushGuard<M: Mode, B: Brand>(*const Cx<M, B>, u32);
+/// `flush`'s: the frames reset, and the flush ends (what failed in the one
+/// it runs in is that one's again).
+struct FlushGuard<M: Mode, B: Brand>(*const Cx<M, B>, u32, Option<Box<Failed>>);
 
 impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
     fn drop(&mut self) {
@@ -3161,6 +3163,7 @@ impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
         cx.reset_frames();
         let g = cx.g();
         if let Some(failed) = g.failed.take() { for x in failed.pending { Cx::pend_again(g, x); } }
+        g.failed = self.2.take();
         let sc = &mut g.sc;
         if B::SCOPED { sc.building = self.1; }
         sc.flushing -= 1;
