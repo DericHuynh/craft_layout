@@ -1,7 +1,7 @@
 //! The answer of a resource reloaded in an action commits in one
 //! transaction and the action's optimistic write goes in the next: an
 //! effect over both sees the new answer still under the optimistic write.
-//! (README: "they reveal in the same transaction as the undo".)
+//! (DESIGN.md: "they reveal in the same transaction as the undo".)
 use craft_planes::*;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

@@ -180,7 +180,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Applies the edits other threads sent, in the order sent, in one
-    /// transaction (the flush runs the effects they reach); how many.
+    /// transaction (the flush runs the effects they reach); how many. An
+    /// edit that panics takes those sent after it with it: they are dropped
+    /// unrun.
     pub fn receive(&mut self) -> usize {
         let Some(inbox) = self.g.get_mut().inbox.clone() else { return 0 };
         let edits = inbox.take();

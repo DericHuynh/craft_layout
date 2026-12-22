@@ -1,5 +1,5 @@
 //! Effects delivered during a hold with the new input and the old answer
-//! (README, Holds: "an effect over held work waits and applies once at
+//! (DESIGN.md, Holds: "an effect over held work waits and applies once at
 //! commit").
 use craft_planes::*;
 use std::cell::{Cell, RefCell};

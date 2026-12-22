@@ -1,30 +1,53 @@
-//! Craft's reactive graph groups cells into families backed by bit planes
-//! and typed columns. See `examples/compare.rs` for graph benchmarks.
+//! A reactive graph: inputs you write, rules that compute from them, and
+//! effects that act on the results. Change an input, and what depends on it
+//! is computed again when it is read, and nothing else.
+//!
+//! ```
+//! craft_planes::root(|cx| {
+//!     let price = cx.input(20);
+//!     let count = cx.input(2);
+//!     let total = cx.derive(move |cx| cx[price] * cx[count]);
+//!     assert_eq!(cx[total], 40);
+//!     cx[count] = 3;
+//!     assert_eq!(cx[total], 60);
+//! });
+//! ```
+//!
+//! The README is a tutorial. Here, start from:
+//!
+//! - [`root`], [`fresh`] and [`Cx::new`]: a context, which holds a graph.
+//! - [`Cx::input`], [`Cx::derive`], [`Cx::effect`], [`Cx::transaction`],
+//!   [`Cx::flush`]: single cells.
+//! - [`Cx::keyed`], [`Keyed::incremental`] and [`Chain`], [`Cx::map`],
+//!   [`Cx::project`]: collections, and results kept up to date by what
+//!   changed in them.
+//! - [`Cx::family`], [`Cx::which`]: a cell for each key.
+//! - [`Model`](macro@Model): a cell for each field.
+//! - [`Cx::scope`], [`Cx::dispose`]: how long things last.
+//! - [`Cx::resource`], [`Cx::task`], [`Cx::action`]: async work.
+//!
+//! # Stability
+//!
+//! At 0.x, a new minor version may break code. What the documentation shows
+//! changes only then, and the changelog says how. [`host`] and [`hot`] may
+//! change in any release. Hidden items, and names that start with `__`, are
+//! not public.
+//!
+//! # How it works
 //!
 //! - **Families by type.** Every `cx.input::<T>` is a slot of one family
 //!   per `T`; every `cx.derive(f)` (and `cx.effect`) of one closure type a
 //!   slot of one family, whose column holds each instance's closure (its
-//!   captures) and value: no node, no rule part, no box. A `cx.family` and a
-//!   `cx.keyed` collection are a family each.
-//! - **Marks are planes.** Dirty, check, computing, present (a derived value
-//!   is computed), pending (an effect to look at), deliver (an effect whose
-//!   value changed) and general (a sink must fold again): a bit per slot.
+//!   captures) and value: no node, no box.
+//! - **Marks are planes.** Dirty, check, computing, present and so on: a bit
+//!   per slot, 64 slots to a word.
 //! - **Edges.** A slot's readers are one word: a reader in place, or an
-//!   index of a list of (reader family, set of its slots), a set becoming a
-//!   plane past three; a write reaches a family's readers a word of 64 at a
-//!   time. A slot's sources: one in place, or a list. No stamps: reads are
-//!   deduplicated in the run.
-//! - **Values.** Derived values in chunks that double and never move (a
-//!   value is written while others are borrowed); inputs in a `Vec`
-//!   (written only through `&mut Cx`, when nothing is borrowed); `state`
-//!   cells packed by rank in blocks of 64, a default costing its bit.
-//! - **Chains.** `incremental().map(f).sum()` is one sink: the map is virtual (never
-//!   stored), the sink applies each changed entry's difference, and folds
-//!   again only when a cell the map read changed.
+//!   index of reader sets by family. A write reaches a family's readers a
+//!   word of 64 at a time.
+//! - **Reads pull.** A write marks; a read brings what it needs up to date,
+//!   stopping where a value comes out equal.
 //!
-//! Reads pull through Clean/Check/Dirty states with equality cutoffs and
-//! dynamic dependencies. Effects run at the end of the outermost
-//! transaction or at `flush`.
+//! `DESIGN.md` has the rest.
 
 #![no_std]
 #![warn(missing_docs)]
@@ -116,6 +139,11 @@ pub use par::{Pool, Part, Spawner};
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use par::{__always_on_threads, __parallel_runs};
+
+/// The README's examples, as tests.
+#[cfg(all(doctest, feature = "std"))]
+#[doc = include_str!("../README.md")]
+pub struct Readme;
 
 #[cfg(feature = "dioxus")]
 pub mod dioxus;

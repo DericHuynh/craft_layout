@@ -1,795 +1,489 @@
 # craft_planes
 
-Craft’s reactive engine stores families of typed values in columns and
-tracks changes in bit planes. Reads pull derived values on demand. Effects
-run at the end of a transaction or during `flush`. The engine tracks
-dynamic dependencies and stops propagation when the result is unchanged.
+A reactive graph for Rust. You declare values, rules that compute other
+values from them, and effects that act on the results. Change a value and
+only what depends on it is computed again.
 
-For small native edits on Linux, use `hot::Watcher` and `cx.rule(&TOTAL)`
-to replace pure scalar computations without recompiling the host. The
-[rule example](../../ui/HOT_RELOAD.md#small-rule-edits-on-linux) shows
-the trust requirements and how to run the gallery.
-
-For broader native edits, enable `hot-reload`, call `craft_planes::hot::watch_sources!();`
-before creating graphs in the binary, and run it with
-`dx serve --hot-patch`. The [hot reload guide](../../ui/HOT_RELOAD.md)
-covers automatic invalidation, `cx.live_scope` and compatible edits.
-
-## Why did this effect run?
-
-For a direct read set, use `cx.dependencies(cell)` or `cx.trace(|cx| ...)`.
-Enable the `diagnostics` Cargo feature to follow transitive subscriptions,
-name cells, and see where a notification stopped. It works with `no_std` and
-`alloc`. Default builds omit the metadata, caller tracking and change clock.
+It was written for craft_ui and works without it: there is no renderer
+here, no runtime to start, and nothing global. It is `no_std` with `alloc`.
 
 ```rust
-craft_planes::root(|cx| {
-    let items = cx.input(4_u32);
-    cx.label(items, "cart items");
-    let visible = cx.derive(move |cx| cx[items] > 0);
-    cx.label(visible, "show cart");
-    let badge = cx.effect(move |cx| cx[visible], |_, _| {});
-    cx.label(badge, "cart badge");
-    cx.flush();
+use craft_planes::root;
 
-    let before = cx.checkpoint();
-    cx.set(items, 6);
-    cx.flush();
-    let report = cx.explain_since(badge, before);
-    println!("{report}");
-    let path = report.path_to(cx.cell_id(items)).unwrap();
-    assert_eq!(path, [cx.cell_id(badge), cx.cell_id(visible), cx.cell_id(items)]);
-    assert_eq!(report.nodes[&path[2]].changed, Some(true));
-    assert_eq!(report.nodes[&path[1]].changed, Some(false));
+root(|cx| {
+    let price = cx.input(20);
+    let count = cx.input(2);
+    let total = cx.derive(move |cx| cx[price] * cx[count]);
+    assert_eq!(cx[total], 40);
+
+    cx[count] = 3;
+    assert_eq!(cx[total], 60);
 });
 ```
 
-The count changed, while the cart stayed visible. Equality at `visible`
-prevented a second badge delivery. Inspect before `flush` to see pending
-work. A `Dirty` rule needs to run. A `Check` rule may stay clean if a
-dependency compares equal. For topology alone, use `cx.explain(badge)`.
-Neither inspection runs rules or subscribes its caller. A lazy rule has
-no recorded reads before its first run.
+This page is a tutorial. Every example on it is compiled and run by
+`cargo test`. The rustdoc describes each item, and [DESIGN.md](DESIGN.md)
+describes how the engine works.
 
-Each report owns a snapshot of the latest direct cell reads, with one node
-per reachable cell. A branch change drops earlier edges. Checkpoints track
-notifications including first computed values and mutable access. They do
-not retain old values or an event log. Internal slots can lack metadata,
-shown by `changed == None`. Collection-wide notifications can invalidate
-a fold without a separate read edge per row. Model fields get nested names
-such as `Account.profile.quota`. Reports print labels and source locations
-and omit application values. Coordinates are local to one graph and may
-be reused after disposal.
+- [Installing](#installing)
+- [Cells and rules](#cells-and-rules)
+- [Effects and transactions](#effects-and-transactions)
+- [Collections](#collections)
+- [A cell per key](#a-cell-per-key)
+- [Scopes](#scopes)
+- [Which context](#which-context)
+- [Async](#async)
+- [Threads](#threads)
+- [Dioxus](#dioxus)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Features](#features)
+- [Speed and memory](#speed-and-memory)
+- [Stability](#stability)
 
-## The representation
+## Installing
 
-- **Families by type.** All `cx.input::<T>` cells are slots of one family
-  per `T`; all `cx.derive(f)` of one closure type, one family whose column
-  holds each instance's closure (its captures) and value; effects alike. A
-  `family` and a `keyed` collection are a family each. No node, no rule
-  part, no boxed closure per cell. Derived families share one column type
-  (FAMILIES.md step B): a key space (`Slots`, `Keys<K>`, a collection's
-  slots) × a task (each slot's closure, one closure given the key, one
-  given the entry): monomorphized, each as fast as written apart.
-- **Maps.** `cx.map(collection, f)`: a value per entry, `f(cx, key,
-  value)`, made when read and kept (`map_get`, `map_iter`,
-  `depend_on`). Also over a projection (a `ProjectedMap`), a map, or a
-  family (a family). `map.incremental()` folds the members (`sum`, `count`,
-  `min`, `max`, `fold`, `reduce`, `product`) by differences
-  (`src/map_fold.rs`). Each sink keeps its member subscriptions and pulls
-  the new or invalidated slots on demand. A missing member has no value.
-  Member `k` is slot `k` of the collection: no key lookup of
-  its own, and no reader edge to its entry: the collection's writes, which
-  loop over their sinks already, raise the member of the entry written.
-  Against a family whose members `get` their entry: 2.26x fewer
-  instructions when every member reruns (a cell they read changed, 10,000
-  entries), 1.29x for single-entry writes (`examples/profile.rs`, `map`,
-  `mapwrite`).
-- **Marks are planes**, interleaved per block of 64 slots (`[u64; 8]`):
-  dirty, check, computing, present, pending, deliver, general. A slot's
-  marks share a cache line. Effect delivery visits the blocks that
-  acquired pending bits in the current round, in slot order.
-- **Edges.** A slot's readers are one word: a reader in place, or an index
-  of reader groups by family. Small groups use bounded lists. Large groups
-  use trees keyed by family or by occupied 64-slot word. A write reaches
-  dense readers a word at a time and skips gaps after readers leave. A
-  slot keeps one source in place or an index into its source list. Reads
-  are deduplicated on one shared stack.
-- **Values.** Derived values in chunks that never move (written while
-  others are borrowed); inputs in a `Vec` (written only through
-  `&mut Cx`); `state` cells packed by rank in blocks of 64, a cell at its
-  default costing its bit.
-- **[Composable reducers](FANOUT.md)**. Use
-  `rows.incremental().fold_with(cx, sum().fanout(count()))` for one reactive
-  result. Ordinary Rust iterators use `fold_with(reducer)`. Explicit
-  old/new row streams use `reducer.maintain(transform)`.
-- **Chains** (`src/chain.rs`). `keyed.incremental()`, then stages (`map`,
-  `filter`, `filter_map`, `inspect`) composed into one call per entry,
-  never stored; then a sink, one cell: `sum`, `count`, `any`, `all`,
-  `min`, `max`, and in the keys' order or `sort_by_key`'s (stages may
-  follow the sort) `first`, `last`, `nth`, `position_of`, `collect`, a
-  window of it (`skip`, `take`, `rev`). Every sink is one column type
-  folding by differences (an `Agg`: add an item, take one off, show): a
-  write notes the entry's first value before, and the sink takes off what
-  the stages gave for it and adds what they give now. Ordered sinks keep a
-  `BTreeMap` by (sort key, key). A cell the stages read folds everything
-  again. Monomorphized: `sum` 4.7% fewer instructions than the sum it
-  replaced, a mapped sum the same; every other workload unchanged.
-  Checked by `tests/chains.rs`, the model
-  test (a filtered count and a sorted `first`, both reading a cell) and
-  the differential test (count, max, a sorted window, `any`, `last`
-  against a fresh evaluation). `unordered()` is a bag: its `collect` a
-  `Vec`. `sort_by(compare)` orders by a comparator (its keys compare
-  through the sink's own comparator: one `Ordered` type for every sort);
-  `fold`, `reduce` and `product` keep a segment tree over the entries'
-  slots. They share changed paths, giving O(log n) for one edit and
-  O(k log(1 + n/k)) for k distinct slots in a fixed tree of capacity n.
-  Use `cx.update_keys(rows, &keys, |key, value| …)` for in-place edits.
-  Sorted keys share a cursor. See [ordered changes](ORDERED_CHANGES.md)
-  for the algorithm, the virtual-list height tree, the AVL rank index,
-  and the scope of the machine-checked equivalence proofs. Growing a fold
-  adds storage pages and new ancestors without rebuilding old subtrees.
-- **Projections** (`src/project.rs`): collections a cell writes.
-  `cx.project(|cx, out| …)` edits one through a `Draft` (`insert`,
-  `remove`, `reconcile`, `clear`); a chain's `collect` in key order keeps
-  one entry by entry (a write to an entry runs its stages alone). A
-  projection is two families made one after the other: its collection and
-  its producer (the next family's slot 0), so its handle finds the
-  producer with no lookup. Every read of it (`get`, `iter`, `len`, a
-  chain's sink, `depend_on`) brings the producer up to date first and
-  reads it; the producer is never a change, so a reader runs again only
-  when an entry it read changed. Its whole-read proxy reads the producer
-  (else a reader checked past the proxy before the producer ran would miss
-  the producer's writes: found by the model test). Writes compare: an
-  equal value changes nothing. Reads take a `Collection` (a collection's
-  or a projection's handle); `PRODUCED` is a constant, so a plain
-  collection's reads and sinks test nothing (sink columns are
-  monomorphized with or without a producer).
-- **Keys.** A family's members and a collection's entries find their
-  slots by sorted blocks of at most 128 keys (`src/sorted.rs`), each
-  block's last key in one contiguous list: a lookup halves down to 8 keys,
-  then counts the keys before it over exactly 8 (unrolled, a vector compare
-  for numbers); keys made in rising order fill their blocks. Against the
-  `BTreeMap` it replaced: keyed insertion 55.5 -> 36.1 ns, a family member
-  read 47.9 -> 41.2, a row lookup the same (45.3, 45.0); an entry 61.6 ->
-  50.8 bytes, 0.17 -> 0.02 allocations.
-- **The pull is iterative**: a check walks an explicit stack, runs go
-  upward, each reading only fresh values.
+The crate is not on crates.io yet. Depend on it by path or by git:
 
-## Tracking: `track`, `untrack`, `depend_on`
+```toml
+[dependencies]
+craft_planes = { git = "https://github.com/DericHuynh/craft_layout", features = ["std"] }
+```
 
-In a rule, every read is a dependency: a rule's body is a track block.
+It needs Rust 1.100 or later. The feature `std` adds threads, first reads of
+very long chains, and reading cells inside a future. See
+[Features](#features).
 
-| | value | no value |
+## Cells and rules
+
+Everything lives in a context, `Cx`. `root` makes one and passes it to you.
+What you get back from `cx.input` or `cx.derive` is a *handle*: a small
+`Copy` value that names a cell. You read a cell by indexing the context with
+its handle.
+
+- **An input** holds a value you write: `cx[h] = v`, or `cx[h].push(x)`.
+- **A derived cell** holds what its rule gives. The rule runs when the cell is
+  read and something it read last time has changed. Otherwise the value is
+  the one kept.
+
+```rust
+use craft_planes::root;
+
+root(|cx| {
+    let dark = cx.input(false);
+    let light_name = cx.input("Paper".to_string());
+    let dark_name = cx.input("Ink".to_string());
+    let theme = cx.derive(move |cx| {
+        if cx[dark] { cx[dark_name].clone() } else { cx[light_name].clone() }
+    });
+    assert_eq!(cx[theme], "Paper");
+
+    // The rule did not read `dark_name`, so this write runs nothing.
+    cx[dark_name] = "Night".to_string();
+    assert_eq!(cx[theme], "Paper");
+
+    cx[dark] = true;
+    assert_eq!(cx[theme], "Night");
+});
+```
+
+A rule depends on what it read in its last run, whatever branch that took.
+You never list dependencies.
+
+A change stops where it makes no difference. If a rule runs again and gives
+a value equal to its last, the cells that read it do not run:
+
+```rust
+use craft_planes::root;
+use std::{cell::Cell, rc::Rc};
+
+root(|cx| {
+    let runs = Rc::new(Cell::new(0));
+    let items = cx.input(4);
+    let any = cx.derive(move |cx| cx[items] > 0);
+    let r = runs.clone();
+    let label = cx.derive(move |cx| {
+        r.set(r.get() + 1);
+        if cx[any] { "has items" } else { "empty" }
+    });
+    assert_eq!(cx[label], "has items");
+
+    cx[items] = 9;
+    assert_eq!(cx[label], "has items");
+    assert_eq!(runs.get(), 1);
+});
+```
+
+Three rules to keep:
+
+1. **A rule reads and computes. It does not write cells.** The compiler sees
+   to that: a rule gets `&Cx`, and writing needs `&mut Cx`.
+2. **A rule must not depend on anything the graph cannot see change**: a
+   clock, a file, a `RefCell` it captured. The graph would not know to run
+   it again.
+3. **`cx[h] = v` counts as a change even if `v` is equal.** Use
+   `cx.set(h, v)` to write only if it differs.
+
+To read without depending, use `cx.untracked(h)`, or `cx.untrack(|cx| …)`
+for a block. To depend without reading, use `cx.depend_on(h)`.
+
+## Effects and transactions
+
+An effect has two parts. The first computes a value, tracked like a rule. The
+second gets that value whenever it changes, and may do anything: draw, log,
+save, write other cells.
+
+```rust
+use craft_planes::root;
+use std::{cell::RefCell, rc::Rc};
+
+root(|cx| {
+    let log = Rc::new(RefCell::new(vec![]));
+    let first = cx.input("Ada");
+    let last = cx.input("Byron");
+
+    let l = log.clone();
+    cx.effect(
+        move |cx| format!("{} {}", cx[first], cx[last]),
+        move |_, name| l.borrow_mut().push(name),
+    );
+    cx.flush();
+
+    cx.transaction(|cx| {
+        cx[first] = "Augusta";
+        cx[last] = "King";
+        // Reads inside see the writes so far.
+        assert_eq!(cx[first], "Augusta");
+    });
+    assert_eq!(*log.borrow(), ["Ada Byron", "Augusta King"]);
+});
+```
+
+Effects run when the outermost transaction ends, or at `cx.flush()`. A write
+outside a transaction waits for the next flush. An effect never sees half of
+a transaction, and effects run in the order they were made.
+
+If effects write what other effects read, the flush goes round again until
+nothing is pending. Effects that never settle panic after 64 rounds; see
+[`set_round_limit`](#when-something-goes-wrong).
+
+## Collections
+
+`cx.keyed` makes a collection: entries by key, each tracked by itself. A rule
+that reads one entry runs again only for that entry.
+
+What you usually want of a collection is something computed from all of it: a
+total, a count, the first few in order. Computing it afresh for each change
+costs the whole collection. `incremental()` starts a *chain* whose result is
+kept up to date by what changed:
+
+```rust
+use craft_planes::root;
+
+#[derive(Clone, PartialEq)]
+struct Item { shelf: &'static str, price: u32, sold: bool }
+
+root(|cx| {
+    let items = cx.keyed::<u32, Item>();
+    cx.insert(items, 1, Item { shelf: "tea", price: 5, sold: false });
+    cx.insert(items, 2, Item { shelf: "tea", price: 8, sold: false });
+    cx.insert(items, 3, Item { shelf: "mugs", price: 12, sold: false });
+
+    let value = items.incremental()
+        .filter(|_, _, item| !item.sold)
+        .map(|_, _, item| item.price)
+        .sum(cx);
+    let dearest = items.incremental()
+        .sort_by_key(|_, _, item| std::cmp::Reverse(item.price))
+        .map(|_, _, item| item.price)
+        .take(2)
+        .collect(cx);
+    let by_shelf = items.incremental()
+        .group_by(|_, _, item| item.shelf)
+        .count(cx);
+
+    assert_eq!(cx[value], 25);
+    assert_eq!(cx[dearest].iter().map(|(_, price)| *price).collect::<Vec<_>>(), [12, 8]);
+    assert_eq!(cx.get(by_shelf, &"tea"), Some(&2));
+
+    // One entry changes: its old price comes off the sum, the new one goes on.
+    cx.get_mut(items, &2).unwrap().sold = true;
+    cx.remove(items, &1);
+    assert_eq!(cx[value], 12);
+    assert_eq!(cx.get(by_shelf, &"tea"), Some(&1));
+});
+```
+
+The stages are `map`, `filter`, `filter_map` and `inspect`; ordering is
+`sort_by_key`, `sort_by`, `skip`, `take` and `rev`. The results are `sum`,
+`count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`,
+`fold`, `reduce`, `product` and `collect`. `group_by` gives one of them for
+each group.
+
+A stage may read other cells. When one of those changes, the chain looks at
+every entry again.
+
+`cx.iter(items)` goes over the entries. Its order is the order of their
+places in memory: the order they were added, until something is removed. Use
+`cx.keys_in_order`, or a sorted chain, where order matters.
+
+If each entry's result is expensive or is read by itself, keep it, with
+`cx.map(items, |cx, key, value| …)`: a cell per entry.
+
+For a collection computed from other cells, use `cx.project`. For a struct
+whose fields change one at a time, derive `Model` and each field is tracked
+by itself.
+
+## A cell per key
+
+`cx.family` is a rule with an argument. Each key asked for gets a cell of its
+own, made at the first read:
+
+```rust
+use craft_planes::root;
+
+root(|cx| {
+    let factor = cx.input(10);
+    let scaled = cx.family(move |cx, n: &u32| n * cx[factor]);
+    assert_eq!(*cx.at(scaled, &3), 30);
+    cx[factor] = 100;
+    assert_eq!(*cx.at(scaled, &3), 300);
+
+    // Keep only the members something reads.
+    cx.forget_when_unread(scaled);
+});
+```
+
+A family keeps every member it has made. If the keys never stop coming (search
+strings, visited pages), call `forget_when_unread`, or drop members yourself
+with `forget`.
+
+"Is this row the selected one?" has a shape of its own. With a plain rule,
+each change of the selection would run every row. `cx.which` runs two:
+
+```rust
+use craft_planes::root;
+
+root(|cx| {
+    let selected = cx.input(1);
+    let is_selected = cx.which(move |cx| cx[selected]);
+    let row_2 = cx.derive(move |cx| if is_selected.is(cx, &2) { "[2]" } else { "2" });
+    assert_eq!(cx[row_2], "2");
+    cx[selected] = 2;
+    assert_eq!(cx[row_2], "[2]");
+});
+```
+
+## Scopes
+
+What you make lasts as long as the context, unless you make it in a scope. A
+scope owns what is made while it is built, including scopes inside it. End it
+with `dispose`:
+
+```rust
+use craft_planes::root;
+
+root(|cx| {
+    let shared = cx.input(1);
+    let (dialog, title) = cx.scope(|cx| {
+        cx.on_cleanup(|_| println!("closed"));
+        cx.derive(move |cx| format!("Step {}", cx[shared]))
+    });
+    assert_eq!(cx[title], "Step 1");
+
+    cx.dispose(dialog);
+    assert!(!cx.is_alive(title));
+});
+```
+
+Whatever opens and closes many times (a dialog, a row, a connection) should be
+a scope. Its memory is used again when it ends. A handle kept past its scope
+panics when it is used. It never reads the cell that took its place.
+
+## Which context
+
+All of these are the same engine. They differ in what handles may do.
+
+| You want | Use | Handles |
 |---|---|---|
-| a block | `cx.untrack(\|cx\| …)`, `cx.track(\|cx\| …)` | |
-| one handle | `cx.untracked(h)`, `cx.tracked(h)` (`&T`) | `cx.depend_on(h)` |
-| in a future | `untrack(\|\| …)`, `track(\|\| …)`, `h.get()` | `h.depend_on()` |
+| The simplest thing, or handles kept anywhere | `root(\|cx\| …)`, or `Cx::new()` to own it | 16 bytes, checked when used |
+| Mistakes with scopes to be compile errors, and rules that borrow | `fresh(\|cx\| …)` | 8 bytes, cannot leave their scope |
+| One context for the whole process, small handles | `brand!(App)`, `Cx::<Local, App>::new()` | 8 bytes, tied to the type `App` |
+| To move the graph between threads | `Cx::<Shared>::new()` | rules and values must be `Send` |
+| To read and write from several threads | `SharedCx` | as above, behind a lock |
 
-- An untrack block's reads are no dependencies (cells are still brought up
-  to date); a track block inside it makes them dependencies again, at any
-  depth. Any read works inside, and a block may return a reference.
-- `depend_on(h)` depends on `h` without reading it: a trigger, an async
-  cell (no stop if unanswered: the rule runs now and again on the answer),
-  a whole collection (any insert, removal or change, nothing walked), a
-  family as a group (a member's value changes, or a member is made by
-  another's read; members recomputing to the same values are no change).
-- A key missing from a collection, read in a rule, takes a slot of its
-  own (no value) that the rule reads: its arrival wakes that rule alone (a
-  selection's rows: two run, not all).
-- A family or collection read whole (`depend_on`, `iter`) is a cell: its **proxy**, a slot of one `Whole` family, made on the
-  first whole read. A family's proxy reads every member (one edge each,
-  one more when a member is made); a collection's reads nothing and is
-  raised by its writes. From there it is an ordinary dependency:
-  reconciled (dropped when no longer read), cut by `untrack`, recorded on
-  `settle`'s threads; a proxy's run brings all members up to date and is
-  a change. No new test on the hot paths: instruction counts within 0.1%
-  of before on every profile workload.
-- `Handle` (what `on_change`, `is_pending` and the Dioxus stores take) is
-  for cells only: a family's or a collection's handle names no slot (its
-  slot is `u32::MAX`, `WHOLE`), so `cx.on_change(keyed, …)` does not
-  compile (it used to watch entry 0, the handle's slot).
-- Mechanism: an untrack block notes where the rule's reads end and cuts
-  them back when it ends (a guard, so a panic or a stop cuts too); a track
-  block inside saves its reads aside, put back after the cut. The block
-  names its rule by the running cell's id, not by where its reads start (a
-  nested run, a cell the block refreshes, may start there too:
-  `a_cell_refreshed_in_an_untrack_block_tracks_its_own_reads` fails with
-  that). Nothing is checked on the read path; the running rule is never
-  cleared, so a stop is still a stop. Instruction counts unchanged.
-- Tests: `tests/tracking.rs` (15).
+Start with `root` or `Cx::new()`. Move to `fresh` when you want the compiler to
+check lifetimes:
 
-## Async cells
-
-`derive` of a rule returning a future makes an async cell in `src/tasks.rs` on both std and no_std targets. A rule returning a value makes a synchronous derived cell, chosen
-by the compiler (`Value<Now>` / `Value<Later>`, a marker on the return
-type: the closure's `cx` is still inferred), with no poll or check.
-
-```rust
-let user = cx.derive(move |cx| {
-    let id = cx[user_id];                 // tracked
-    async move {
-        let u = fetch(id).await;
-        let p = prefs.get();              // tracked too, after the await
-        (u, p)
-    }
+```rust,compile_fail
+craft_planes::fresh(|cx| {
+    let mut kept = None;
+    cx.scope(|cx| kept = Some(cx.input(1)));
+    // error: the handle would outlive its scope.
+    println!("{}", cx[kept.unwrap()]);
 });
 ```
 
-- The future is polled at once, in its slot (never moved, never boxed): one
-  that does not wait answers within the run. One that waits is kept, the
-  cell loading; its waker queues it, and `cx.poll_ready()` polls the woken
-  ones (`cx.on_wake(f)` tells the host).
-- With `std`, handles can read themselves during a poll through `h.get()` (a clone), `h.with(f)` (a
-  look), tracked. A reference never spans an `await`. A read checks the
-  handle's family, kind, value type and slot (a foreign handle panics).
-- Latest wins: a source change drops the future in flight (cancelling it)
-  and the rule runs again from the start (at the next pull, or at the
-  future's wake); stale wakers carry an old run number and are ignored.
-- Answers keep the equality cutoff; the last answer stays readable while a
-  new one is in flight (`is_pending`, `latest`).
-- Use `cx.when_ready(move |cx| Some(*cx.latest(answer)?), |_| 0)` for a
-  portable first read. A missing value selects the fallback and keeps
-  dependencies tracked. The legacy direct index into a pending cell
-  requires std and unwinding to suspend a rule. On panic-abort builds
-  and no_std targets, call `latest` before using the value.
-- Tests (`tests/async.rs`): immediate answers, landing and holding,
-  cancellation and stale answers, the last answer while revalidating, reads
-  after an await, restart at the wake, equal answers, an effect over two
-  async cells, async reading async, disposal of futures in flight, wakes
-  from other threads, foreign handles, `settle`; and random graphs of sync
-  and async cells with random writes, releases, pulls and polls, checked at
-  rest against their formulas (20,000 seeds: 207,000 requests, 82,000
-  cancelled).
+## Async
 
-### Models (`src/model.rs`)
+A rule that returns a future makes an async cell. When what the rule read
+changes, the future in flight is dropped and the rule starts again, so an old
+answer never replaces a newer one.
 
-`#[derive(Model)]` from `craft_macros` makes a struct's fields cells of
-their own. A model is its value (an input: `cx[app]` reads the whole) and
-a slot per field in its type's family (no values: readers and marks), in
-pre-order, a nested model's fields after its own slot. A field's read
-records its slot; a write marks the field's slot, those below it, those
-above it (its nested models: their whole readers) and the whole input:
-a change goes up a model, never sideways. `cx.fields(m)` lends every
-field at once, each marking on its first write. `cx.cells_of(collection,
-key)` gives an entry's model cells: a field write is also a write to the
-entry (sums, iteration, its whole readers); the entry written whole
-(`insert`, `remove`, `get_mut`) reaches its fields' readers through a hook
-on the collection's `notify` list in a map's place (slot `s` raised, read
-by entry `s`'s field slots), which a field write takes off meanwhile. A
-first try added a branch to the collections' write loop and cost 0.2 to
-1.4% (codegen of the loop): the hook rides the maps' existing branch.
+The engine starts no threads and brings no runtime. It polls a future when it
+is made. After that, call `cx.poll_ready()` when `cx.on_wake` tells you
+something is ready.
 
-### Tasks, resources and actions (`src/actions.rs`)
+```rust
+use craft_planes::root;
+# async fn fetch(id: u32) -> String { format!("user {id}") }
 
-See [the UI guide](../../ui/ASYNC.md) for end-to-end examples.
-The [owned transaction prototype](UNIFIED_TRANSACTIONS.md) accepts both
-`|tx|` and `async move |tx|` without a mutable binding. It includes a
-comparison of read semantics, allocation counts and timings.
+root(|cx| {
+    let id = cx.input(1);
+    let user = cx.derive(move |cx| {
+        let id = cx[id];
+        async move { fetch(id).await }
+    });
+    let shown = cx.when_ready(
+        move |cx| cx.latest(user).cloned(),
+        |_| "loading".to_string(),
+    );
+    cx.poll_ready();
+    assert_eq!(cx[shown], "user 1");
+});
+```
 
-- `cx.transaction(|tx| ...)` reads its own writes and batches effects.
-  For local async work, use `cx.transaction(staged(async move |mut tx| ...))`.
-  Both support `tx.set` and `tx.update`. The async form queues edits until
-  completion and returns a cancellable action handle.
-- `cx.transaction(try_staged(start, done))` publishes queued writes only on
-  `Ok`. The completion callback receives the result in the same batch.
-  Cancellation discards both. The existing `cx.atomic(start, done)` uses
-  the same mechanism. `atomic_with` adds an immediate optimistic start hook.
-- `cx.subscribe(stream, item, closed)` delivers ordered stream items until
-  EOF or cancellation. Duplicate wakes coalesce per slot and generation.
-  `poll_ready_budget(n)` bounds work and reschedules remaining wakes.
-  `poll_ready()` uses a default limit of 1,024 entries.
+`cx.is_pending(user)` tells whether a newer answer is on its way.
+`cx.resource` adds reloading, `cx.task` runs a future once, and `cx.action` and
+`cx.optimistic` show a result before the server has confirmed it. The
+[UI guide](../../ui/ASYNC.md) shows them together.
 
+## Threads
 
-- `cx.task(future, done)`: the future is polled at once, then when woken
-  (`poll_ready`, its wake id outside every family); `done(cx, output)`
-  runs in a transaction of its own. `cancel(task)` drops it.
-- `cx.resource(source, fetch)`: an async cell fetching for `source`'s
-  question and reading a reload counter. `reload` bumps the counter and
-  starts the fetch at once, quietly (Solid 2.0's `refresh`): nothing is
-  pending; outside actions nothing is held, inside one the answer is held
-  until it lands. `reset(h)` reloads every resource `h` read.
-- `cx.affects(h)` in an action: `h`, and what reads it, is pending until
-  the action ends (Solid 2.0's `affects`; outside an action it panics).
-- `cx.loading(content, fallback)`: a rule that catches a stop and keeps
-  what it read; it waits like an effect (raised when an answer lands:
-  what stopped stays dirty, so the answer does not reach it through its
-  sources). A cell that stops is read by the frame that pulled it.
-  `cx.catch(content, fallback)`: a rule over a `Result`.
-- `cx.action(start, done)`: `start`'s optimistic writes show until the
-  action ends: its future has finished, work that joined it has left
-  (`join_action`, `leave_action`), and resources reloaded in it have
-  answered (then they reveal in the same transaction as the undo: never
-  back to the old value). `cancel_action`; an action made in a scope is
-  cancelled with it.
-- `cx.optimistic(source)`: the newest write of an overlay (each by its
-  action), else `source`; an action's end takes off its own writes only.
-  `set_optimistic` outside an action panics: nothing would end the write.
+With the feature `std`, a `Cx<Shared>` can compute on several threads:
 
-## Scopes and disposal
+```rust
+use craft_planes::{Cx, Pool, Shared};
 
-`cx.scope(|cx| …)` owns the cells, effects, watchers, collections and child
-scopes created during the build. Use `cx.scope_in(parent, …)` to add a
-child later. `cx.this()` identifies the current owner. Disposing a scope
-ends its children first, then runs cleanup callbacks in reverse registration
-order. At the root, cleanups run when the context ends.
+let pool = Pool::new(4);
+let mut cx = Cx::<Shared>::new();
+let seed = cx.input(1u64);
+let parts: Vec<_> = (0..1000)
+    .map(|n| cx.derive(move |cx| (0..2000).fold(cx[seed] ^ n, |a, i| a.rotate_left(5) ^ i)))
+    .collect();
+cx.settle_in(&pool);
+let sum = parts.iter().fold(0u64, |s, p| s.wrapping_add(cx[*p]));
+# let _ = sum;
+```
 
-- Under `fresh`, an effect or watcher that installs more work during delivery
-  does so in its original scope. A delayed task resumes in its owner even if
-  a different scope calls `poll_ready`. Disposal cancels pending tasks,
-  subscriptions and actions. Capture a cancellation token if a worker
-  outside the graph needs to stop too.
-- A callback can dispose its own scope. Registration into the retired scope
-  is rejected. The callback can finish using its existing borrows. The graph
-  drops the closures, inputs and private family rules before releasing their
-  `cx.alloc` storage. An active child also keeps its parent's storage alive.
-- A `Child` can be disposed or used with `scope_in`. Only an appropriately
-  branded `Scope` can be entered. `Parent` is sealed to preserve that
-  distinction.
-- Persistent contexts retain the existing slot reuse semantics. A disposed
-  derived cell panics on read. An input retains its value until reuse. Once
-  reused, an old handle can identify a new value of the same type. Discard
-  handles with their owners. A persistent collection or family is emptied
-  on disposal.
-- Ordinary writes are immediately visible. If a transaction unwinds, the
-  next flush delivers outstanding changes. A successful staged transaction
-  publishes the queued writes together. Cancellation or an error discards
-  the queue, even when another reference to the mutation survives.
+`settle_in` brings every cell up to date. `settle_for(&pool, cells)` does only
+what those cells need, and `flush_in(&pool)` what the effects need.
 
-See [owner delivery](tests/owner_delivery.rs), [scope teardown](tests/fresh_lifecycle.rs),
-[input lifetimes](tests/input_lifecycle.rs) and [async cases](tests/async_work.rs)
-for executable examples. [Scope tests](tests/scopes.rs) exercise slot reuse,
-child disposal and randomized updates against a direct model.
+It helps when many cells are out of date at once and do not wait on each
+other, or each is slow. It does not help a graph that is a chain, or rules of a
+few nanoseconds: these run on the calling thread instead, about as fast as
+reading them would have been. [DESIGN.md](DESIGN.md#settling-on-several-threads)
+has the numbers.
 
-## Threads and Dioxus
+To send edits from another thread, use `cx.writer()`: it is lock-free, and the
+edits apply on the owning thread, at its next flush or `cx.receive()`.
 
-- **Brands: a handle works only with its own context.** A handle is a
-  family number and a slot; used with another context it would read that
-  context's slot, of another type maybe (undefined behaviour). `Cx<M, B>`:
-  - `Dynamic` (the default): a handle also carries its context's number,
-    checked on every access, release builds too. Handles are 16 bytes.
-  - a named brand (`brand!(pub App);`, `Cx::<Local, App>::new()`, handles
-    `Input<T, App>`): a handle of another brand does not compile, handles
-    are 8 bytes and nothing is checked. A brand names one context in the
-    whole process (a handle outlives its context, so a later context of
-    the same brand could be handed it): a second one panics when made.
-  - a fresh brand (`craft_planes::fresh(|cx| …)`, handles
-    `Input<T, Fresh<'r, 's, 'p>>`): each call has a lifetime `'r` of its own,
-    so the compiler tells contexts apart, handles are 8 bytes and nothing
-    is checked, and contexts may be made without limit. A handle cannot
-    leave the call nor be used with another context (`compile_fail` docs).
-    What cells hold, and rules capture, need only outlive the caller's
-    `'env` (not `'static`): a rule may borrow from around the call. Bounds
-    say this as `Outlives<B>` (`'static` for the other brands). Families
-    are keyed by their types with lifetimes erased (one context has one
-    `'b`), columns stored with their lifetime bound erased (the context
-    ends within the call). `fresh_shared` for threads (scoped).
-    Its scopes have brands of their own: `cx.scope(|cx| …)`'s build sees
-    `Fresh<'r, 'c, 's>`, `'c` the build's own lifetime within the parent's
-    `'s` (implied). A handle works in its scope and those within it
-    (`Under`: same `'r`, scope outliving the context's): a parent's in a
-    child or grandchild; a child's kept by its parent, or written into a
-    parent's cell, does not compile. So no handle of a fresh context is
-    used after its scope ends: the run-time dead check is for the other
-    brands. (`Dynamic` and named brands are `Persistent`: their scopes'
-    builds see the context's brand.)
-  The Dioxus stores use `Dynamic`: hooks keep handles anywhere, so
-  `'static`, and `'static` tells no contexts apart.
-- **Modes.** `Cx<Local>` (the default) may hold anything (`Rc`, UI
-  handles). `Cx<Shared>` holds only `Send` values, rules and effects (its
-  creating methods require `Holds<Shared>`; rules and effects receive a
-  `Cx<Shared>`, so nothing they make escapes the bound) and is itself
-  `Send`: a whole context moves to another thread. Neither is `Sync`: a
-  read may refresh.
-- **`SharedCx`** (`std` feature): a `Cx<Shared>` behind a lock,
-  `Clone + Send + Sync`: any thread `write`s (edits, then flush on that
-  thread) or `read`s. Handles are plain ids (`Copy`, `'static`, `Send`,
-  `Sync`) and carry their context's number in debug builds, so one used
-  with another context panics instead of reading another's slots.
-- **Effects run in creation order**, across families: each effect (and
-  watcher) has a creation number; a flush round gathers the pending ones
-  and delivers them in that order (one family needs no sort; several, a
-  stable sort merging their runs). Effects an apply makes pending go to
-  the next round. The differential test compares delivery with
-  registration order for two interleaved effect types.
-- **`on_change(h, f)`.** An output that calls `f` when cell `h`'s value
-  changes, by the cell's own equality cutoff, without cloning it.
-- **Dioxus (`dioxus` feature).** `Store` (an owned `Cx` behind `Rc`),
-  `use_store()`, `store.get(h)` / `store.read(h, f)` (subscribing the
-  running component or memo, through `ReactiveContext::current()`), and
-  `store.write(|cx| …)` (edits, then flush). Each cell a component reads
-  gets one watcher holding Dioxus' subscriber list; a changed cell marks
-  its subscribers dirty. A component reruns only when a cell it read
-  changed: a derived value recomputed to the same result reruns nothing.
-  `SyncStore` (over `SharedCx`) is the counterpart of `SyncSignal`: a
-  write on any thread wakes its readers. `tests/dioxus.rs` checks both on
-  a `VirtualDom`.
+## Dioxus
 
-## Settling on several threads
+The feature `dioxus` adds `Store`, which holds a context for Dioxus components.
+A component that reads a cell through the store renders again when that cell's
+value changes, and not when it is computed again to the same value.
 
-`Cx::<Shared>::settle()` (`std` feature) brings every derived cell and
-family member up to date in levels, each level's rules on a thread pool
-(rayon-core):
+```rust,ignore
+let store = use_store();
+let count = use_hook(|| store.write(|cx| cx.input(0)));
+rsx! {
+    button { onclick: move |_| store.write(|cx| cx[count] += 1), "{store.get(count)}" }
+}
+```
 
-- **Memory.** A block of marks (64 slots) is one aligned cache line;
-  value chunks start on a line, and from slot 64 on at a multiple of 64
-  slots. Threads claim whole blocks (64 slots, 64 bytes of values or
-  more), so no two threads write one line.
-- **A pool handed in.** `Pool::new(n)` and `cx.settle_in(&pool)`
-  (`settle()`, `settle_on(n)`: a pool for the process, made at first use).
-  Thread `i` of the pool owns the `i`th of equal runs of the context's
-  blocks, by place: the same blocks go to the same thread settle after
-  settle, warm in its core's cache. The level is cut at those runs and
-  each thread's results come back in thread order (rayon's `broadcast`):
-  the commit walks them as one array, no lock. A thread done with its run
-  takes blocks from the others' (a cursor per run, each on its own line).
-  Against one shared counter: 100,000 cells of a 1 ns rule 5.8 -> 5.4 ns
-  per cell on 16 threads, 7.2 -> 6.4 on 4; 10,000 cells 10.5 -> 7.1 on 8.
-- **Effects: `flush_in(&pool)`.** Each round settles the derived cells and
-  the pending effects' computes on the pool (a compute is pure, as a rule;
-  the commit sets the deliver marks a block at a time), then delivers on
-  this thread, in creation order. Nothing is written between, so the
-  deliveries are `flush`'s. (`settle` leaves effects: a write before the
-  flush would compare with the settled value, not the delivered one.)
-  100,000 effects of a 1 ns compute: 18.3 ns per effect by `flush`, 7.7 on
-  16 threads; 10,000 of a 300 ns compute: 316 -> 31.7.
-- **No locks.** The pools for `settle_on(n)` are found by their size
-  (a `OnceLock` each). `Writer`'s inbox is a lock-free stack: a send
-  pushes a node (one allocation, the edit in place after a header with
-  its run function) by compare and swap; `receive` swaps the whole stack
-  out and turns it around into the order sent (no node is popped alone:
-  no ABA). An edit that panics drops the rest unrun. One thread: 32 ns
-  per edit, as the mutex; four sending: 54 (mutex 86); eight: 65 (132).
-  Miri passes the writer tests; on `settle`, Miri's stacked borrows stop in
-  crossbeam-epoch (rayon's deque) before reaching this crate.
-- **Block runs.** A column runs a claimed block in one call: one indirect
-  call for 64 slots, each slot's place in the chunks found from the
-  block's (from block 1 on, a block is in one chunk of every column), the
-  rule called only from the column's `run` (a closure with one caller is
-  inlined into it; a second call site cost the lazy path 4%). Before the
-  rules, two masks a block from its 64 contiguous words, compared as
-  32-bit halves (vector compares every x86-64 has): the slots reading one
-  cell always fresh (no walk of their sources; the same sources if they
-  read just it) and the slots with readers. The thread's state has no
-  destructor (no check that it is alive, an access). One thread: 322M ->
-  270M instructions for 100,000 cells settled 11 times; 14.2 -> 12.4 ns a
-  cell, effects 17.0 -> 14.4; the lazy paths unchanged.
-- **Levels.** A level is every derived slot marked dirty or check,
-  gathered a word at a time. Nothing shared is written while threads run
-  but the claimed slots' values, so a thread sees which sources are not
-  fresh (the slot waits for a later level, not run) and compares a rule's
-  reads with its sources (the same, as most are: nothing kept).
-- **Commit,** on one thread, a block at a time: three words of marks for
-  64 slots, then the readers of values that changed, the sources of slots
-  that read something else.
-- **Stops.** A rule that would refresh a cell (one it never read: a first
-  run has no sources yet) stops, keeps what it read and that cell as its
-  sources, and waits for a later level. One that would make a family
-  member, or whose source is a sum not fresh, runs alone after the commit.
-  On the random graphs of `tests/parallel.rs`: 5.60M runs on threads,
-  0.62M stopped to wait (mostly first runs), 0.13M ran alone.
-- **When threads are used.** Cells that are cheap and wait on each other
-  are slower on threads than read one by one: handing one over costs about
-  100 ns. So the first level's first ready cells (64 at most, 15 us at
-  most) run on the calling thread, timed. What is left then goes to the
-  pool if it is worth waking (60 us of work), and, where most cells wait on
-  others, if a rule takes 250 ns or more (2.5 us where fewer than 16 are
-  ready at a time, as in a chain). Otherwise this thread does it. Values are
-  the same either way. `examples/settle_shapes.rs` compares shapes:
-  before, 4 threads took 2 to 6 times as long as reads on the cheap
-  layered ones and the chain; now they take about as long.
-- **Part of the graph: `settle_for(&pool, cells)`** settles what `cells`
-  need and leaves the rest, where `settle` computes cells nobody may read.
-- **Cost on one thread.** The read paths check for a parallel run with
-  the `std` feature only: about 10 instructions per write + read (+3.5%
-  instructions, within noise on the clock).
+`SyncStore` is the same for contexts shared between threads.
 
-`examples/parallel.rs`, ns per cell (settle, then read all on one thread;
-16 threads):
+## When something goes wrong
 
-| | reads | 1 | 2 | 4 | 8 | 16 |
-|---|---:|---:|---:|---:|---:|---:|
-| 100,000 cells, a 1 ns rule | 14.6 | 12.4 | 8.0 | 5.6 | 4.7 | 4.6 |
-| 100,000 cells, a 15 ns rule | 35.9 | 32.7 | 18.4 | 10.8 | 7.3 | 6.4 |
-| 10,000 cells, a 300 ns rule | 302.6 | 291.5 | 152.8 | 78.9 | 43.6 | 28.7 |
-| 1,000 cells, a 3 µs rule | 2866 | 2897 | 1524 | 770 | 403 | 235 to 440 |
+**A rule reads itself**, directly or through others. The read panics and names
+the rules on the loop. If your data can form a loop (a spreadsheet, links
+between notes), wrap the read in `cx.catch_cycle`, which gives an `Err` instead.
 
-Gathering per slot (each slot's sources looked at on one thread) and
-committing per slot were the cost of cheap rules: 100,000 cells of a 1 ns
-rule took 14.0 ns per cell on 16 threads before, 5.8 now.
+**A handle's cell is gone.** Using it panics. `cx.is_alive(h)` asks first.
 
-## Against Dioxus' signals
+**Effects keep setting each other off.** The flush panics after 64 rounds.
+`cx.set_round_limit(n)` changes that.
 
-These tables record historical measurements. Current examples compare
-Dioxus with `craft_planes`. The retired engine column is archival.
+**A rule panics.** The panic goes to whoever read the cell. The graph stays
+usable, and the rule runs again at the next read.
 
-`examples/dioxus_compare.rs` and `examples/dioxus_memory.rs` (`--features
-dioxus`): dioxus-signals 0.7.10 in a `VirtualDom`'s app scope, run as an
-app runs them: a write, then the scheduler's queued tasks
-(`process_events`: memos recompute, effects run), then the reads. Effects
-are made as `use_effect` makes them (a reactive context and a task).
+**An effect panics.** The others are still delivered. Then the flush panics,
+and the next flush runs the failed effect again.
 
-| ns per op | dioxus | retired engine | craft_planes | |
-|---|---:|---:|---:|---:|
-| scalar write + read through one memo | 415.4 | 21.7 | 20.3 | 20x |
-| the same, scheduler run once per 1,000 writes | 319.8 | 22.0 | 20.3 | 16x |
-| 1,000 memos over one signal: write, read all (/memo) | 661.9 | 20.2 | 15.1 | 44x |
-| 10,000 memos over one signal (/memo) | 2602.0 | 21.4 | 15.9 | 164x |
-| deep chain of 1,000: write + read end (/node) | 492.4 | 23.9 | 25.5 | 19x |
-| 10,000 effects over one signal: write + run (/effect) | 2530.0 | 55.6 | 18.0 | 141x |
-| diamond through an effect (/transaction) | 1562.6 | 136.7 | 149.0 | 10x |
-| same value written + read through one memo | 383.0 | 21.4 | 18.2 | 21x |
-| making a signal and a memo over it (/pair) | 1231.5 | 69.5 | 24.5 | 50x |
+**Something runs too often, or not at all.** Turn on the feature
+`diagnostics` and ask:
 
-| live heap per thing | dioxus | retired engine | craft_planes | |
-|---|---:|---:|---:|---:|
-| signal / input u64 | 144.0 B, 2 allocations | 54.1 B, 0 | 34.0 B, 0 | 4.2x |
-| memo over one signal (with it, read) | 1217.9 B, 20 | 179.5 B, 0 | 115.9 B, 0 | 10.5x |
-| effect over one signal (with it, run) | 793.9 B, 11 | 544.0 B, 3 | 131.9 B, 0 | 6.0x |
-| memos over one shared signal (/memo) | 879.8 B, 13 | 135.2 B, 0 | 98.2 B, 0 | 9.0x |
+```rust,ignore
+let before = cx.checkpoint();
+cx.set(items, 6);
+cx.flush();
+println!("{}", cx.explain_since(badge, before));
+```
 
-Churn (`examples/dioxus_churn.rs`), ns per row, best of five:
+The report lists what the cell depends on, which of those changed, and where
+a change stopped. Name cells for it with `cx.label(h, "cart badge")`. Without
+the feature, `cx.dependencies(h)` lists what a cell read.
 
-| | dioxus | retired engine | craft_planes | |
-|---|---:|---:|---:|---:|
-| mount + run + unmount: a signal, a memo, an effect | 3,610 to 3,920 | 886 to 896 | 153 to 157 | 23 to 25x |
-| dependency switch (memo + effect): write, run, read | 1,850 to 1,880 | 500 to 547 | 99 to 112 | 17 to 19x |
+**Memory grows.** Look for cells made in effects or handlers outside a scope,
+and for families over keys without end.
 
-Mount and unmount: a round mounts 1,000 rows, runs them, unmounts them.
-Dioxus' rows are child components (its memos are freed with their
-component's scope: `with_owner` frees signals but not a memo's reactive
-context or task), mounted and unmounted by rendering, their tasks run by
-`process_events`; the example checks they render, their effects run, and
-their hooks go. So its figure includes rendering. Ours: a row is a scope,
-disposed; its slots are reused by the next round's rows.
+## Features
 
-How they differ:
+None is on by default.
 
-- **Push to the next link, then pull.** A Dioxus write marks the memos
-  that read the signal dirty (each memo's reactive context sends a
-  message to its task); a memo that reads a memo hears of it only when
-  the first recomputes. Read straight after a write, the end of a chain of
-  two memos is stale (11 for 21; printed by the example) until the
-  scheduler has run the tasks. Ours mark the whole downstream (dirty, then
-  check) at the write, and a read pulls: always fresh, no scheduler.
-- **A memo is many objects:** a signal (a generational box), its update
-  state, a reactive context with a set of subscriptions, a task and a
-  channel: 13 to 20 allocations. Every recompute clears its subscriptions
-  and subscribes again (a `HashSet` behind a `Mutex` on each signal). Cost
-  per memo grows with their number (662 ns per memo at 1,000, 2,602 at
-  10,000), likely cache: the objects are scattered.
-- **Ours:** a slot in its type's family, marks a bit per slot, edges a
-  word, reads deduplicated in place; nothing allocated per cell.
-- **Threads.** Dioxus: `SyncSignal` (a signal behind a lock), one
-  scheduler on the UI thread. Ours: `Cx<Shared>` moves between threads,
-  `SharedCx` and `Writer` write from any, `settle` computes on several,
-  and the Dioxus bridge (`Store`, `SyncStore`) gives components our cells.
-
-## Writing the value a cell already has
-
-`cx[h] = v` hands out `&mut T` before the value is written: every write
-through it is a change (readers that recompute to
-the same result stop it there, and effects compare their results, so a
-same-value write reruns direct readers only). `cx.set(h, v)` (inputs and
-state cells, `T: PartialEq`) compares first: an equal value marks nothing.
-
-Comparing writes through `cx[h]` was built and measured (December 2026):
-`Copy + PartialEq` values kept their old value by a copy of their bits
-(chosen by specialization) and were decided at the next pull. A same value
-came to 4.5 ns against 15.7 ns now, a new value cost about 2 ns more. It
-was removed for simplicity (no specialization, no pending writes); `set`
-remains the comparing write.
-
-## Checks
-
-- `tests/differential.rs` evaluates random programs from scratch at every
-  flush and compares values and effect deliveries, including their order,
-  with the running engine. The default is 3,000 seeds. Override with
-  `SEEDS=100000` for a longer run.
-- [Proofs and regression checks](../README.md) explain the Verus entry
-  points, executable kernels, independent models and trust boundaries.
-- `tests/threads.rs`: a `Cx<Shared>` with rules and an effect moves to
-  another thread and keeps working; a handle of another context panics
-  (release builds too); a named brand's handles are 8 bytes and a second
-  context of the brand panics. The crate docs' `compile_fail` examples: a
-  handle of one brand used with a context of another.
-  The crate docs' `compile_fail` examples: a `Cx<Shared>` rejects an `Rc`,
-  in a rule and inside an effect.
-- `tests/dioxus.rs` (`--features dioxus`): the bridge, above.
-- `tests/parallel.rs`: twin contexts, the same random graph and writes
-  (dynamic dependencies, untracked reads, members, missing keys, same-level
-  reads); one settles on 4 threads, the other is read on one: every value
-  and effect delivery equal. A rule panicking on a thread reaches the
-  caller.
-- `tests/effects.rs`: effects writing cells other effects read, untracked
-  reads.
-- `tests/model.rs`: random graphs (inputs, rules over cells, members, a
-  family `depend_on`, a collection iterated, keys present or missing,
-  `depend_on`, untracked reads, branches; a sum, a mapped sum reading an
-  input; effects; transactions) against a model, checking runs as well as
-  values: every rule's value is the model's, every run has a cause
-  (something it read last time differs now), none is missed (after reads,
-  what each read last time is what it reads now), effects deliver the
-  settled value and never the same twice. Locally and settled on 3
-  threads; 100,000 seeds. Seeded mutants (a member made not raising the
-  proxy, a write not raising it, a proxy run not refreshing members) each
-  fail it. It found: a group reader rerunning for members it made itself
-  through a rule it read, and a member made during a check not rerunning
-  a group reader already checked past the proxy.
-- `tests/collections.rs`: families, collections, sums, state cells,
-  `on_change`, transactions, and panics: a rule that panics (caught
-  outside every rule) leaves the graph sound, the slot runs again (no
-  false "cycle"), unrelated reads are outside any frame; an effect that
-  panics in `flush` is delivered by the next flush. (Reads outside a rule
-  carry a guard, on the compare `record` made anyway: a panic resets the
-  frames; slots left computing are dirty again, a value they had leaked.)
-- `tests/memory.rs`, `examples/compare.rs`: the numbers below.
-
-## Historical results (x86-64, release)
-
-Memory, live heap bytes per thing:
-
-| | retired engine | craft_planes | |
-|---|---:|---:|---:|
-| input u64 | 54.1 | 34.0 | 1.6x |
-| derive over one input (with it) | 179.5 | 115.9 | 1.5x |
-| effect over one input (with it) | 544.0, 3 allocations | 131.9, 0 | 4.1x |
-| bool flag at its default | 54.1 | 19.0 | 2.8x |
-| keyed entry, unread | 67.6 | 50.8 | 1.3x |
-| keyed entry read by key in a derive | 247.1 | 164.7 | 1.5x |
-| keyed entry under map + sum | 142.2 | 50.8 | 2.8x |
-| the same, the map reading a cell | 199.8 | 50.8 | 3.9x |
-| family member (read) | 194.8 | 67.0 | 2.9x |
-
-(Handles of the default brand are 16 bytes: a rule capturing one is 8
-bytes larger than with a named brand.)
-
-Speed, ns per op (best of five), original engine workloads:
-
-| | retired engine | craft_planes | |
-|---|---:|---:|---:|
-| shared cell read by 10,000 chain entries (/entry) | 27.0 | 3.3 | 8.2x |
-| shared cell read by 10,000 family members (/member) | 60.0 | 50.0 | 1.2x |
-| shared cell read by 10,000 effects (/effect) | 40.5 | 17.9 | 2.3x |
-| scalar write + read through one derive | 22.5 | 18.8 | 1.2x |
-| in-place vector push + read | 21.7 | 19.1 | 1.1x |
-| 10,000 independent bindings (/binding) | 23.6 | 21.7 | 1.1x |
-| 200,000 independent bindings (/binding) | 25.0 | 22.1 | 1.1x |
-| 10,000 shared bindings (/binding) | 21.0 | 15.7 | 1.3x |
-| one rule reading 10,000 inputs (/read) | 5.5 | 3.1 | 1.8x |
-| deep chain of 1,000 (/node) | 24.4 | 27.6 | 0.88x |
-| diamond through an effect (/transaction) | 140.2 | 149.5 | 0.94x |
-| dependency switching | 50.7 | 43.3 | 1.2x |
-| keyed insertion (/insert) | 57.6 | 56.7 | 1.0x |
-| row mutation + fold + key reader | 58.5 | 44.5 | 1.3x |
-| making an input and a derive (/pair) | 74.1 | 20.4 | 3.6x |
-
-### Sparse updates
-
-Run `cargo run --release --features std --example graph_scaling` to vary
-family size and affected readers independently. Setup and subscription
-churn happen before timing. Each result is the median of nine batches of
-2,000 writes and settles, after 20 warmup updates.
-
-Large reader indexes take O(log n) per edge insertion or removal.
-Routing to the occupied words and draining pending effects take at most
-O(k log n), where k counts the edges visited or effects queued. The
-fresh-slot check is O(1).
-Full parallel settling, selector discovery, and application rules have
-their own traversal costs.
-
-Compared with `046ed83` on one AMD EPYC 9V74 logical CPU, using Rust
-1.100.1 release builds. Values are medians of three process runs.
-
-| Workload | Baseline ns | Indexed ns |
-|---|---:|---:|
-| One pending effect in 1,024 slots | 58.6 | 51.0 |
-| One pending effect in 262,144 slots | 5,468.0 | 50.3 |
-| One reader left after churn in 1,024 slots | 73.0 | 29.3 |
-| One reader left after churn in 262,144 slots | 10,435.4 | 29.7 |
-| Write and flush 10,000 effects, per effect | 22.1 | 22.7 |
-| Write and read 200,000 bindings, per binding | 23.3 | 22.8 |
-| Switch a conditional dependency | 47.8 | 38.2 |
-
-The matching 5,000-message inbox replay used the same CPU, viewport,
-fixtures, and event sequence for Craft, GPUI, and Rune. Each column
-reports the median of 100 samples across four fresh processes, with four
-warmups per process. Timing ends at CPU scene generation and app settling.
-
-| Inbox interaction | Craft baseline ms | Craft indexed ms | GPUI ms | Rune ms |
-|---|---:|---:|---:|---:|
-| Open message | 0.244 | 0.255 | 1.001 | 14.581 |
-| Enter search query | 2.234 | 2.232 | 1.771 | 3.927 |
-| Switch to Starred | 1.778 | 1.829 | 1.043 | 18.733 |
-| Scroll six rows | 0.484 | 0.497 | 0.741 | 1.370 |
-| Toggle read state | 0.138 | 0.155 | 0.651 | 0.933 |
-
-## Features and coverage
-
-| Feature | Implementation and checks |
+| Feature | Adds |
 |---|---|
-| `input`, `derive`, `effect`, `transaction`, `flush`, `set`, `untracked` | yes |
-| `keyed`, `insert`, `remove`, `get`, `get_mut`, `iter`, `len`, `keys` | yes (`len`, `keys`: whole reads, as `iter`) |
-| `family`, `at` | yes |
-| chains: `map`, `filter`, `filter_map`, `inspect`, `sort_by_key`, `unordered`, `skip`, `take`, `rev`; `sum`, `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`, `collect` into a `Vec` | yes (`src/chain.rs`) |
-| `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
-| `changed_since`, `Draft::changed` | yes (`src/log.rs`, `tests/deltas.rs`): a change log made at the first ask (from a rule too), a sink on the collection's write list; a projection commits what it saw when its run returns |
-| `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (`sort_by`: a B-tree sorted by a comparator it owns, `src/sort_by.rs`, its one `unsafe` read checked under Miri; folds: a segment tree over the entries, O(log n) a change) |
-| `chain.par()` | left out: entries run on one thread, so only the final additions could move to threads (after copying every item): no gain |
-| `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`): `which` asked outside rules reads the source (no member made); its members nothing reads are reused, as Solid's `createSelector` drops a key's entry with its last listener |
-| `recursive_family` | yes (the rule is handed its family's handle) |
-| models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` (here `cells_of`: `entry` is a collection's place) | yes (`src/model.rs`, `tests/models.rs`) |
-| `lens` (a part of a place by closures) | yes: over any handle `cx` indexes (`Lens`); a model's `Field` handles are its fields' lenses |
-| scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
-| scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
-| scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
-| async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
-| async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write), and Solid 2.0's `affects` (what is pending is declared; `reload` is always quiet) | yes (`src/actions.rs`, `tests/actions.rs`) |
-| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` | yes (`tests/transitions.rs`, differences below) |
-| `bindings`, `bindings_around`, `bind`, `bind_boxed`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): bindings deliver once per flush, after the effects have settled (a binding about to deliver while effects are pending goes back to pending: in its own `apply`, nothing on the effects' path) |
-| `trace`, `dependencies`, `__audit` (the `audit` feature), `__census` | yes (`src/inspect.rs`, `tests/inspect.rs`) |
-| `ROUND_LIMIT`, `take_diagnostics` | here a flush past its round limit (`DEFAULT_ROUND_LIMIT`, `cx.set_round_limit(n)` for effects that chain many rounds, an animation's) is a bug: it panics in every build, the graph left sound (as Solid's loops throw); nothing is left to report, so no diagnostics |
-| `App` (events in, effects out) | yes (`src/app.rs`) |
-| Verus models | yes (`verus/`, `verus/check.sh`): the pull (no clean reader of a marked source, kept by writes, check walks and runs; a walk never cleans what it passed), sinks by differences, the value chunks (`locate` as written: every slot a place; a block of 64 in one chunk, on a line), holds (answers read together reveal together); present marks against values (every transition keeps "marked present iff a value", so every `assume_init` read and burial is sound; it found a double free: a cell disposed with its answer held was committed into its slot's next cell), edges and slot reuse (readers and sources agree, the index is one-to-one, no read outlives its slot's key: an insert wakes every reader of the key), folds over maps (the run's total is the members' now), the sorted key index (`place`, `get`, `get_or_insert`, `remove` as written, against a sorted map; every unchecked index in bounds), holds end (with no fetch waiting on a commit, everything commits and nothing stays pending; the first attempt's rule deadlocks), from-scratch consistency and no glitches (a clean cell's value is its value evaluated from scratch over the inputs now, through writes, runs and checks; a run reads one state, so no rule or effect sees old and new values mixed: the diamond), the round limit (at least 1, at most that many rounds, then nothing pending and every dropped effect clean) and binding order (effects first by creation number; a binding delivers only when no effect is pending), `SortedBy`'s comparator pointer (every key points at the live boxed comparator through inserts, removals, moves, drops; inline it would dangle) |
+| `std` | `settle`, `Pool`, `SharedCx`, `Writer`; `h.get()` in futures; more stack for the first read of a long chain |
+| `diagnostics` | `explain`, `label`, `checkpoint`, and the line that made each cell. Costs memory and time |
+| `dioxus` | `Store` and `SyncStore` |
+| `hot-reload`, `auto-reload` | Changing rules in a running program ([guide](../../ui/HOT_RELOAD.md)). Development only |
+| `compact` | Smaller wasm: no type names in reports |
+| `audit`, `oracle` | Checks for the engine's own tests |
 
-(`__audit` is behind the `audit` feature: it calls each rule a second
-time, outside `run`, and compares without keeping. A second call site
-keeps the closures from being inlined into `run` (3 to 5% on every
-workload), so other builds do not have it. It reports and changes
-nothing.)
+Without `std`, and on wasm, the first read of a chain of rules uses the stack
+once for each link. A chain of many thousands can overflow it.
 
-`Keyed::entry(key)` exposes a place for one entry. `get` and `get_mut`
-return `None` while the key is absent. Use `cx.model` for field-level
-subscriptions, `cx.poll_ready()` to drive tasks and `cx.__census()` for
-diagnostic cell counts.
+## Speed and memory
 
-### Holds (transitions)
+An input is a slot in a table of its type, a rule a slot in a table of its
+closure's type. Making one allocates nothing of its own. Marking what a write
+affects goes 64 cells at a time where readers sit side by side.
 
-A resource asks at the end of each tick its question changed in (an
-effect of its own drives it). An answer that lands in `poll_ready` is the
-cell's latest (rules read it; its readers run again); it commits at the
-end of `poll_ready` with the other answers of its hold: async cells whose
-downstreams meet (one derivation reads both), none still in flight. A
-first load (no answer yet) is loading, not a hold. While a hold is open,
-an effect over held work (a new question in flight, an answer not
-committed, an input that asked) waits and applies once at commit, and a
-read outside rules of a cell under it shows its last value. That read is
-told apart without a test of its own: outside rules in a context with
-async cells, `running` is `OUTA` (not `NONE`), and the read takes the
-branch `settle`'s threads take (a `has_async` test there cost 0.7 to 1.1%
-on reads). `is_pending` in a rule is a probe (not held, run again when
-the verdict may change: any change of what it probes, as Solid's); a
-cell never computed is computed for it. `unheld(|cx| ..)` reads past a
-hold. A cell first computed while a hold is open reads the committed
-answers (it has no last value of its own; as Solid's memos first read
-in a transition), and an async cell with no answer yet is a boundary's
-fallback.
+[DESIGN.md](DESIGN.md#against-dioxus-signals) compares it with Dioxus'
+signals and says what the comparison does and does not show. Measure your own
+program before choosing by those tables.
 
-Differences from Solid by design
-- Writes show within their tick (no microtask batching): a read right
-  after a write returns it.
-- An input is never held: read outside rules, it is its latest write.
-  What a host draws comes from cells derived from it, and those are held;
-  the input itself is where writes happen, and the code reading it
-  outside rules is mostly an event handler reading to write
-  (`let n = cx[count]; cx[count] = n + 1`). A held value there would lose
-  updates (two clicks in one hold counting once); Solid's answer is
-  setter functions (`setCount(c => c + 1)`). It would also need a copy of
-  the old value (`T: Clone` on every input) and a test on the input read
-  path. To draw an input held, read it through a derived cell
-  (`cx.derive(move |cx| cx[user])`).
+## Stability
 
-## Oracles
+The crate is at 0.x: a 0.x release may break what the one before it had. The
+[changelog](CHANGELOG.md) says what changed and what to do about it.
 
-`cargo test --features oracle` checks the Verus models' invariants on the
-real graph (`Cx::__oracle`): no clean cell over a source not clean,
-readers and sources agree, each collection's key index one-to-one with
-its slots' keys, and every clean derived cell its rule's value run again
-(`__audit`). `tests/model.rs` calls it at every step (100,000 seeds, and
-25,000 with `settle`'s threads: all pass), `tests/async.rs` at rest
-(20,000 seeds). A fault planted in `unsubscribe` (a stale reader) fails
-at seed 0. Other builds have none of it.
+- **Kept as stable as 0.x allows**: everything in the rustdoc outside the two
+  below.
+- **May change in any release**: `craft_planes::host`, which is for craft_ui,
+  and `craft_planes::hot`.
+- **Not public**: what rustdoc hides, and names starting with `__`.
 
-## Not covered
+The engine has been used in earnest by craft_ui and its applications, and by
+little else.
 
-Delivery order is by creation (see Threads and Dioxus).
+## How it is tested
+
+Random programs are run against a plain evaluation of the same rules, values
+and deliveries compared. The core algorithms are proved in Verus, and the
+`unsafe` code runs under Miri. [DESIGN.md](DESIGN.md#checks) lists the tests
+and what they leave out, and [the reactive README](../README.md) the proofs.
+
+## License
+
+MIT.
