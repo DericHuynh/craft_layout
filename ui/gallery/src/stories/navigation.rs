@@ -77,16 +77,18 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (vertical, readonly, navigation, skip, disabled, empty) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (example, completion) = (cx.input(0u8), cx.input(0u8));
     let (step_labels, autofocus, random) = (cx.input(false), cx.input(false), cx.input(false));
+    // Kept here so that a setting that rebuilds the wizard keeps the name typed.
+    let domain = cx.input(String::new());
     let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| {
         let example = cx[example];
         if example >= 2 { return (false, false, false, false, example, false, false, false, false); }
-        (cx[vertical], cx[readonly], cx[navigation], cx[skip], example, cx[step_labels], cx[autofocus], cx[random], cx[completion] == 0)
+        (cx[vertical], example == 0 && cx[readonly], cx[navigation], cx[skip], example, cx[step_labels], cx[autofocus], cx[random], cx[completion] == 0)
     }, move |cx, (vertical, readonly, navigation, skip, example, step_labels, autofocus, random, infer)| {
         if example >= 6 { return progress_marker_sample(cx, example == 6); }
         if example > 1 { return wizard_forms(cx, example, disabled.within()); }
         if example == 1 {
             let (current, completion, disabled) = (current.within(), completion.within(), disabled.within());
-            return wizard_steps(cx, current, completion, disabled, WizardExample { vertical, navigation, skip, labels: step_labels, autofocus, random, infer });
+            return wizard_steps(cx, current, completion, disabled, domain.within(), WizardExample { vertical, navigation, skip, labels: step_labels, autofocus, random, infer });
         }
         let steps = [Step::new(M::Cart), if skip { Step::new(M::Shipping).disabled() } else { Step::new(M::Shipping) }, Step::new(M::Payment), Step::new(M::DoneStep)];
         if readonly { return ProgressList::new(move |cx| if cx[empty] { None } else { Some(cx[current]) }).steps(steps).into(); }
@@ -111,7 +113,8 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" })
     });
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()),
+        // The forms own their step: moving it from here would skip validation.
+        (Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).disabled(move |cx| cx[example] > 1).label(Arg::Step.label()).id(Arg::Step).into()),
         bool_arg(vertical, Arg::Vertical), bool_arg(readonly, Arg::ReadOnly), bool_arg(navigation, Arg::Actions), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled), bool_arg(empty, Arg::Empty),
         choice(example, Arg::Variant, &[W::Stepper, W::Wizard, W::DomainForm, W::ProjectForm, W::ProjectOrdered, W::ProjectRandom, W::ProgressMarkers, W::StandaloneMarker]),
         choice(completion, Arg::Value, &[W::Inferred, W::None, W::Unknown, W::First, W::Second, W::FirstTwo, W::Third]),
@@ -153,9 +156,8 @@ struct WizardExample {
     infer: bool,
 }
 
-fn wizard_steps<'b>(cx: &mut rx::Ui<'b>, current: rx::Input<'b, usize>, completion: rx::Input<'b, u8>, disabled: rx::Input<'b, bool>, example: WizardExample) -> rx::View<'b> {
+fn wizard_steps<'b>(cx: &mut rx::Ui<'b>, current: rx::Input<'b, usize>, completion: rx::Input<'b, u8>, disabled: rx::Input<'b, bool>, domain: rx::Input<'b, String>, example: WizardExample) -> rx::View<'b> {
     let WizardExample { vertical, navigation, skip, labels, autofocus, random, infer } = example;
-    let domain = cx.input(String::new());
     let mut wizard = Stepper::new(current).label(W::Setup).disabled(move |cx| cx[disabled])
         .panels(move |_, at| match at {
             0 if autofocus && labels => Field::new(W::DomainName, TextInput::new(domain.within()).auto_focus()).into(),

@@ -767,8 +767,9 @@ mod combobox {
             s("key:Tab", "Leave the field with its choice intact").check(C::text("#Ids::Group", "Chosen: Cat")),
             s("click:@Submit", "Submit with one chosen option").check(C::text("#Ids::Inner", "Submitted 1 times")),
             s("click:@Show options", "Reopen the selected options"),
-            s("click:@Cat", "Remove the last selected option").check(C::marked("Language", "invalid")),
-            s("click:@Submit", "The empty selection blocks submission again").check(C::text("#Ids::Inner", "Submitted 1 times")),
+            s("click:@Cat", "Remove the last selected option: the submitted form starts over, so nothing is wrong yet").check(C::marked("Language", "!invalid")),
+            s("key:Tab", "Leave the field, closing the list that covers the submit button").check(C::marked("Language", "!invalid")),
+            s("click:@Submit", "The empty selection blocks submission again").check(C::marked("Language", "invalid")).check(C::text("#Ids::Inner", "Submitted 1 times")),
         ]);
     }
 
@@ -1894,6 +1895,42 @@ mod calendar {
                 .check(C::text("#Ids::Subject", "Picked: Jan 30, 2022")),
             s("click:Maximum date", "Restore the date from the bounded example")
                 .check(C::text("#Ids::Subject", "Picked: Jun 30, 2026")),
+        ]);
+    }
+
+    #[test]
+    fn marking_a_zoned_calendar_invalid_keeps_its_selection_and_zone() {
+        play(Story::Calendar, vec![
+            s("click:Berlin calendar", "Show the calendar in Berlin"),
+            s("click:@Use New York time", "Override the sample's zone")
+                .check(C::says("Today, Thursday, December 10, 2026", "current date")),
+            s("click:@Friday, December 25, 2026", "Pick a day").check(C::aria("Picked: Dec 25, 2026")),
+            s("click:#Arg::Invalid", "Report an error on the picked day")
+                .check(C::aria("Picked: Dec 25, 2026")).check(C::says("Friday, December 25, 2026", "invalid"))
+                .check(C::says("Today, Thursday, December 10, 2026", "current date")),
+        ]);
+    }
+
+    #[test]
+    fn marking_a_calendar_invalid_leaves_its_references_hidden() {
+        const DETAILS: &str = r#"group "Booking guidelines""#;
+        play(Story::Calendar, vec![
+            s("click:Calendar references", "Open the calendar with visible references").check(C::aria(DETAILS)),
+            s("click:@Hide calendar references", "Hide them").check(C::no_aria(DETAILS)),
+            s("click:#Arg::Invalid", "An error leaves them hidden").check(C::no_aria(DETAILS)),
+        ]);
+    }
+
+    #[test]
+    fn a_key_after_a_cancelled_press_uses_the_focused_neighbouring_day() {
+        play(Story::Calendar, vec![
+            s("press:@Thursday, October 1, 2026", "Press a day of the next month"),
+            s("cancel", "Abandon the press before it clicks")
+                .check(C::focused("@Thursday, October 1, 2026")).check(C::text("#Ids::Subject", "Picked: nothing"))
+                .check(C::aria("grid \"September 2026\"")),
+            s("key:Enter", "Enter picks the focused day")
+                .check(C::text("#Ids::Subject", "Picked: Oct 1, 2026")).check(C::aria("grid \"October 2026\""))
+                .check(C::focused("@Thursday, October 1, 2026")),
         ]);
     }
 

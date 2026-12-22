@@ -930,11 +930,11 @@ mod table {
     - /children: equal
     - row "Total":
       - rowheader "Total"
-      - cell "Blah""#;
+      - cell "$8,600""#;
         play(Story::Table, [
             enter_invoice_table("click:Grouped invoices"),
             vec![see("The three bodies retain their respective three, three and four rows")
-                .check(C::aria_tree(structure)).check(C::structure("Blah", "column 3"))],
+                .check(C::aria_tree(structure)).check(C::structure("$8,600", "column 3"))],
             navigate_invoice_rows(&["Overdue", "SEO Optimization", "Maintenance Plan", "Pending", "Logo Creation",
                 "Content Writing", "Paid", "Website Design", "Social Media Setup", "App Development", "Total"]),
         ].concat());
@@ -1654,6 +1654,26 @@ mod table {
                 .check(C::structure("Plans", "3 rows")).check(C::structure("Plan", "sorted ascending"))
                 .check(C::text("#Ids::Subject", "1 checked")),
         ]);
+    }
+
+    #[test]
+    fn the_reorder_code_orders_the_rows_it_searched() {
+        play(Story::Table, [
+            vec![s("click:#Arg::Reorder", "Drag to reorder")],
+            code_says(&["let ordered = cx.sort_by(plans,", "Table::new(ordered)"]),
+            vec![s("click:#Arg::Search", "Search the draggable rows"), s("type:pr", "Two plans match")],
+            code_says(&["let ordered = cx.sort_by(searched,", "Table::new(ordered)"]),
+        ].concat());
+    }
+
+    #[test]
+    fn invoice_samples_show_their_own_code() {
+        play(Story::Table, [
+            vec![s("click:Invoice totals", "Show the invoice totals")],
+            code_says(&["Table::new(invoices)", ".footer(TableRows::new(|_| vec![TOTAL])"]),
+            vec![s("click:Grouped invoices", "Group the invoices by status")],
+            code_says(&["Table::new(invoices)", ".selection(selected)", ".body(TableRows::new(|_| vec![OVERDUE, 2, 6])", ".footer(TableRows::new(|_| vec![TOTAL])"]),
+        ].concat());
     }
 
     #[test]

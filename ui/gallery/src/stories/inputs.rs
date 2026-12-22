@@ -799,7 +799,18 @@ fn calendar_states<'b, V: DateValue>(calendar: Calendar<'b, V>, disabled: rx::In
     if invalid { calendar.error(M::InvalidValue) } else { calendar }
 }
 
-fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool, disabled: rx::Input<'b, bool>, invalid: bool) -> rx::View<'b> {
+/// A calendar of `value` in `zone`. Only the calendar is rebuilt as
+/// `invalid` changes, so the selection it marks is kept.
+fn zoned_states<'b, V: DateValue>(value: rx::Input<'b, V>, now: craft_ui::intl::ZonedDateTime, zone: rx::Input<'b, Option<craft_ui::intl::TimeZone>>, disabled: rx::Input<'b, bool>, invalid: rx::Input<'b, bool>) -> rx::View<'b> {
+    dynamic(move |cx| cx[invalid], move |_, invalid| {
+        let now = now.clone();
+        let (value, zone, disabled) = (value.within(), zone.within(), disabled.within());
+        let calendar = Calendar::new(value).now_with(move |_| now.clone()).time_zone_with(move |cx| cx[zone].clone());
+        calendar_states(calendar, disabled, invalid).id(Ids::Control).into()
+    }).into()
+}
+
+fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool, disabled: rx::Input<'b, bool>, invalid: rx::Input<'b, bool>) -> rx::View<'b> {
     use craft_ui::intl::{Date, TimeZone, ZonedDateTime};
     use craft_ui::rx::components::DateValue;
     let berlin = TimeZone::parse("Europe/Berlin").expect("Berlin time zone");
@@ -815,19 +826,18 @@ fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool, disabled: rx
         _ => None,
     });
     let date = Date::new(2026, 12, 25).expect("December 25, 2026");
-    let display_zone = move |cx: &rx::Ctx<'b>| cx[zone].clone();
-    let clock = move |_: &rx::Ctx<'b>| instant.clone();
+    let clock = instant;
     let (calendar, picked): (rx::View<'b>, rx::View<'b>) = if sample == 15 {
         let value = cx.input(ZonedDateTime::at(date, 9, 0, 0, &new_york));
-        (calendar_states(Calendar::new(value).now_with(clock).time_zone_with(display_zone), disabled, invalid).id(Ids::Control).into(),
+        (zoned_states(value, clock, zone, disabled, invalid),
             rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
     } else if range {
         let value = cx.input(None::<DateRange>);
-        (calendar_states(Calendar::new(value).now_with(clock).time_zone_with(display_zone), disabled, invalid).id(Ids::Control).into(),
+        (zoned_states(value, clock, zone, disabled, invalid),
             rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
     } else {
         let value = cx.input((sample == 16).then_some(date));
-        (calendar_states(Calendar::new(value).now_with(clock).time_zone_with(display_zone), disabled, invalid).id(Ids::Control).into(),
+        (zoned_states(value, clock, zone, disabled, invalid),
             rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
     };
     rx::column().w_full().gap_2().items_start()
@@ -869,10 +879,17 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let showing = move |cx: &rx::Ctx<'b>| [shown, june, april, shown].get(usize::from(cx[example])).copied().unwrap_or(shown);
     let durations = [CalendarDuration::Month, CalendarDuration::Days(2), CalendarDuration::Days(3), CalendarDuration::Weeks(1), CalendarDuration::Weeks(2)];
     let turns = cx.input(0usize);
+    let marks_invalid = invalid;
     let canvas = rx::column().gap_3().w_full().max_w(px(280.0)).items_start()
-        .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |cx, (sunday, range, invalid, example, many, layout)| {
+        .child(dynamic(move |cx| match cx[example] {
+            // These samples own their zone, selection or references: only a
+            // setting they use may rebuild them. They follow Invalid inside.
+            example @ 13.. => (0, example != 15 && cx[range], false, example, false, 0),
+            8 => (0, false, false, 8, false, 0),
+            example => (cx[sunday], cx[range], cx[invalid], example, cx[many], cx[layout]),
+        }, move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
-            if example >= 13 { return zoned_calendar(cx, example, range, disabled, invalid); }
+            if example >= 13 { return zoned_calendar(cx, example, range, disabled.within(), marks_invalid.within()); }
             let value = single_value(example, layout);
             let days = range_value(layout);
             if example >= 9 {
@@ -896,9 +913,10 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                         .node_ref(label).child(rx::label(CalendarSample::Booking))))
                     .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::div().role(Role::Text)
                         .node_ref(described).child(rx::label(CalendarSample::Description))))
-                    .child(calendar_states(Calendar::new(value), disabled, invalid).today(today).id(Ids::Control).label(M::CalendarAppointmentDate)
-                        .description(CalendarSample::DefaultDescription).labelled_by_ref(label)
-                        .described_by_ref(described).details_ref(details))
+                    .child(dynamic(move |cx| cx[marks_invalid], move |_, invalid| calendar_states(Calendar::new(value.within()), disabled.within(), invalid)
+                        .today(today).id(Ids::Control).label(M::CalendarAppointmentDate)
+                        .description(CalendarSample::DefaultDescription).labelled_by_ref(label.within())
+                        .described_by_ref(described.within()).details_ref(details.within()).into()))
                     .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::column().role(Role::Group)
                         .node_ref(details).aria_label(CalendarSample::Details)
                         .child(rx::div().role(Role::Heading(2)).child(rx::label(CalendarSample::Details)))

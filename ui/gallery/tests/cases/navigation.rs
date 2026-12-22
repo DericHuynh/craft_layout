@@ -375,6 +375,30 @@ mod stepper {
     }
 
     #[test]
+    fn the_step_slider_is_disabled_where_a_form_owns_the_current_step() {
+        play(Story::Stepper, vec![
+            see("The slider controls the plain stepper").check(C::never_says("#Arg::Step", "disabled")),
+            s("click:Project setup form", "Form submission owns the current step").check(C::says("#Arg::Step", "disabled")),
+            s("click:Wizard", "The wizard panels follow the slider again").check(C::never_says("#Arg::Step", "disabled")),
+        ]);
+    }
+
+    #[test]
+    fn changing_wizard_settings_preserves_the_typed_domain_name() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:#Arg::AutoFocus", "Mount the domain field"),
+            s("click:@Domain name", "Focus the field"),
+            s("type:example.com", "Enter a domain").check(C::caret("example.com|")),
+            s("click:#Arg::Vertical", "Change the layout"),
+            s("click:@Domain name", "Return to the field"),
+            s("key:End", "The name was kept").check(C::caret("example.com|")),
+            s("click:Domain completed", "Mark the step complete"),
+            s("click:@Domain name", "Return to the field"),
+            s("key:End", "The name is still there").check(C::caret("example.com|")),
+        ]].concat());
+    }
+
+    #[test]
     fn editing_a_required_field_updates_ordered_wizard_completion_and_navigation() {
         play(Story::Stepper, vec![
             s("click:Project with ordered steps", "Show navigation controlled by field completion")

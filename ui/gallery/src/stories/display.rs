@@ -514,6 +514,8 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             14 => return String::from("Table::new(destination).selection(selected).on_insert(insert_files)"),
             15 => return String::from("Table::new(files)\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .on_activate(open_file)\n    .select_on_long_press()"),
             16 => return String::from("Table::new(files)\n    .column(file_name)\n    .column(file_type)\n    .column(modified_date)\n    .tree(TableTree::new(0, hierarchy).default_expanded([games]))"),
+            17 => return String::from("Table::new(invoices).label(\"Invoices\")\n    .column(|c| title_column(c).row_header().flex(1.0).span_columns(title_span))\n    .column(|c| status_column(c).wrap())\n    .column(|c| method_column(c).wrap())\n    .column(|c| price_column(c).align(Align::End))\n    .footer(TableRows::new(|_| vec![TOTAL]).label(\"Invoice totals\").font_semibold())"),
+            18 => return String::from("Table::new(invoices).label(\"Invoices\").selection(selected)\n    .column(|c| title_column(c).row_header().flex(1.0).span_columns(title_span))\n    .column(|c| method_column(c).wrap())\n    .column(|c| price_column(c).align(Align::End))\n    .body(TableRows::new(|_| vec![OVERDUE, 2, 6]).label(\"Overdue\"))\n    .body(TableRows::new(|_| vec![PENDING, 1, 4]).label(\"Pending\"))\n    .body(TableRows::new(|_| vec![PAID, 0, 3, 5]).label(\"Paid\"))\n    .footer(TableRows::new(|_| vec![TOTAL]).label(\"Invoice totals\").font_semibold())"),
             _ => {}
         }
         if cx[sample] == 7 {
@@ -527,12 +529,14 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
             return code;
         }
+        let source = if cx[empty] { "none" } else if cx[search].is_empty() { "plans" } else { "searched" };
         let mut code = format!(
             "Table::new({}).empty(\"No plans yet\").sort(sort)\n    .column(|c| c.text(\"Plan\", |_, p| p.name).sort_by_key(|p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End).sort_by_key(|p| p.price))",
-            if cx[empty] { "none" } else if cx[search].is_empty() { "plans" } else { "searched" },
+            if cx[drag] { "ordered" } else { source },
             if cx[wrap] { ".wrap()" } else { "" },
         );
-        if !cx[search].is_empty() { code = format!("let searched = cx.filter_narrowing(plans, |cx| cx[search].to_lowercase(),\n    |was, now| now.contains(was.as_str()), |q, p| p.name.to_lowercase().contains(q.as_str()));\n{code}"); }
+        if cx[drag] { code = format!("let ordered = cx.sort_by({source}, |cx, p| cx[ranks].iter().position(|id| *id == p.id));\n{code}"); }
+        if !cx[empty] && !cx[search].is_empty() { code = format!("let searched = cx.filter_narrowing(plans, |cx| cx[search].to_lowercase(),\n    |was, now| now.contains(was.as_str()), |q, p| p.name.to_lowercase().contains(q.as_str()));\n{code}"); }
         if cx[checkboxes] { code += "\n    .checked(checked)"; }
         if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
         if cx[rtl] { code += "\n    .rtl(true)"; }
@@ -704,7 +708,7 @@ fn table_invoice_sample<'b>(cx: &mut rx::Ui<'b>, grouped: bool) -> View<'b> {
     ].into_iter().enumerate() {
         cx.insert(invoices, key as u8, Invoice { title: Text::data(title), status: status.into(), method: method.into(), price });
     }
-    cx.insert(invoices, TOTAL, Invoice { title: S::Total.into(), status: Text::default(), method: Text::default(), price: if grouped { "Blah" } else { "$8,600" } });
+    cx.insert(invoices, TOTAL, Invoice { title: S::Total.into(), status: Text::default(), method: Text::default(), price: "$8,600" });
     if grouped {
         for (key, title) in [(8, S::Overdue), (9, S::Pending), (10, S::Paid)] {
             cx.insert(invoices, key, Invoice { title: title.into(), status: Text::default(), method: Text::default(), price: "" });
