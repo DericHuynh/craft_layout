@@ -97,6 +97,8 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     /// projection's two by its producer's, the first of them).
     places: BTreeMap<TypeId, Vec<u32>>,
     graveyard_scopes: Vec<u32>,
+    /// The families told to forget what nothing reads (`idle.rs`).
+    pub(crate) idle: Vec<u32>,
     /// Handlers ([`Cx::handler`]): each its scope, generation and closure
     /// (taken out while it runs).
     handlers: Vec<HandlerRec<M, B>>,
@@ -115,11 +117,11 @@ struct HandlerRec<M: Mode, B: Brand> { scope: u32, generation: u32, f: Option<Ha
 impl<M: Mode, B: Brand> Scopes<M, B> {
     #[inline]
     pub(crate) fn needs_burial(&self) -> bool {
-        !self.graveyard.is_empty() || !self.graveyard_fams.is_empty() || !self.graveyard_scopes.is_empty() || !self.unused.is_empty()
+        !self.graveyard.is_empty() || !self.graveyard_fams.is_empty() || !self.graveyard_scopes.is_empty() || !self.unused.is_empty() || !self.idle.is_empty()
     }
 
     pub(crate) fn new() -> Self {
-        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), unused: Vec::new(), places: BTreeMap::new(), graveyard_scopes: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), unused: Vec::new(), places: BTreeMap::new(), graveyard_scopes: Vec::new(), idle: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
     }
 }
 
@@ -173,6 +175,18 @@ impl<M: Mode, B: Persistent> Cx<M, B> {
         (child, out)
     }
 
+    /// Runs `f` at the context's root, whatever scope is being built: what
+    /// it makes lives as long as the context (a store made by the first row
+    /// that needs it, and kept for the others).
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let (scope, kept) = cx.scope(|cx| cx.at_root(|cx| cx.input(1)));
+    ///     cx.dispose(scope);
+    ///     assert_eq!(cx[kept], 1);
+    /// });
+    /// ```
+    pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R { self.in_owner(ROOT, f) }
 }
 
 // For every brand: a scope's id is of its scope's brand (never widened), so
@@ -687,7 +701,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             under.users -= 1;
             if under.users == 0 && under.ended == Ended::Emptied { g.sc.unused.push(u); }
         }
-        if g.fams[f as usize].transient { g.whiches.retain(|&w| w != f); }
+        if g.fams[f as usize].transient {
+            g.whiches.retain(|&w| w != f);
+            if g.fams[f as usize].idle.take().is_some() { g.sc.idle.retain(|&w| w != f); }
+        }
         g.missed.retain(|&(sink, x)| fam_of(sink) != f && fam_of(x) != f);
         let kind = g.fams[f as usize].kind;
         let marks = &g.fams[f as usize].marks;
@@ -814,6 +831,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Drops what disposed cells and families held, once no flush runs (no
     /// closure of theirs is on the stack); their slots are free to reuse.
     pub(crate) fn bury(&mut self) {
+        if !self.g.get_mut().sc.idle.is_empty() { self.forget_all_idle(); }
         let g = self.g.get_mut();
         let cells = core::mem::take(&mut g.sc.graveyard);
         if !cells.is_empty() { g.first = u64::MAX; }

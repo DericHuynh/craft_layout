@@ -60,11 +60,13 @@ pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
 #[cfg(feature = "std")]
 pub use cycle::Cycle;
+pub use idle::{ByKey, CellAt};
 pub use bindings::{Bindings, Binding, Fenced, SharedCompute};
 mod rows;
 pub use rows::{RowTable, Site};
 mod app;
 pub use app::{App, Lens, LensPlace, LensPlaceMut, lens};
+mod idle;
 mod log;
 mod model;
 pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
@@ -808,6 +810,9 @@ struct Fam<M: Mode, B: Brand> {
     /// A family whose members nothing reads are freed, to reuse (`which`'s:
     /// one per key asked, as Solid's `createSelector`).
     transient: bool,
+    /// One told to forget the members nothing reads (`idle.rs`; `transient`
+    /// too): they wait here for a safe time, and only then are free.
+    idle: Option<Box<idle::Idle<M, B>>>,
     /// What a change to the family as a whole reaches: sinks folding it
     /// (`incremental().map(f).sum()`, told each entry's value before it changes)
     /// and its proxy. One list, so a write tests once.
@@ -877,7 +882,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
         Fam {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
-            readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
+            readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false, idle: None,
             notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, produces: false, uses: Vec::new(), users: 0, ended: Ended::No,
             // SAFETY: just made.
             column: unsafe { (*ops).column() }, made: Col::new(), generation: 0, generations: Vec::new(), ops, vals,
@@ -1295,6 +1300,12 @@ fn erase<'a, M: Mode, B: Brand>(ops: Box<dyn Ops<M, B> + 'a>) -> Box<dyn Ops<M, 
 /// derived cell), or a future of one (an async cell). `Mk`
 /// tells the two impls apart ([`Now`], [`Later`]); a value type needs
 /// `PartialEq` (the cutoff), which no future has, so one applies.
+#[diagnostic::on_unimplemented(
+    message = "a rule of `derive` returns `{Self}`, which cannot be compared",
+    label = "what this rule returns has no `PartialEq`",
+    note = "a derived value is compared with the one before it, so that what reads it runs again only when it changed: add `#[derive(PartialEq)]` to `{Self}` (or to the type inside it that lacks it)",
+    note = "a rule may also return a future, for an async cell (with the `std` feature)"
+)]
 pub trait Value<Mk>: Sized {
     /// The cell's value.
     type Out;
@@ -1901,7 +1912,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A missing key's slot, or a transient member, nothing reads now:
         // free, to reuse.
         let s = slot_of(target);
-        if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) && fam.marks.set(FREED, s) { fam.free.push(s); }
+        if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) && fam.marks.set(FREED, s) {
+            match &mut fam.idle { Some(idle) => idle.list.push(s), None => fam.free.push(s) }
+        }
     }
 
     /// Slot `x` reads nothing any more: off its sources' readers, its list
@@ -3858,10 +3871,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Whether anything reads cell `h` now: a rule, a derived cell, an
     /// effect or a watcher. A host asks it of an animation clock: no
-    /// reader, no frame to schedule.
+    /// reader, no frame to schedule. (An entry's cell, from
+    /// [`cell_of`](Self::cell_of): also what reads its collection whole.)
     pub fn is_observed<H: Handle<B>>(&self, h: H) -> bool {
         let x = self.handle_id(h);
-        self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE
+        let g = self.gr();
+        let fam = &g.fams[fam_of(x) as usize];
+        if !Self::unread(fam, slot_of(x)) { return true; }
+        // What the family's writes tell besides an entry's own readers: a
+        // map (its member's readers), a sink, the family's own cell.
+        matches!(fam.kind, Kind::Keyed | Kind::Member) && fam.notify.iter().any(|&n| {
+            let (over, s) = (&g.fams[fam_of(n) as usize], if slot_of(n) == WHOLE { slot_of(x) } else { slot_of(n) });
+            (s as usize) < over.readers.len() && !Self::unread(over, s)
+        })
     }
 
     /// The number of entries of collection `c` (a read of its members: an
@@ -4215,6 +4237,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                         }
                     };
                     fam.marks.set(DIRTY, s);
+                    // Read by nothing yet: passed over if something does
+                    // by then.
+                    if let Some(idle) = &mut fam.idle && fam.marks.set(FREED, s) { idle.list.push(s); }
                     (s, fam.proxy != NO_PROXY)
                 }
             }
@@ -4227,40 +4252,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
-    /// Drops `key`'s member of family `h` when nothing reads it: its value
-    /// goes, it stops reading its sources, and its slot is taken by a key
-    /// read later. Whether it went (`false`: no member of `key`, or a rule
-    /// reads it, as a rule that read it last run does until it runs
-    /// again).
-    ///
-    /// For families keyed by what comes and goes (a parse's node ids, a
-    /// document's lines): a key that will not be asked again need not keep
-    /// its member. Read again, a forgotten key's member is made afresh.
-    pub fn forget<K: Ord + Clone, V: PartialEq, H: Under<B>>(&mut self, h: Family<K, V, H>, key: &K) -> bool {
-        let f = fam_of(h.of(self));
-        let g = self.g.get_mut();
-        let fam = &g.fams[f as usize];
-        // SAFETY: a family's column begins with its keys and values
-        // (`repr(C)`), whatever its task's type: `MemberCol<K, V>`.
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
-        // SAFETY: no rule runs (`&mut self`): nothing else holds the index.
-        let index = unsafe { &mut *col.space.index.get() };
-        let Some(s) = index.get(key) else { return false };
-        if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) || fam.proxy != NO_PROXY { return false; }
-        let x = id(f, s);
-        Self::cut(&mut g.fams, x);
-        let fam = &mut g.fams[f as usize];
-        // SAFETY: a present slot holds its value; its key stays in the slot
-        // (dropped when the slot is reused or the family goes).
-        if fam.marks.get(PRESENT, s) { unsafe { (*col.vals.at(s)).assume_init_drop() } }
-        index.remove(key);
-        let (b, bit) = fam.marks.block(s);
-        for p in b.iter_mut() { *p &= !bit; }
-        fam.marks.set(FREED, s);
-        fam.free.push(s);
-        true
-    }
-
     /// A freed member of transient family `f` nothing reads, made blank:
     /// cut from its sources, its value and key dropped (the key taken off
     /// the index). Those read again since are passed over.
