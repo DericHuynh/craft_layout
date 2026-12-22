@@ -150,6 +150,8 @@ impl Backend for LocalBackend {
         let known = watchers.get(&self.0.cx.borrow(), key);
         rc.subscribe(known.unwrap_or_else(|| {
             let Ok(mut cx) = self.0.cx.try_borrow_mut() else { return watchers.wait(key) };
+            // (The flush takes the edits sent, which may write those.)
+            watchers.watch_waiting(&mut cx, watch_local);
             let subscribers = Subscribers::new();
             watchers.add(&mut cx, key, subscribers.clone(), watch_local);
             cx.flush();

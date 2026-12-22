@@ -196,3 +196,30 @@ fn a_sent_edit_wakes_the_reader_of_a_cell_read_inside_a_read() {
         check!(SyncStore::new());
     });
 }
+
+/// As above, the edit taken in as another cell is first read, not by a
+/// write; and one that ends the cell.
+#[test]
+fn a_sent_edit_a_first_read_takes_in_wakes_the_reader_of_a_cell_read_inside_a_read() {
+    let dom = VirtualDom::new(|| VNode::empty());
+    dom.in_scope(ScopeId::ROOT, || {
+        macro_rules! check { ($store:expr) => {
+            let store = $store;
+            let (a, b, c, writer) = store.write(|cx| (cx.input(1u64), cx.input(2u64), [cx.input(3u64), cx.input(4u64)], cx.writer()));
+            let (rc, woken) = context();
+            assert_eq!(rc.run_in(|| store.read(a, |a| *a + store.get(b))), 3);
+            writer.write(b, 5);
+            let (other, _) = context();
+            assert_eq!(other.run_in(|| store.get(c[0])), 3);
+            assert_eq!((store.get(b), woken.load(Ordering::Relaxed)), (5, 1));
+            let (scope, d) = store.write(|cx| cx.scope(|cx| cx.input(6u64)));
+            assert_eq!(rc.run_in(|| store.read(a, |_| store.get(d))), 6);
+            writer.send(move |cx| cx.dispose(scope));
+            assert_eq!(other.run_in(|| store.get(c[1])), 4);
+            store.write(|cx| cx[b] = 7);
+            assert_eq!(woken.load(Ordering::Relaxed), 2);
+        } }
+        check!(Store::new());
+        check!(SyncStore::new());
+    });
+}
