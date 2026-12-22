@@ -18,13 +18,22 @@ fn time(ops: u64, mut f: impl FnMut()) -> f64 {
 /// Measure the same workload on Dioxus and Craft.
 macro_rules! row {
     ($name:expr, $ops:expr, $dx:expr, |$cx:ident| { $($setup:tt)* } => $run:block) => {{
-        if std::env::var("BENCH").map_or(true, |b| $name.contains(b.as_str())) {
+        let name = $name;
+        if std::env::var("BENCH").map_or(true, |b| name.contains(b.as_str())) {
             let dioxus: f64 = $dx;
             let planes = craft_planes::root(|$cx| { $($setup)* time($ops, || $run) });
-            println!("{:<52} {:>9.1} {:>12.1} {:>9.1}x", $name, dioxus, planes, dioxus / planes);
+            println!("{:<52} {:>9.1} {:>12.1} {:>9.1}x", name, dioxus, planes, dioxus / planes);
         }
     }};
 }
+
+/// One of 64 different memos (`N`), and the same rule of craft_planes.
+fn memo<const N: u64>(a: Signal<u64>, i: u64) -> Memo<u64> { Memo::new(move || a() * i + N) }
+fn rule<const N: u64>(cx: &mut craft_planes::Cx, a: craft_planes::Input<u64>, i: u64) -> craft_planes::Derived<u64> { cx.derive(move |cx| cx[a] * i + N) }
+macro_rules! of_64 { ($f:ident: $($n:literal)*) => { [$($f::<$n>, $f::<{ $n + 16 }>, $f::<{ $n + 32 }>, $f::<{ $n + 48 }>),*] }; }
+const MEMOS: [fn(Signal<u64>, u64) -> Memo<u64>; 64] = of_64!(memo: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
+type Rule = fn(&mut craft_planes::Cx, craft_planes::Input<u64>, u64) -> craft_planes::Derived<u64>;
+const RULES: [Rule; 64] = of_64!(rule: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
 
 fn main() {
     stale_reads();
@@ -69,6 +78,55 @@ fn main() {
     }, |cx| { let a = cx.input(0u64); let ds: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[a] * i)).collect(); let mut i = 0; } => {
         for _ in 0..20 { i += 1; cx[a] = i; for &d in &ds { black_box(cx[d]); } }
     });
+
+    // The rows above give all their memos one closure, which an app does
+    // not: craft_planes keeps the cells of one closure together, and runs
+    // them in a row. Here they are of 64 closures, in turn: each its own
+    // code and its own column.
+    for n in [1_000usize, 10_000] {
+        let writes = 200_000 / n as u64;
+        row!(format!("{n} memos of 64 different closures (/memo)"), n as u64 * writes, {
+            let mut dx = Dx::new();
+            let (mut a, ds) = dx.in_app(|| { let a = Signal::new(0u64); (a, (0..n).map(|i| MEMOS[i % 64](a, i as u64)).collect::<Vec<_>>()) });
+            let _g = dx.guard();
+            let mut i = 0;
+            time(n as u64 * writes, || for _ in 0..writes { i += 1; a.set(i); dx.process(); for d in &ds { black_box(d()); } })
+        }, |cx| { let a = cx.input(0u64); let ds: Vec<_> = (0..n).map(|i| RULES[i % 64](cx, a, i as u64)).collect(); let mut i = 0; } => {
+            for _ in 0..writes { i += 1; cx[a] = i; for &d in &ds { black_box(cx[d]); } }
+        });
+    }
+
+    // What a screen of an app is like: each of 1,000 rows its own signal and
+    // three memos (of 64 closures, two reading what they share), an effect a
+    // row, and one row's signal written.
+    row!("1,000 rows of 3 memos and an effect: write one row", 100_000, {
+        let mut dx = Dx::new();
+        let mut rows = dx.in_app(|| {
+            let shared = Signal::new(1u64);
+            (0..1_000usize).map(|i| {
+                let own = Signal::new(i as u64);
+                let (b, c) = (MEMOS[i % 64](own, 1), MEMOS[(i + 1) % 64](shared, 2));
+                let sum = Memo::new(move || b() + c());
+                effect(move || { black_box(sum()); });
+                own
+            }).collect::<Vec<_>>()
+        });
+        let _g = dx.guard();
+        dx.process();
+        let mut i = 0u64;
+        time(100_000, || for _ in 0..100_000 { i += 1; rows[(i * 7 % 1_000) as usize].set(i); dx.process(); })
+    }, |cx| {
+        let shared = cx.input(1u64);
+        let rows: Vec<_> = (0..1_000usize).map(|i| {
+            let own = cx.input(i as u64);
+            let (b, c) = (RULES[i % 64](cx, own, 1), RULES[(i + 1) % 64](cx, shared, 2));
+            let sum = cx.derive(move |cx| cx[b] + cx[c]);
+            cx.effect(move |cx| cx[sum], |_, v| { black_box(v); });
+            own
+        }).collect();
+        cx.flush();
+        let mut i = 0u64;
+    } => { for _ in 0..100_000 { i += 1; let row = rows[(i * 7 % 1_000) as usize]; cx.transaction(|cx| cx[row] = i); } });
 
     row!("deep chain of 1,000: write + read end (/node)", 1_000 * 20, {
         let mut dx = Dx::new();
