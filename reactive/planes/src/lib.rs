@@ -629,29 +629,31 @@ impl<T> Packed<T> {
         let b = 1u64 << (s & 63);
         if bits & b == 0 { &self.default } else { &vals[(bits & (b - 1)).count_ones() as usize] }
     }
-    /// Slot `s` back at the default (its value, if stored, dropped).
+    /// Slot `s` back at the default (its value, if stored, dropped: last,
+    /// as its drop may panic).
     fn reset(&mut self, s: u32) {
         let (bits, vals) = &mut self.blocks[(s >> 6) as usize];
         let b = 1u64 << (s & 63);
-        if *bits & b != 0 { vals.remove((*bits & (b - 1)).count_ones() as usize); *bits &= !b; }
+        if *bits & b != 0 { let _old = vals.remove((*bits & (b - 1)).count_ones() as usize); *bits &= !b; }
     }
 }
 
 impl<T: PartialEq> Packed<T> {
-    /// Whether the value changed.
-    fn set(&mut self, s: u32, v: T) -> bool {
+    /// `None` if the value is the same; else what it replaced and, back at
+    /// the default, `v`: the caller's to drop once the change is told (a
+    /// drop may panic).
+    fn set(&mut self, s: u32, v: T) -> Option<(Option<T>, Option<T>)> {
         let (bits, vals) = &mut self.blocks[(s >> 6) as usize];
         let b = 1u64 << (s & 63);
         let at = (*bits & (b - 1)).count_ones() as usize;
         if *bits & b != 0 {
-            if vals[at] == v { return false; }
-            if v == self.default { vals.remove(at); *bits &= !b; } else { vals[at] = v; }
-            true
+            if vals[at] == v { return None; }
+            if v == self.default { *bits &= !b; Some((Some(vals.remove(at)), Some(v))) } else { Some((Some(core::mem::replace(&mut vals[at], v)), None)) }
         } else {
-            if v == self.default { return false; }
+            if v == self.default { return None; }
             vals.insert(at, v);
             *bits |= b;
-            true
+            Some((None, None))
         }
     }
     fn push(&mut self) -> u32 {
@@ -3487,7 +3489,8 @@ impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Input<T, H> {
         let x = self.of(cx);
         let slot = unsafe { cx.input_mut::<T>(x) };
         if *slot == v { return; }
-        *slot = v;
+        // Dropped once the change is told: a drop may panic.
+        let _old = core::mem::replace(slot, v);
         cx.changed(x);
     }
 }
@@ -3500,7 +3503,7 @@ impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for State<T, H> {
         let fam = &cx.g.get_mut().fams[fam_of(x) as usize];
         if B::SCOPED && fam.marks.get(DEAD, slot_of(x)) { disposed(); }
         let packed = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Packed<T>>)).get() };
-        if packed.set(slot_of(x), v) { cx.changed(x); }
+        if let Some(_old) = packed.set(slot_of(x), v) { cx.changed(x); }
     }
 }
 
@@ -4326,11 +4329,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     let s = match s {
                         Some(s) => s,
                         None => {
-                            let s = unsafe { (*col).space.keys.push(key.clone()) };
-                            unsafe { (*col).vals.push(MaybeUninit::uninit()) };
-                            index.get_or_insert(key.clone(), || s);
-                            fam.slot();
-                            s
+                            let own = key.clone();
+                            // Made with its index entry, no code of the
+                            // user's between: it may panic.
+                            index.get_or_insert(key.clone(), || {
+                                let s = unsafe { (*col).space.keys.push(own) };
+                                unsafe { (*col).vals.push(MaybeUninit::uninit()) };
+                                fam.slot();
+                                fam.marks.set(DIRTY, s);
+                                s
+                            }).0
                         }
                     };
                     fam.marks.set(DIRTY, s);
@@ -4363,22 +4371,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &g.fams[f as usize];
             if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
             let x = id(f, s);
+            let key = key.clone();
             Self::cut(&mut g.fams, x);
             let fam = &mut g.fams[f as usize];
             // SAFETY: a family's column is `MemberCol<K, V>` (`repr(C)`).
             let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
+            let had = fam.marks.get(PRESENT, s);
+            // Blank before anything of the user's runs (a drop or a
+            // comparison may panic): with no value, to be computed.
+            let (b, bit) = fam.marks.block(s);
+            for p in b.iter_mut() { *p &= !bit; }
+            fam.marks.set(DIRTY, s);
             unsafe {
-                if fam.marks.get(PRESENT, s) { (*col.vals.at(s)).assume_init_drop() }
+                if had { (*col.vals.at(s)).assume_init_drop() }
                 let index = &mut *col.space.index.get();
                 // A forgotten member's key is off the index already, and may
                 // be another slot's since.
                 if index.get(&*col.space.keys.at(s)) == Some(s) { index.remove(&*col.space.keys.at(s)); }
-                core::ptr::drop_in_place(col.space.keys.at(s));
-                col.space.keys.put(s, key.clone());
-                index.get_or_insert(key.clone(), || s);
+                let _old = core::mem::replace(&mut *col.space.keys.at(s), key.clone());
+                index.get_or_insert(key, || s);
             }
-            let (b, bit) = fam.marks.block(s);
-            for p in b.iter_mut() { *p &= !bit; }
             return Some(s);
         }
     }
@@ -4533,12 +4545,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let had = self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
-        if had || self.unbury_entry(f, s) { unsafe { col.vals[s as usize].assume_init_drop() } }
-        col.vals[s as usize].write(v);
+        let held = had || self.unbury_entry(f, s);
+        let old = core::mem::replace(&mut col.vals[s as usize], MaybeUninit::new(v));
         self.g.get_mut().fams[f as usize].marks.set(PRESENT, s);
         self.changed(id(f, s));
         if !had { self.members_changed(f); }
         self.after_write();
+        // SAFETY: the slot held a value when `held`. Dropped last: a drop may
+        // panic, and the slot holds the new one.
+        if held { drop(unsafe { old.assume_init() }) }
     }
 
     /// `key`'s value, if it has one (a rule reading a missing key reads a
@@ -4580,14 +4595,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn keyed_slot<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
         if !(self.gr().fams[f as usize].free.is_empty() && col.owed.is_empty()) { return self.keyed_reuse::<K, V>(f, key); }
-        let next = col.keys.len() as u32;
-        let (s, made) = col.index.get_or_insert(key.clone(), || next);
-        if made {
-            col.keys.push(key);
-            col.vals.push(MaybeUninit::uninit());
+        let KeyedData { index, keys, vals, .. } = col;
+        // Made with its index entry, no code of the user's between: it may
+        // panic.
+        index.get_or_insert(key.clone(), || {
+            keys.push(key);
+            vals.push(MaybeUninit::uninit());
             self.g().fams[f as usize].slot();
-        }
-        (s, made)
+            keys.len() as u32 - 1
+        })
     }
 
     /// The same, where keys have gone: a new key takes a slot one left.
@@ -4595,23 +4611,25 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
         if let Some(s) = col.index.get(&key) { return (s, false); }
-        let s = match self.left_slot(f, col) {
+        let own = key.clone();
+        match self.left_slot(f, col) {
             Some(s) => {
                 self.vacate(f, s, col as *const KeyedData<K, V> as *const ());
                 col.index.remove(&col.keys[s as usize]);
-                col.keys[s as usize] = key.clone();
-                s
+                let _old = core::mem::replace(&mut col.keys[s as usize], own);
+                col.index.add(key, s);
+                (s, true)
             }
             None => {
-                let s = col.keys.len() as u32;
-                col.keys.push(key.clone());
-                col.vals.push(MaybeUninit::uninit());
-                self.g().fams[f as usize].slot();
-                s
+                let KeyedData { index, keys, vals, .. } = col;
+                index.get_or_insert(key, || {
+                    keys.push(own);
+                    vals.push(MaybeUninit::uninit());
+                    self.g().fams[f as usize].slot();
+                    keys.len() as u32 - 1
+                })
             }
-        };
-        col.index.add(key, s);
-        (s, true)
+        }
     }
 
     /// A slot of collection `f` that a key left and nothing needs, taken

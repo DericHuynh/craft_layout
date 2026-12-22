@@ -324,14 +324,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if let (true, Some(v)) = (had, &v) { if unsafe { col.vals[s as usize].assume_init_ref() } == v { return (Some(s), false); } }
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
-        if had || (v.is_some() && self.unbury_entry(f, s)) { unsafe { col.vals[s as usize].assume_init_drop() } }
+        let held = had || (v.is_some() && self.unbury_entry(f, s));
         let arrives_or_goes = had != v.is_some();
-        match v {
-            Some(v) => { col.vals[s as usize].write(v); self.g().fams[f as usize].marks.set(PRESENT, s); }
-            None => self.entry_gone(f, s),
-        }
+        let old = match v {
+            Some(v) => { let old = core::mem::replace(&mut col.vals[s as usize], MaybeUninit::new(v)); self.g().fams[f as usize].marks.set(PRESENT, s); old }
+            None => { self.entry_gone(f, s); core::mem::replace(&mut col.vals[s as usize], MaybeUninit::uninit()) }
+        };
         self.changed(id(f, s));
         if arrives_or_goes { self.members_changed(f); }
+        // SAFETY: the slot held a value when `held`. Dropped last: a drop may
+        // panic, and the slot holds the new one (or none).
+        if held { drop(unsafe { old.assume_init() }) }
         (Some(s), true)
     }
 

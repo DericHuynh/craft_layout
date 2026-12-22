@@ -116,13 +116,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         fam.marks.clear(FREED, s);
         if !Self::unread(fam, s) || g.reads.contains(&id(f, s)) || fam.proxy != NO_PROXY || fam.marks.get(COMPUTING, s) { return false; }
         let x = id(f, s);
+        // First: a comparison may panic.
+        index.remove(key);
         Self::cut(&mut g.fams, x);
         #[cfg(feature = "std")]
         g.tasks.forget(x, false);
         #[cfg(feature = "diagnostics")]
         g.diagnostics.forget(x);
         let fam = &mut g.fams[f as usize];
-        index.remove(key);
         let (b, bit) = fam.marks.block(s);
         let present = b[PRESENT] & bit != 0;
         for p in b.iter_mut() { *p &= !bit; }
