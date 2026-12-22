@@ -133,37 +133,116 @@ fn a_write_or_a_look_sees_the_choice_that_moved() {
     });
 }
 
-/// Choices asking others made before and after them, at random: the rows
-/// are what the choices computed from the inputs say, read or settled.
+/// A choice asked while on its way: it answered by a value it had only until
+/// the one it asks was looked at, and came back to where it was.
+#[test]
+fn a_choice_that_goes_and_comes_back() {
+    #[derive(Clone, Copy)]
+    enum Choice { One(Which<u32>), Set(Members<u32, BTreeSet<u32>>) }
+    impl PartialEq for Choice { fn eq(&self, _: &Choice) -> bool { false } }
+    for sets in [false, true] {
+        root(|cx| {
+            let x = cx.input(0u32);
+            let all = cx.input(Vec::<Choice>::new());
+            let is = move |cx: &Cx, i: usize, k: u32| cx[all].get(i).is_some_and(|c| match c { Choice::One(w) => w.is(cx, &k), Choice::Set(m) => m.is(cx, &k) });
+            let ran = Rc::new(std::cell::Cell::new(0));
+            let r = ran.clone();
+            // As `x` goes to 1: the last is 0, 1 till the second is looked
+            // at, and 0. The first asks it then, and not before.
+            let rules: [Box<dyn Fn(&Cx) -> u32>; 3] = [
+                Box::new(move |cx| { r.set(r.get() + 1); if cx[x] == 1 { is(cx, 2, 0) as u32 } else { 2 } }),
+                Box::new(move |cx| cx[x]),
+                Box::new(move |cx| cx[x] ^ is(cx, 1, 1) as u32),
+            ];
+            for rule in rules {
+                let c = if sets { Choice::Set(cx.members(move |cx| BTreeSet::from([rule(cx)]))) } else { Choice::One(cx.which(rule)) };
+                cx[all].push(c);
+            }
+            let first = [0, 1, 2].map(|k| cx.derive(move |cx| is(cx, 0, k)));
+            assert_eq!(first.map(|d| cx[d]), [false, false, true]);
+            ran.set(0);
+            cx.set(x, 1);
+            assert_eq!(first.map(|d| cx[d]), [false, true, false], "sets {sets}");
+            assert!(ran.get() <= 3, "it ran {} times", ran.get());
+        });
+    }
+}
+
+/// Choices asking others made before and after them, at random, some ended
+/// and made again: the rows and effects are what the choices computed from
+/// the inputs say, read, settled or delivered, and no read after a settle
+/// runs a rule.
 #[test]
 fn choices_made_in_any_order() {
-    for seed in 1..=(if cfg!(miri) { 3 } else { 200u64 }) {
+    #[derive(Clone, Copy)]
+    enum Choice { One(Which<u32>), Set(Members<u32, BTreeSet<u32>>) }
+    impl PartialEq for Choice { fn eq(&self, _: &Choice) -> bool { false } }
+    impl Choice { fn is(&self, cx: &Cx<Shared>, k: u32) -> bool { match self { Choice::One(w) => w.is(cx, &k), Choice::Set(m) => m.is(cx, &k) } } }
+    let pool = Pool::new(2);
+    for seed in 1..=(if cfg!(miri) { 3 } else { 400u64 }) {
         let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut next = move |n: usize| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; (state >> 20) as usize % n };
-        let n = 2 + next(6);
+        let n = 2 + next(7);
+        let ran = Arc::new(AtomicU64::new(0));
         let mut cx = Cx::<Shared>::new();
         let xs: Vec<_> = (0..3).map(|_| cx.input(0u32)).collect();
-        let all = cx.input(vec![None::<Which<u32>>; n]);
-        // Choice `i` asks one or two below it (0: an input alone).
-        let asks: Vec<Vec<(usize, u32)>> = (0..n).map(|i| (0..if i == 0 { 0 } else { 1 + next(2) }).map(|_| (next(i), next(3) as u32)).collect()).collect();
+        let all = cx.input(vec![None::<Choice>; n]);
+        // Choice `i` asks some below it, and an input.
+        let asks: Vec<Vec<(usize, u32)>> = (0..n).map(|i| (0..if i == 0 { 0 } else { next(3) }).map(|_| (next(i), next(3) as u32)).collect()).collect();
         let of: Vec<usize> = (0..n).map(|_| next(3)).collect();
+        let how: Vec<(bool, bool)> = (0..n).map(|_| (next(2) == 0, next(2) == 0)).collect();
+        let make = |cx: &mut Cx<Shared>, i: usize| {
+            let (asks, x, r) = (asks[i].clone(), xs[of[i]], ran.clone());
+            let rule = move |cx: &Cx<Shared>| { r.fetch_add(1, Relaxed); (cx[x] + asks.iter().filter(|&&(j, k)| cx[all][j].is_some_and(|c| c.is(cx, k))).count() as u32) % 3 };
+            let (scope, c) = cx.scope(|cx| {
+                // Through a cell, or its own rule.
+                let d = cx.derive(rule.clone());
+                match how[i] {
+                    (true, true) => Choice::One(cx.which(move |cx| cx[d])),
+                    (true, false) => Choice::One(cx.which(rule)),
+                    (false, true) => Choice::Set(cx.members(move |cx| BTreeSet::from([cx[d], 7]))),
+                    (false, false) => Choice::Set(cx.members(move |cx| BTreeSet::from([rule(cx)]))),
+                }
+            });
+            cx[all][i] = Some(c);
+            scope
+        };
         let mut order: Vec<usize> = (0..n).collect();
         for i in (1..n).rev() { order.swap(i, next(i + 1)); }
-        for &i in &order {
-            let (asks, x) = (asks[i].clone(), xs[of[i]]);
-            let w = cx.which(move |cx| (cx[x] + asks.iter().filter(|&&(j, k)| cx[all][j].is_some_and(|w| w.is(cx, &k))).count() as u32) % 3);
-            cx[all][i] = Some(w);
+        let mut scopes: Vec<_> = (0..n).map(|_| None).collect();
+        for &i in &order { scopes[i] = Some(make(&mut cx, i)); }
+        let r = &ran;
+        let rows: Vec<Vec<_>> = (0..n).map(|i| (0..3u32).map(|k| { let r = r.clone(); cx.derive(move |cx| { r.fetch_add(1, Relaxed); cx[all][i].is_some_and(|c| c.is(cx, k)) }) }).collect()).collect();
+        let told = Arc::new(std::sync::Mutex::new(vec![[false; 3]; n]));
+        for i in 0..n {
+            for k in 0..3 {
+                let (d, t, asks) = (rows[i][k], told.clone(), next(2) == 0);
+                cx.effect(move |cx| if asks { cx[all][i].is_some_and(|c| c.is(cx, k as u32)) } else { cx[d] }, move |_, v| t.lock().unwrap()[i][k] = v);
+            }
         }
-        let rows: Vec<Vec<_>> = (0..n).map(|i| (0..3u32).map(|k| cx.derive(move |cx| cx[all][i].is_some_and(|w| w.is(cx, &k)))).collect()).collect();
         for step in 0..12 {
+            if next(5) == 0 { let i = next(n); cx.dispose(scopes[i].take().unwrap()); cx[all][i] = None; scopes[i] = Some(make(&mut cx, i)); }
             let mut vals = [0u32; 3];
             for (v, &x) in vals.iter_mut().zip(&xs) { if next(2) == 0 { cx.set(x, next(3) as u32); } *v = cx[x]; }
             let mut choice = vec![0u32; n];
             for i in 0..n { choice[i] = (vals[of[i]] + asks[i].iter().filter(|&&(j, k)| choice[j] == k).count() as u32) % 3; }
-            match next(3) { 0 => cx.settle_on(1), 1 => cx.__settle_with(2, 0), _ => {} }
-            let from = next(n);
-            for i in (0..n).map(|i| (i + from) % n) { for k in 0..3 { assert_eq!(cx[rows[i][k as usize]], choice[i] == k, "seed {seed}, step {step}, choice {i}, key {k}"); } }
+            let way = next(7);
+            match way {
+                0 => cx.settle_on(1),
+                1 => cx.__settle_with(2, 0),
+                2 => cx.settle_for(&pool, rows.iter().flatten().copied()),
+                3 => cx.flush(),
+                4 => cx.flush_in(&pool),
+                5 => cx.__flush_with(2, 0),
+                _ => {}
+            }
+            let (what, from, before) = (format!("seed {seed}, step {step}, way {way}"), next(n), ran.load(Relaxed));
+            if (3..6).contains(&way) { for (i, t) in told.lock().unwrap().iter().enumerate() { assert_eq!(*t, [0, 1, 2].map(|k| choice[i] == k), "{what}, effects of {i}"); } }
+            for i in (0..n).map(|i| (i + from) % n) { for k in 0..3 { assert_eq!(cx[rows[i][k as usize]], choice[i] == k, "{what}, choice {i}, key {k}"); } }
+            if way < 3 { assert_eq!(ran.load(Relaxed), before, "{what}: rules run by reads"); }
         }
+        #[cfg(feature = "oracle")]
+        { cx.flush(); assert!(cx.__oracle().is_empty(), "seed {seed}: {:?}", cx.__oracle()); }
     }
 }
 

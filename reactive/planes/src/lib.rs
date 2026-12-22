@@ -2563,6 +2563,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         told
     }
 
+    /// Marks the members `slots` of `f` (`Early`), taken off the list;
+    /// whether anything reads one.
+    #[cold]
+    fn run_again(&self, f: u32, slots: &mut Vec<u32>) -> bool {
+        let g = self.g();
+        let mut told = false;
+        for s in slots.drain(..) {
+            let fam = &mut g.fams[f as usize];
+            if fam.marks.get(DEAD, s) { continue; }
+            fam.marks.dirty(s);
+            if fam.readers[s as usize] != NONE { g.work.push(id(f, s)); told = true; }
+        }
+        self.propagate();
+        told
+    }
+
     #[inline(never)]
     fn check(&self, x: Id) {
         #[cfg(feature = "std")]
@@ -3961,27 +3977,57 @@ trait Work<M: Mode, B: Brand, S, V> {
 /// key. Members read the choice without depending on it (a new choice
 /// would otherwise run every member, a check per row); `settle` marks the
 /// members of the key the choice left and the key it took.
-struct WhichTask<K> { source: Id, last: UnsafeCell<K> }
+struct WhichTask<K> { source: Id, last: UnsafeCell<K>, early: Early }
+
+/// The members (slots) that ran since the choice moved and before settle
+/// looked: they answered by a choice that may be on its way still (it asks
+/// another that is), and that settle, which compares the last with the
+/// next, would not know of. They run again.
+#[derive(Default)]
+struct Early(UnsafeCell<Vec<u32>>);
+
+impl Early {
+    /// Member `s` runs.
+    #[cold]
+    fn note<M: Mode, B: Brand>(&self, _cx: &Cx<M, B>, s: u32) {
+        // (On a thread of `settle`: the rule runs alone, after.)
+        #[cfg(feature = "std")]
+        if _cx.gr().running == PAR { par::conflict() }
+        // SAFETY: on the graph's thread; no borrow of it is held.
+        unsafe { (*self.0.get()).push(s) }
+    }
+
+    /// Marks them, of family `f`; whether anything reads one.
+    #[inline(always)]
+    fn again<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, f: u32) -> bool {
+        // SAFETY: as in `note`.
+        let slots = unsafe { &mut *self.0.get() };
+        !slots.is_empty() && cx.run_again(f, slots)
+    }
+}
 impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> for WhichTask<K> {
     #[inline(always)]
-    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> bool {
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, s: u32, at: (usize, usize)) -> bool {
         cx.refresh(self.source);
+        let now = cx.derived_value::<K>(self.source);
+        // SAFETY: only settle writes `last`, and it runs no member.
+        if *now != *unsafe { &*self.last.get() } { self.early.note(cx, s) }
         // SAFETY: the slot was pushed with its key (at `at`).
-        cx.derived_value::<K>(self.source) == unsafe { &*space.keys.at_in(at) }
+        now == unsafe { &*space.keys.at_in(at) }
     }
     fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) -> bool {
         cx.refresh(self.source);
+        let mut told = self.early.again(cx, f);
         let now = cx.derived_value::<K>(self.source);
-        // SAFETY: only settle touches `last`, never reentrantly.
+        // SAFETY: only settle writes `last`, never reentrantly.
         let last = unsafe { &mut *self.last.get() };
-        if *now == *last { return false; }
+        if *now == *last { return told; }
         // SAFETY: the index is not borrowed across these lookups.
         let index = unsafe { &*space.index.get() };
         // The user's code (comparisons, a clone) before the choice is noted:
         // it may panic, and the next settle looks again.
         let moved = [index.get(last), index.get(now)];
         let _old = core::mem::replace(last, now.clone());
-        let mut told = false;
         for s in moved.into_iter().flatten() {
             let fam = &mut cx.g().fams[f as usize];
             if fam.marks.get(DEAD, s) { continue; }
@@ -4334,7 +4380,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // value is not there to read before it runs).
         self.fetch(source.id);
         let last = UnsafeCell::new(self.derived_value::<K>(source.id).clone());
-        let col = Box::new(DerivedCol::<Keys<K>, bool, WhichTask<K>> { space: Keys::new(), vals: Chunks::new(), task: WhichTask { source: source.id, last } });
+        let col = Box::new(DerivedCol::<Keys<K>, bool, WhichTask<K>> { space: Keys::new(), vals: Chunks::new(), task: WhichTask { source: source.id, last, early: Early::default() } });
         let fam = self.new_fam(Kind::Member, col);
         self.g.get_mut().fams[fam as usize].transient = true;
         self.g.get_mut().whiches.push(fam);

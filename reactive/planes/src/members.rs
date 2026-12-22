@@ -116,12 +116,13 @@ impl<K: Ord + Clone> MemberSet<K> for Option<K> {
 /// `ran`: the source's rule ran since (set by the rule, taken by settle),
 /// so a settle with nothing new, before every read from outside rules,
 /// costs a load, not a comparison of two sets.
-struct MembersTask<K, S> { source: Id, last: UnsafeCell<S>, ran: Arc<AtomicBool>, _key: PhantomData<fn(&K)> }
+struct MembersTask<K, S> { source: Id, last: UnsafeCell<S>, ran: Arc<AtomicBool>, early: Early, _key: PhantomData<fn(&K)> }
 
 impl<M: Mode, B: Brand, K: Ord + Clone, S: MemberSet<K>> Work<M, B, Keys<K>, bool> for MembersTask<K, S> {
     #[inline(always)]
-    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> bool {
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, s: u32, at: (usize, usize)) -> bool {
         cx.refresh(self.source);
+        if self.ran.load(Ordering::Relaxed) { self.early.note(cx, s) }
         // SAFETY: the slot was pushed with its key (at `at`).
         cx.derived_value::<S>(self.source).has(unsafe { &*space.keys.at_in(at) })
     }
@@ -131,7 +132,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, S: MemberSet<K>> Work<M, B, Keys<K>, boo
         // have joined by now; this orders it without relying on that).
         // A load, not a swap, in the common case: nothing ran.
         if !self.ran.load(Ordering::Acquire) { return false; }
-        let told = self.compare(cx, f, space);
+        let told = self.early.again(cx, f) | self.compare(cx, f, space);
         // Not before: a comparison or a clone of the user's may panic, and
         // the next settle looks again.
         self.ran.store(false, Ordering::Relaxed);
@@ -261,7 +262,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.fetch(source.id);
         let last = UnsafeCell::new(self.derived_value::<S>(source.id).clone());
         ran.store(false, Ordering::Relaxed);
-        let col = Box::new(DerivedCol::<Keys<K>, bool, MembersTask<K, S>> { space: Keys::new(), vals: Chunks::new(), task: MembersTask { source: source.id, last, ran, _key: PhantomData } });
+        let col = Box::new(DerivedCol::<Keys<K>, bool, MembersTask<K, S>> { space: Keys::new(), vals: Chunks::new(), task: MembersTask { source: source.id, last, ran, early: Early::default(), _key: PhantomData } });
         let fam = self.new_fam(Kind::Member, col);
         self.g.get_mut().fams[fam as usize].transient = true;
         // Settled with the `which` families (the list is of families with
