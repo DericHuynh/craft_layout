@@ -146,7 +146,9 @@ impl core::fmt::Debug for IndexedDocument {
 }
 
 impl PartialEq for IndexedDocument {
-    fn eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || matches!((&self.0.source, &other.0.source), (RowSource::Numbers(a), RowSource::Numbers(b)) if a == b)
+    }
 }
 
 impl IndexedDocument {
