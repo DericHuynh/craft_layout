@@ -320,7 +320,8 @@ fn statements(g: &mut Grammar, d: Dialect) {
                 seq![repeat(s("decorator")), "export", choice![
                     field("declaration", s("_declaration")),
                     seq!["default", choice![
-                        field("declaration", s("_declaration")), semi(field("value", s("_expression_stmt"))),
+                        field("declaration", s("_declaration")),
+                        semi(field("value", if t { choice![s("_expression_stmt"), s("object"), s("default_as_expression"), s("default_satisfies_expression")] } else { choice![s("_expression_stmt"), s("object")] })),
                         // Unnamed: the expression forms (named ones read as declarations).
                         prec_dynamic(-1, field("value", choice![s("class"), s("function_expression")]))
                     ]]
@@ -435,6 +436,12 @@ fn expressions(g: &mut Grammar, d: Dialect, lead: bool) {
         seq![field("argument", first()), s("_same_line"), field("operator", choice!["++", "--"])],
         seq![field("operator", choice!["++", "--"]), field("argument", e())]
     ]));
+    if t && !lead {
+        // After `export default`, where an object may lead.
+        let object = || choice![s("object"), s("default_as_expression")];
+        g.rule_as("default_as_expression", "as_expression", prec_left(RELATION, seq![object(), "as", choice![s("_type"), "const"]]));
+        g.rule_as("default_satisfies_expression", "satisfies_expression", prec_left(RELATION, seq![object(), "satisfies", s("_type")]));
+    }
     if t {
         rule(g, "as_expression", prec_left(RELATION, seq![first(), "as", choice![s("_type"), "const"]]));
         rule(g, "satisfies_expression", prec_left(RELATION, seq![first(), "satisfies", s("_type")]));

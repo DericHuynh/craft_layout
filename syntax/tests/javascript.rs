@@ -160,6 +160,16 @@ fn a_shift_operator_also_closes_two_type_lists() {
     ]);
 }
 
+#[test]
+fn an_object_may_be_the_default_export() {
+    check_forms(&javascript::language(), &[("export default { a: 1 }\nlet b", "(export_statement value: (object (pair")]);
+    check_forms(&typescript::language(), &[
+        ("export default { a } satisfies A<B>;", "value: (satisfies_expression (object"),
+        ("export default { a } as unknown as B;", "value: (as_expression (as_expression (object"),
+        ("export default { a } as const", "value: (as_expression (object"),
+    ]);
+}
+
 /// Vendored bundles whose syntax the subset does not cover.
 const JS_EXCEPTIONS: &[&str] = &[];
 
