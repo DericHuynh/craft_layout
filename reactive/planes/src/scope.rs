@@ -551,6 +551,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A child's cleanup can write an input of the closing parent.
         // Retire the whole subtree before delivering to surviving readers.
         let ran = self.end_subtree(i);
+        // Actions that waited on a resource that ended leave.
+        if !self.g.get_mut().acts.landed.is_empty() { self.landed(); }
         if ran && self.g.get_mut().depth == 0 && self.g.get_mut().sc.flushing == 0 { self.flush(); }
     }
 
@@ -623,6 +625,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // commits into the slot's next cell).
         let loading = g.fams[f as usize].kind == Kind::Async && g.fams[f as usize].marks.get(crate::tasks::LOADING, s);
         g.tasks.forget(x, loading);
+        g.acts.forget(x);
         // Its sources no longer reach it (inputs and state have none).
         if (s as usize) < g.fams[f as usize].sources.len() { Self::cut(&mut g.fams, x); }
         // Its readers drop it: the slot's next cell has the same id, and

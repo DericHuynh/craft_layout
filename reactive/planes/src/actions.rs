@@ -85,6 +85,13 @@ impl<M: Mode, B: Brand> Acts<M, B> {
     pub(crate) fn acts_declared(&self) -> bool { self.acts.iter().any(|r| r.live && !r.affects.is_empty()) }
     /// Whether an action waits on an answer.
     pub(crate) fn waits_on_answers(&self) -> bool { !self.reload_waits.is_empty() }
+    /// Cell `x` is disposed (its slot will be another's): no resource's
+    /// counter, and no action waits on its answer (`landed`), which never
+    /// comes.
+    pub(crate) fn forget(&mut self, x: Id) {
+        if !self.reloads.is_empty() { self.reloads.remove(&x); }
+        if self.reload_waits.iter().any(|w| w.0 == x) { self.landed.push(x); }
+    }
     pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
 }
 
