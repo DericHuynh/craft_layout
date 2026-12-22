@@ -236,6 +236,11 @@ const PINNED: usize = DELIVER;
 /// A slot on its family's `free` list, so that it is there once (a
 /// collection's, a transient family's). A plane effects use alone.
 const FREED: usize = PENDING;
+/// A `writable` holding what was written to it, not its rule's value
+/// (audit builds: `Cx::__audit` passes over it). A plane sinks and
+/// effects use, never a derived cell.
+#[cfg(feature = "audit")]
+const WRITTEN: usize = GENERAL;
 /// Slots a collection lets its sinks owe before it has them start over
 /// (`Cx::recover_owed`), at least.
 const OWED: usize = 64;
@@ -2492,6 +2497,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[COMPUTING] &= !bit;
         b[DIRTY] &= !bit;
         b[CHECK] &= !bit;
+        #[cfg(feature = "audit")]
+        if kind == Kind::Derived { b[WRITTEN] &= !bit; }
         // Reading a missed cell again can empty the list during the
         // run. In that case its GENERAL mark must still be cleared.
         if matches!(kind, Kind::Sum | Kind::MapFold) && !retry { b[GENERAL] &= !bit; }
@@ -3896,6 +3903,8 @@ impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Writable<T, H>> for Cx<M, B> {
         let x = h.of(self);
         self.before_write();
         self.outermost(|| self.refresh(x));
+        #[cfg(feature = "audit")]
+        self.g.get_mut().fams[fam_of(x) as usize].marks.set(WRITTEN, slot_of(x));
         self.changed(x);
         self.after_write();
         let fam = &self.gr().fams[fam_of(x) as usize];

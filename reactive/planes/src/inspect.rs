@@ -115,6 +115,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             for s in 0..slots {
                 let marks = &self.gr().fams[f as usize].marks;
                 if !marks.get(PRESENT, s) || marks.get(DIRTY, s) || marks.get(CHECK, s) { continue; }
+                // Written by hand (`writable`): not its rule's to give.
+                if fam.kind == Kind::Derived && marks.get(WRITTEN, s) { continue; }
                 // Its rule run again in a frame of its own that records
                 // nothing, its value compared, not kept.
                 // SAFETY: the column lives with the graph.

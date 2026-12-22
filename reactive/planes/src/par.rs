@@ -827,6 +827,8 @@ impl<B: Brand> Cx<Shared, B> {
                     self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize][DELIVER] |= b.tell;
                     continue;
                 }
+                #[cfg(feature = "audit")]
+                if self.gr().fams[b.fam as usize].kind == Kind::Derived { self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize][WRITTEN] &= !b.tell; }
                 let mut t = b.tell;
                 while t != 0 {
                     let s = b.block << 6 | t.trailing_zeros();
