@@ -80,3 +80,17 @@ fn a_cell_of_an_ended_scope_read_again() {
         assert_eq!(seen.borrow()[0], (0, 1));
     }
 }
+
+/// A map's rule, and one over that map, that ask their own collection for
+/// keys that are not there: its index is written (its blocks split) while
+/// the rule has the entry.
+#[test]
+fn a_maps_rule_asks_its_collection_for_missing_keys() {
+    root(|cx| {
+        let c = cx.keyed::<u32, u32>();
+        for k in 0..100 { cx.insert(c, k, k); }
+        let m = cx.map(c, move |cx, k, v: &u32| { cx.get(c, &(k + 1000)); k + v });
+        let mm = cx.map(m, move |cx, k, v: &u32| { cx.get(c, &(k + 2000)); k + v });
+        assert_eq!(cx.map_iter(mm).map(|(_, v)| *v).sum::<u32>(), 3 * 4950);
+    });
+}

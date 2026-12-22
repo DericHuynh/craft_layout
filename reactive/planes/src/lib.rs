@@ -4107,7 +4107,10 @@ impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> W
     fn call(&self, cx: &Cx<M, B>, space: &Over<K, V, P>, s: u32, _: (usize, usize)) -> W {
         let d = cx.keyed_ref::<K, V>(space.src);
         // SAFETY: entry `s` is present (`Over::present`, asked first).
-        hot::call(|| (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() }))
+        let (k, v) = (&d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() });
+        // (The call holds these two, not `d`: a rule that asks for a missing
+        // key of its own collection writes to that.)
+        hot::call(|| (self.0)(cx, k, v))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
@@ -4121,7 +4124,8 @@ impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool>
         let x = cx.map_member::<W0>(self.from, s);
         cx.fetch(x);
         let d = cx.keyed_ref::<K, ()>(space.src);
-        hot::call(|| (self.f)(cx, &d.keys[s as usize], cx.mapped_value::<W0>(x)))
+        let (k, v) = (&d.keys[s as usize], cx.mapped_value::<W0>(x));
+        hot::call(|| (self.f)(cx, k, v))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
