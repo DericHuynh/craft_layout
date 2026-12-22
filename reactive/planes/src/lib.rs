@@ -2681,7 +2681,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if b[COMPUTING] & bit != 0 { self.cycle(x) }
         // Dirty while computing: a rule reading its own slot comes back here
         // (and stops), never to a value not yet made.
+        // (One that catches cycles runs though it is only to be checked.)
         b[CHECK] &= !bit;
+        b[DIRTY] |= bit;
         b[COMPUTING] |= bit;
         let had = b[PRESENT] & bit != 0;
         // Present from now (with the other marks, one write): a rule that
