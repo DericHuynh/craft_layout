@@ -314,8 +314,10 @@ only for its props.
 - [ ] **Faster suites.** Share one build across the normal, check and audit
   modes; run check and audit on a sample per commit and in full nightly.
   Target: under 10 minutes per commit.
-- [ ] **CI.** Normal, check, audit, flat (std and no_std), gallery, wasm
-  build, size and bench gates on every push.
+- [ ] **CI.** `.github/workflows/ci.yml` runs the engine, flat, space, syntax,
+  diff, the UI's normal, check and audit modes, no_std, and the gallery with
+  its wasm build, on every push to main and pull request. Left: size and
+  bench gates, and the example crates.
 
 ## 7. Platform coverage (7 → 10)
 
