@@ -85,6 +85,22 @@ impl<'b, K: Ord + Clone + 'static> RowState<'b, K> {
     }
 }
 
+/// What [`Columns::cell`] hands a cell as it is built, in one argument.
+///
+/// (One, as [`Row`](crate::rx::Row): a closure taking the context and the
+/// entry separately loses the implied bound that the table's scope outlives
+/// the row's once the cell captures a cell of that scope, and rustc then
+/// asks for `'b: 'static`.)
+pub struct TableCell<'a, 'c, 'b, K: Ord + Clone + 'static, V: 'static> {
+    /// The row's scope, for building the cell's view.
+    pub cx: &'a mut crate::rx::Sub<'c, 'b>,
+    /// The row's entry: `cx[entry]` reads its value, following it, and
+    /// `entry.key()` is its key.
+    pub entry: &'c Entry<'b, K, V>,
+    /// Whether the row is selected, focused or disabled.
+    pub row: &'c RowState<'b, K>,
+}
+
 /// A text cell: given the collection and a row's key, its words (read in
 /// a rule, following what the column reads of that entry).
 type CellText<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K) -> Text + 'b>;
@@ -212,9 +228,42 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
         column
     }
 
+    /// A column named `name` whose cells are views that can use the page's
+    /// state as well as the row's: a button that removes the row, a switch
+    /// bound to a cell beside the table. Each is built once.
+    ///
+    /// ```
+    /// use craft_ui::{prelude::*, rx::components::*};
+    /// #[messages] enum Msg { #[text("Name")] Name, #[text("Remove")] Remove, #[text("People")] People }
+    ///
+    /// #[view]
+    /// fn people(cx: &mut Ui) {
+    ///     let people = cx.keyed::<u32, &str>();
+    ///     cx.insert(people, 1, "Ana");
+    ///     cx.insert(people, 2, "Ben");
+    ///     let removed = cx.input(None::<u32>);
+    ///     Table::new(people).label(Msg::People)
+    ///         .column(|c| c.text(Msg::Name, |_, name| Text::data(*name)))
+    ///         .column(move |c| c.cell(Msg::Remove, move |TableCell { entry, .. }| {
+    ///             let id = *entry.key();
+    ///             Button::new(Msg::Remove).on_press(move |cx| {
+    ///                 cx.remove(people, &id);
+    ///                 cx[removed] = Some(id);
+    ///             }).into()
+    ///         }).width(px(100.0)))
+    /// }
+    ///
+    /// let mut app = Harness::rx(400.0, 200.0, people);
+    /// app.click(Role::Button.named(Msg::Remove));
+    /// assert!(!app.exists("Ana") && app.exists("Ben"));
+    /// ```
+    pub fn cell(self, name: impl Into<Text>, view: impl for<'a, 'c> Fn(TableCell<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> Column<'b, K, V> {
+        Self::column(name.into(), None, Some(Box::new(move |cx, entry, row| view(TableCell { cx, entry, row }))), None)
+    }
     /// A column named `name` whose cells are views of each row (a badge,
     /// a button), built once from its entry: `cx[entry]` reads the row's
-    /// value, following it.
+    /// value, following it. A view that captures the page's own cells needs
+    /// [`cell`](Self::cell).
     pub fn view(self, name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>) -> View<'c> + 'b) -> Column<'b, K, V> {
         Self::column(name.into(), None, Some(Box::new(move |cx, entry, _| view(cx, entry))), None)
     }
