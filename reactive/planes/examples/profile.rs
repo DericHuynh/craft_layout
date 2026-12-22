@@ -48,6 +48,25 @@ fn main() {
                 else { let mut n = 0; for (k, v) in cx.iter(c) { n += *k as u64 ^ v; } black_box(n); }
             }
         }
+        // Ten entries of 10,000 written at once, and two of a filter's let in
+        // again: into a chain's `collect`, a map's; `left` as above.
+        "collect" | "collectleft" | "mapcollect" | "mapcollectleft" => {
+            let c = cx.keyed::<u32, u64>();
+            for k in 0..10_000 { cx.insert(c, k, k as u64); }
+            if which.ends_with("left") { cx.remove(c, &0); cx.insert(c, 10_000, 0); }
+            let p = if which.starts_with("map") { cx.map(c, |_, _, v| *v).incremental().filter(|_, _, v| *v != 7).collect(cx) } else { c.incremental().filter(|_, _, v| *v != 7).collect(cx) };
+            for i in 0..10_000u32 {
+                cx.transaction(|cx| for j in 0..10 { *cx.get_mut(c, &((i / 2 + j * 7) % 9_000 + 1)).unwrap() = if j < 2 && i % 2 == 0 { 7 } else { (i + 8) as u64 }; });
+                black_box(cx.len(p));
+            }
+        }
+        "mapiter" | "mapiterleft" => {
+            let c = cx.keyed::<u32, u64>();
+            for k in 0..10_000 { cx.insert(c, k, k as u64); }
+            if which.ends_with("left") { cx.remove(c, &0); cx.insert(c, 10_000, 0); }
+            let m = cx.map(c, |_, _, v| *v);
+            for _ in 0..200 { black_box(cx.map_iter(m).map(|(_, v)| *v).sum::<u64>()); }
+        }
         "shared" => { let a = cx.input(0u64); let ds: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[a] ^ i)).collect(); for r in 0..20 { cx[a] = r; for &d in &ds { black_box(cx[d]); } } }
         "effects" => { let a = cx.input(0u64); for i in 0..10_000u64 { cx.effect(move |cx| cx[a] ^ i, |_, v| { black_box(v); }); } cx.flush(); for r in 0..20 { cx.transaction(|cx| cx[a] = r + 1); } }
         "members" => { let a = cx.input(1u64); let m = cx.family(move |cx, &k: &u32| cx[a] * k as u64); let all = cx.derive(move |cx| (0..10_000u32).map(|k| *cx.at(m, &k)).sum::<u64>()); for r in 0..20 { cx[a] = r + 2; black_box(cx[all]); } }

@@ -5688,8 +5688,8 @@ impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
     /// The whole pass in one loop (as `Filter`'s and `Map`'s `fold`).
     #[inline(always)]
     fn fold<Acc, G: FnMut(Acc, Self::Item) -> Acc>(self, init: Acc, mut g: G) -> Acc {
-        let (cx, src, mf, keys) = (self.cx, self.src, self.mf, self.keys);
-        let InOrder::Slots(slots) = self.slots else { return self.fold_linked(init, g) };
+        let MapIter { cx, mf, src, keys, slots, .. } = self;
+        let slots = match slots { InOrder::Slots(slots) => slots, InOrder::Linked(slots) => return fold_linked(cx, mf, keys, slots, init, g) };
         slots.fold(init, move |acc, s| {
             if !cx.gr().fams[src as usize].marks.get(PRESENT, s) { return acc; }
             let x = id(mf, s);
@@ -5699,13 +5699,15 @@ impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
     }
 }
 
-impl<'a, M: Mode, B: Brand, K, W: 'a> MapIter<'a, M, B, K, W> {
-    /// `fold`, by the links: apart, so that the other's loop stays inlined.
-    #[inline(never)]
-    fn fold_linked<Acc, G: FnMut(Acc, <Self as Iterator>::Item) -> Acc>(self, mut acc: Acc, mut g: G) -> Acc {
-        for item in self { acc = g(acc, item) }
-        acc
-    }
+/// `MapIter`'s `fold`, by the links: apart, so that the other's loop stays
+/// inlined.
+#[inline(never)]
+fn fold_linked<'a, M: Mode, B: Brand, K, W: 'a, Acc>(cx: &'a Cx<M, B>, mf: u32, keys: &'a Held<K>, slots: Linked<'a>, init: Acc, mut g: impl FnMut(Acc, (&'a K, &'a W)) -> Acc) -> Acc {
+    slots.fold(init, move |acc, s| {
+        let x = id(mf, s);
+        cx.fetch(x);
+        g(acc, (&keys[s as usize], cx.mapped_value::<W>(x)))
+    })
 }
 
 /// A map, as a group: as `map_iter` without the values.
