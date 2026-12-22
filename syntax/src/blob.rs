@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 /// The format's magic.
 pub(crate) const MAGIC: &[u8; 4] = b"CSYN";
 /// The format's version: bumped by any change to what is written.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Why bytes did not read as a language.
 #[derive(Clone, Debug, PartialEq, Eq)]

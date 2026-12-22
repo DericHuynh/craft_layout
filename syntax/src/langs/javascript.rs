@@ -17,8 +17,8 @@
 //!   statement are a copy without them (kinds shown as the originals'),
 //!   so blocks and declarations never fork against expressions.
 //! - Automatic semicolons follow the newline rule (before a line break,
-//!   a `}` or the end), but `return` and `throw` take an expression from
-//!   the next line. A statement without a semicolon weighs less.
+//!   a `}` or the end), but `throw` takes an expression from the next
+//!   line. A statement without a semicolon weighs less.
 //! - Destructuring assignment reads its left side as an `array` or
 //!   `object` expression (a cover grammar), not as a pattern.
 //! - A function's `*` is a child of `function_declaration` and
@@ -86,6 +86,8 @@ pub fn build(d: Dialect) -> Grammar {
     let mut g = Grammar::new(d.name);
     g.rule("program", seq![opt(s("hash_bang_line")), repeat(s("_statement"))]);
     g.rule("_asi", prec_dynamic(-1, prec(ASI, Rule::Blank)));
+    // What a line break ends: `break label`, `return x`, `x++`, `x!`.
+    g.rule("_same_line", prec(MEMBER, Rule::Blank));
     statements(&mut g, d);
     expressions(&mut g, d, false);
     expressions(&mut g, d, true);
@@ -104,6 +106,7 @@ pub fn build(d: Dialect) -> Grammar {
         .on_demand(&["regex", "jsx_text", "_template_middle", "_template_tail"])
         .word("identifier", &contextual)
         .automatic_semicolon("_asi", &["}"])
+        .same_line(if d.types { &["_same_line", "_type_same_line"] } else { &["_same_line"] })
         .extras(&["comment", "_byte_order_mark"])
         .whitespace(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
         .skeleton(&["{", "(", "["], &["}", ")", "]"], 0, &["}", ";"]);
@@ -207,9 +210,9 @@ fn statements(g: &mut Grammar, d: Dialect) {
         ])
         .rule("finally_clause", seq!["finally", field("body", s("statement_block"))])
         .rule("with_statement", seq!["with", field("object", s("parenthesized_expression")), field("body", s("_statement"))])
-        .rule("break_statement", semi(seq!["break", opt(field("label", alias(s("identifier"), "statement_identifier")))]))
-        .rule("continue_statement", semi(seq!["continue", opt(field("label", alias(s("identifier"), "statement_identifier")))]))
-        .rule("return_statement", semi(prec_right(0, seq!["return", opt(s("_expressions"))])))
+        .rule("break_statement", semi(seq!["break", opt(seq![s("_same_line"), field("label", alias(s("identifier"), "statement_identifier"))])]))
+        .rule("continue_statement", semi(seq!["continue", opt(seq![s("_same_line"), field("label", alias(s("identifier"), "statement_identifier"))])]))
+        .rule("return_statement", semi(prec_right(0, seq!["return", opt(seq![s("_same_line"), s("_expressions")])])))
         .rule("throw_statement", semi(seq!["throw", s("_expressions")]))
         .rule("empty_statement", ";")
         .rule("debugger_statement", semi("debugger"))
@@ -429,13 +432,13 @@ fn expressions(g: &mut Grammar, d: Dialect, lead: bool) {
         field("object", first()), opt(field("optional_chain", s("optional_chain"))), "[", field("index", s("_expressions")), "]"
     ]));
     rule(g, "update_expression", prec_left(UPDATE, choice![
-        seq![field("argument", first()), field("operator", choice!["++", "--"])],
+        seq![field("argument", first()), s("_same_line"), field("operator", choice!["++", "--"])],
         seq![field("operator", choice!["++", "--"]), field("argument", e())]
     ]));
     if t {
         rule(g, "as_expression", prec_left(RELATION, seq![first(), "as", choice![s("_type"), "const"]]));
         rule(g, "satisfies_expression", prec_left(RELATION, seq![first(), "satisfies", s("_type")]));
-        rule(g, "non_null_expression", prec_left(MEMBER, seq![first(), "!"]));
+        rule(g, "non_null_expression", prec_left(MEMBER, seq![first(), s("_same_line"), "!"]));
     }
 }
 
@@ -625,8 +628,10 @@ fn types(g: &mut Grammar) {
         ])
         .rule("call_signature", s("_call_signature"))
         .rule("construct_signature", seq!["new", s("_call_signature")])
-        .rule("array_type", prec(TYPE_POSTFIX, seq![s("_primary_type"), "[", "]"]))
-        .rule("lookup_type", prec(TYPE_POSTFIX, seq![s("_primary_type"), "[", ty(), "]"]))
+        // On the next line, a `[` starts a member (`[key]: T`).
+        .rule("_type_same_line", prec(TYPE_POSTFIX, Rule::Blank))
+        .rule("array_type", prec(TYPE_POSTFIX, seq![s("_primary_type"), s("_type_same_line"), "[", "]"]))
+        .rule("lookup_type", prec(TYPE_POSTFIX, seq![s("_primary_type"), s("_type_same_line"), "[", ty(), "]"]))
         .rule("tuple_type", seq!["[", list(choice![
             ty(), s("optional_type"), s("rest_type"),
             s("named_tuple_member")

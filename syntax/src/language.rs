@@ -2,7 +2,7 @@
 
 use crate::grammar::{Grammar, GrammarError, KindInfo, Step, Sym};
 use crate::lexer::Lexer;
-use crate::table::{self, Tables};
+use crate::table::{self, Action, Actions, Tables};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -16,6 +16,8 @@ pub(crate) struct Prod {
     pub at: u32,
     /// A repeat's `A → A A`.
     pub merge: bool,
+    /// Reduced only before a token on the same line ([`Grammar::same_line`]).
+    pub same_line: bool,
 }
 
 /// The skeleton pass's tokens, by symbol.
@@ -51,6 +53,8 @@ pub struct Language {
     /// precede it on one line ([`crate::Grammar::automatic_semicolon`]).
     pub(crate) asi: Option<Sym>,
     pub(crate) asi_closers: Vec<bool>,
+    /// Whether line breaks matter: some rule asks for one, or for none.
+    pub(crate) lines: bool,
 }
 
 impl Grammar {
@@ -63,8 +67,9 @@ impl Grammar {
         let prods = low.productions.iter().map(|p| {
             let at = steps.len() as u32;
             steps.extend_from_slice(&p.steps);
-            Prod { lhs: p.lhs, len: p.steps.len() as u16, dynamic: p.dynamic, at, merge: p.merge }
+            Prod { lhs: p.lhs, len: p.steps.len() as u16, dynamic: p.dynamic, at, merge: p.merge, same_line: p.same_line }
         }).collect();
+        let lines = low.asi.is_some() || low.productions.iter().any(|p| p.same_line);
         let t = low.terminals;
         let mut extra = vec![false; t];
         for &e in &low.extras { if (e as usize) < t { extra[e as usize] = true; } }
@@ -86,7 +91,7 @@ impl Grammar {
         let mut asi_closers = vec![false; t];
         for &c in low.asi.iter().flat_map(|(_, cs)| cs) { asi_closers[c as usize] = true; }
         let asi = low.asi.as_ref().map(|(a, _)| *a);
-        Ok(Language { name: low.name, kinds: low.kinds, fields: low.fields, terminals: t, prods, steps, tables, lexer, extra, splits, skeleton, visible, word: low.word, keywords: low.keywords, asi, asi_closers })
+        Ok(Language { name: low.name, kinds: low.kinds, fields: low.fields, terminals: t, prods, steps, tables, lexer, extra, splits, skeleton, visible, word: low.word, keywords: low.keywords, asi, asi_closers, lines })
     }
 }
 
@@ -102,6 +107,22 @@ impl Grammar {
 }
 
 impl Language {
+    /// The actions on `terminal` in `state` where it stands: a reduction
+    /// for the same line (first in its cell) is all there is on that line,
+    /// and is not there after a line break.
+    #[inline]
+    pub(crate) fn actions_here(&self, state: u16, terminal: Sym, newline: bool) -> Actions<'_> {
+        let acts = self.tables.actions(state, terminal);
+        let Some(Action::Reduce(p)) = acts.first() else { return acts };
+        if !self.prods[p as usize].same_line { return acts; }
+        if !newline { return Actions::One(Action::Reduce(p)); }
+        match acts {
+            Actions::Many([_, a]) => Actions::One(*a),
+            Actions::Many(m) => Actions::Many(&m[1..]),
+            _ => Actions::None,
+        }
+    }
+
     /// The compiled language as bytes ([`crate::blob`]): what `build.rs`
     /// writes for the shipped grammars, and what a grammar shipped as a
     /// data file holds. [`Language::from_bytes`] reads it back.
@@ -116,7 +137,7 @@ impl Language {
         for f in &self.fields { w.str(f); }
         w.len(self.terminals);
         w.len(self.prods.len());
-        for p in &self.prods { w.u16(p.lhs); w.u16(p.len); w.i32(p.dynamic); w.u32(p.at); w.u8(p.merge as u8); }
+        for p in &self.prods { w.u16(p.lhs); w.u16(p.len); w.i32(p.dynamic); w.u32(p.at); w.u8(p.merge as u8 | (p.same_line as u8) << 1); }
         w.len(self.steps.len());
         for s in &self.steps { w.u16(s.sym); w.u16(s.field); w.u16(s.alias); }
         self.tables.encode(&mut w);
@@ -170,7 +191,10 @@ impl Language {
         let terminals = r.u32()? as usize;
         let n = r.len(13)?;
         let mut prods = Vec::with_capacity(n);
-        for _ in 0..n { prods.push(Prod { lhs: r.u16()?, len: r.u16()?, dynamic: r.i32()?, at: r.u32()?, merge: r.u8()? != 0 }); }
+        for _ in 0..n {
+            let (lhs, len, dynamic, at, f) = (r.u16()?, r.u16()?, r.i32()?, r.u32()?, r.u8()?);
+            prods.push(Prod { lhs, len, dynamic, at, merge: f & 1 != 0, same_line: f & 2 != 0 });
+        }
         let n = r.len(6)?;
         let mut steps = Vec::with_capacity(n);
         for _ in 0..n { steps.push(Step { sym: r.u16()?, field: r.u16()?, alias: r.u16()? }); }
@@ -201,6 +225,7 @@ impl Language {
         let asi = match r.u16()? { u16::MAX => None, a => Some(a) };
         let asi_closers = r.bits()?;
         if !r.done() { return Err(LoadError::Corrupt("bytes after the end")); }
+        let lines = asi.is_some() || prods.iter().any(|p| p.same_line);
         // Everything the parser indexes by is in range.
         let nsyms = terminals + tables.nonterminals;
         let ok = terminals == tables.terminals
@@ -218,7 +243,7 @@ impl Language {
             && steps.iter().all(|s| (s.sym as usize) < nsyms && (s.alias as usize) < kinds.len() && (s.field as usize) <= fields.len())
             && tables.max_production().is_none_or(|p| (p as usize) < prods.len());
         if !ok { return Err(LoadError::Corrupt("an index out of range")); }
-        Ok(Language { name, kinds, fields, terminals, prods, steps, tables, lexer, extra, splits, skeleton, visible, word, keywords, asi, asi_closers })
+        Ok(Language { name, kinds, fields, terminals, prods, steps, tables, lexer, extra, splits, skeleton, visible, word, keywords, asi, asi_closers, lines })
     }
 
     /// The grammar's name.

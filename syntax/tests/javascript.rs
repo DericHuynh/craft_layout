@@ -121,6 +121,35 @@ fn keywords_read_as_names_where_they_must() {
     }
 }
 
+/// Each text parses without an error, into a tree that has `part`.
+fn check_forms(lang: &Arc<Language>, forms: &[(&str, &str)]) {
+    for (src, part) in forms {
+        let doc = Document::parse(lang.clone(), *src);
+        let shape = doc.tree().to_named_sexp();
+        assert_eq!(first_error(doc.tree(), src), None, "{src}: {shape}");
+        assert!(shape.contains(part), "{src}: no {part} in {shape}");
+    }
+}
+
+#[test]
+fn a_line_break_ends_what_may_not_go_on_after_it() {
+    let two = "(expression_statement (identifier)) (expression_statement";
+    check_forms(&javascript::language(), &[
+        ("for (;;) { if (a) break\n b = 1 }", "(break_statement))"),
+        ("for (;;) { if (a) continue\n b(c) }", "(continue_statement))"),
+        ("function f() { if (a) return\n b() }", "(return_statement))"),
+        ("a\n++b", two),
+        ("x: for (;;) break x", "label: (statement_identifier)"),
+        ("a++\nb", "(update_expression argument:"),
+    ]);
+    check_forms(&typescript::language(), &[
+        ("a\n!b && c()", two),
+        ("a! + b![0]", "(non_null_expression"),
+        ("type A = {\n a: boolean\n [B.c]?: T[]\n [k: string]: U\n}", "(type_identifier))) (property_signature name: (computed_property_name"),
+        ("let a: A[]\nlet b: A['c'][]", "(array_type (lookup_type"),
+    ]);
+}
+
 /// Vendored bundles whose syntax the subset does not cover.
 const JS_EXCEPTIONS: &[&str] = &[];
 
@@ -159,7 +188,7 @@ fn reparses_equal_fresh_parses() {
     }
     let lang = typescript::language();
     for seed in 0..seeds(2) {
-        check_random_edits(&lang, TS, &["<", ">", ":", "type", "|", "?", "\n", ";", "{", "}", "x"], seed, 60);
+        check_random_edits(&lang, TS, &["<", ">", ":", "type", "|", "?", "\n", ";", "{", "}", "x", "!", "[", "]", "break "], seed, 60);
     }
 }
 

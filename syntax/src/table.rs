@@ -586,7 +586,25 @@ pub(crate) fn build(g: &Lowered, mut report: Option<&mut alloc::string::String>)
 /// Settles a cell's conflicts by precedence: what is left, the parser
 /// forks on. Shifts come first in a cell, then reductions in production
 /// order (so forks are tried in a fixed order).
+///
+/// A reduction for the same line that wins stays first, before what the
+/// cell holds without it: that is for the next line ([`crate::Grammar::same_line`]).
 fn resolve(g: &Lowered, cell: &mut Vec<Action>, shift_prec: Option<(i32, bool)>) {
+    if let Some(i) = cell.iter().position(|a| matches!(a, Action::Reduce(p) if g.productions[*p as usize].same_line)) {
+        let mut rest = cell.clone();
+        let q = rest.remove(i);
+        settle(g, cell, shift_prec);
+        let wins = cell.contains(&q);
+        if rest.len() > 1 { settle(g, &mut rest, shift_prec); }
+        cell.clear();
+        if wins { cell.push(q); }
+        cell.extend(rest);
+        return;
+    }
+    settle(g, cell, shift_prec);
+}
+
+fn settle(g: &Lowered, cell: &mut Vec<Action>, shift_prec: Option<(i32, bool)>) {
     let shift = cell.iter().position(|a| matches!(a, Action::Shift(_)));
     let mut reduces: Vec<u32> = cell.iter().filter_map(|a| if let Action::Reduce(p) = a { Some(*p) } else { None }).collect();
     let accept = cell.contains(&Action::Accept);

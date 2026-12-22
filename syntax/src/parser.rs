@@ -234,7 +234,7 @@ impl<'l> Parser<'l> {
             self.multi = self.versions.len() > 1;
             #[cfg(feature = "std")]
             if trace() { std::eprintln!("at {at} la {:?} {:?} versions {:?}", la.kind, self.lang.kind_name(la.kind), self.versions.iter().map(|v| self.states_of(v.top)).collect::<Vec<_>>()); }
-            self.la_newline = self.lang.asi.is_some() && src.text()[la.from as usize..la.start as usize].contains(&b'\n');
+            self.la_newline = self.lang.lines && src.text()[la.from as usize..la.start as usize].contains(&b'\n');
             // A token that may be read again keeps the entries the first
             // reading would free.
             self.keep_entries = self.lang.splits[la.kind as usize].is_some() || self.may_reread(&la);
@@ -494,7 +494,7 @@ impl<'l> Parser<'l> {
             loop {
                 let a = match first.take() {
                     Some(a) => a,
-                    None => match self.lang.tables.actions(self.entries[v.top as usize].state, la.kind) {
+                    None => match self.lang.actions_here(self.entries[v.top as usize].state, la.kind, self.la_newline) {
                         Actions::None => { failed.push(v); break; }
                         Actions::One(a) => a,
                         Actions::Many(acts) => {
@@ -968,7 +968,7 @@ impl<'l> Parser<'l> {
         let t = &self.lang.tables;
         for _ in 0..1000 {
             let s = *states.last()?;
-            match t.actions(s, tok).first()? {
+            match self.lang.actions_here(s, tok, self.la_newline).first()? {
                 Action::Shift(x) => return Some(x),
                 Action::ShiftExtra => return Some(s),
                 Action::Accept => return Some(u16::MAX),

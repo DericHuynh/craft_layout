@@ -173,6 +173,8 @@ pub struct Grammar {
     /// The automatic semicolon rule, and the tokens it may precede on
     /// one line.
     pub(crate) asi: Option<(String, Vec<String>)>,
+    /// The empty rules that hold only where no line break follows.
+    pub(crate) same_line: Vec<String>,
 }
 
 fn ascii_whitespace(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c) }
@@ -180,7 +182,7 @@ fn ascii_whitespace(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 
 impl Grammar {
     /// An empty grammar. The first rule given is the start rule.
     pub fn new(name: &str) -> Grammar {
-        Grammar { name: name.to_string(), rules: Vec::new(), shown_as: BTreeMap::new(), tokens: Vec::new(), extras: Vec::new(), whitespace: ascii_whitespace, splits: Vec::new(), skeleton: None, anonymous: Vec::new(), on_demand: Vec::new(), word: None, asi: None }
+        Grammar { name: name.to_string(), rules: Vec::new(), shown_as: BTreeMap::new(), tokens: Vec::new(), extras: Vec::new(), whitespace: ascii_whitespace, splits: Vec::new(), skeleton: None, anonymous: Vec::new(), on_demand: Vec::new(), word: None, asi: None, same_line: Vec::new() }
     }
     /// A rule.
     pub fn rule(&mut self, name: &str, rule: impl Into<Rule>) -> &mut Self {
@@ -242,6 +244,14 @@ impl Grammar {
     /// a later line, before one of `closers` (`}`), or at the end.
     pub fn automatic_semicolon(&mut self, rule: &str, closers: &[&str]) -> &mut Self {
         self.asi = Some((rule.to_string(), closers.iter().map(|c| c.to_string()).collect()));
+        self
+    }
+    /// Empty rules the parser reduces only where the next token is on the
+    /// same line, and there before anything else that fits: what may go on
+    /// with a construct on its line but not on the next (`break label`, a
+    /// type's `[]`).
+    pub fn same_line(&mut self, rules: &[&str]) -> &mut Self {
+        self.same_line.extend(rules.iter().map(|r| r.to_string()));
         self
     }
     /// Tokens that may appear anywhere (comments): each is a leaf of
@@ -312,6 +322,8 @@ pub(crate) struct Production {
     pub dynamic: i32,
     /// A repeat's `A → A A`: the parser joins the two lists (`parser.rs`).
     pub merge: bool,
+    /// Reduced only before a token on the same line ([`Grammar::same_line`]).
+    pub same_line: bool,
 }
 
 /// A node kind: a symbol, or an alias's name.
@@ -595,6 +607,7 @@ impl Grammar {
                     has_prec,
                     dynamic: a.dynamic,
                     merge: a.merge,
+                    same_line: false,
                 });
             }
         }
@@ -639,6 +652,10 @@ impl Grammar {
             None => None,
             Some((rule, closers)) => Some((resolve(rule)?, closers.iter().map(|c| lit(c)).collect::<Result<Vec<_>, _>>()?)),
         };
+        for name in &self.same_line {
+            let sym = resolve(name)?;
+            for p in productions.iter_mut().filter(|p| p.lhs == sym) { p.same_line = true; }
+        }
         Ok(Lowered {
             name: self.name.clone(),
             terminals,
