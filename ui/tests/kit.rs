@@ -4857,6 +4857,20 @@ mod diff_view {
     }
 
     /// Live: the after text in an editor, the diff following what is typed.
+    /// The caret is where the text laid out after the edit puts it.
+    #[test]
+    fn the_caret_follows_live_typing() {
+        let before = String::from("{\n  \"a\": 1,\n  \"b\": 2\n}\n");
+        let (_, mut app) = diff(before.clone(), before, vec![], |d| d.live(true).language(Language::Json).structural(true));
+        app.click("@After");
+        app.press_with(Key::Home, Modifiers { control: true, ..Modifiers::default() });
+        app.press(Key::Down).press(Key::End).press(Key::Left);
+        app.type_text("0");
+        let typed = craft_ui::editing::ime_rect().expect("a caret");
+        app.press(Key::Left).press(Key::Right);
+        assert_eq!(craft_ui::editing::ime_rect().expect("a caret"), typed);
+    }
+
     #[test]
     fn live_typing_diffs_again() {
         let before = String::from("{\n  \"a\": 1,\n  \"b\": 2\n}\n");

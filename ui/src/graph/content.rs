@@ -166,8 +166,6 @@ impl Graph<'_> {
             return;
         }
         let no_wrap_changed = was.no_wrap != resolved.no_wrap;
-        // Its text laid out again: what reads its carets runs again.
-        self.tree.touched.note(el.slot_index() as u32);
         // Shaped with the others queued, before anything reads it.
         self.text_queue.push((el, no_wrap_changed));
         self.layout_dirty = true;
@@ -222,6 +220,9 @@ impl Graph<'_> {
                 Transform::None => (String::new(), true),
                 transform => (transform_text(data.text(), transform).into(), false),
             };
+            // Laid out again now, not as it was queued: what reads its carets
+            // runs again after this (its rectangle may stay the same).
+            self.tree.touched.note(el.slot_index() as u32);
             jobs.push((el, turned, text, format, plain));
         }
         // Batch misses when workers can share them. On one thread, the
