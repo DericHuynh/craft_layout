@@ -168,6 +168,7 @@ impl<B: Brand, S> Tx<B, S> {
         self.write(move |cx| cx.set(handle, value));
     }
 
+    /// Edits `input` in place, now or at the commit.
     pub fn update<'w, T: 'w, H: Under<B> + 'w>(
         &self,
         input: Input<T, H>,
@@ -208,6 +209,7 @@ impl<B: Brand> Tx<B, Direct<'_, B>> {
 }
 
 impl<B: Brand> Tx<B, Queued<'_, B>> {
+    /// Tells work outside the transaction that it was cancelled.
     pub fn cancellation(&self) -> Cancellation {
         self.storage.cancellation()
     }
@@ -291,6 +293,7 @@ where
 /// leaves the action running. Cancel with `cx.cancel_action(receipt.action)`.
 #[must_use = "check the result of the fallible transaction"]
 pub struct Receipt<B: Brand, T, E> {
+    /// The action that runs it.
     pub action: Action<B>,
     result: Rc<Cell<Option<Result<T, E>>>>,
 }

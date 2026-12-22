@@ -164,6 +164,7 @@ impl Backend for SyncBackend {
 }
 
 impl Store {
+    /// A store with an empty context.
     pub fn new() -> Self { StoreOf(LocalBackend(Rc::new(LocalStore { cx: RefCell::new(Cx::new()), watchers: RefCell::default(), waiting: RefCell::default() }))) }
 }
 
@@ -172,6 +173,7 @@ impl Default for Store {
 }
 
 impl SyncStore {
+    /// A store with an empty context.
     pub fn new() -> Self { StoreOf(SyncBackend(SharedCx::new(), Arc::new(Mutex::new(Watchers::default())))) }
 }
 

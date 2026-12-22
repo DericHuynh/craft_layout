@@ -97,21 +97,28 @@ pub struct Checkpoint {
 /// The graph's current knowledge of a slot, without refreshing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencyState {
+    /// Up to date.
     Clean,
     /// A direct input changed, or the rule has yet to run.
     Dirty,
     /// An indirect input changed. A dependency's equality check might stop it.
     Check,
+    /// Its rule is running.
     Computing,
+    /// Disposed.
     Retired,
 }
 
 /// One node of a [`DependencyReport`]. Contains no application values.
 #[derive(Debug, Clone)]
 pub struct Dependency {
+    /// What sort of cell it is, and of what type.
     pub kind: String,
+    /// The name [`Cx::label`] gave it.
     pub name: Option<String>,
+    /// Where it was made.
     pub created_at: Option<&'static Location<'static>>,
+    /// Whether it is up to date.
     pub state: DependencyState,
     /// `Some(true)` if the graph reported a change after the checkpoint.
     /// `None` without a checkpoint and for internal slots without metadata.
@@ -126,7 +133,9 @@ pub struct Dependency {
 /// Format with `{}` for a compact adjacency list, or inspect [`Self::nodes`].
 #[derive(Debug, Clone)]
 pub struct DependencyReport {
+    /// The cell asked about.
     pub target: CellId,
+    /// It and every cell it depends on, directly or not.
     pub nodes: BTreeMap<CellId, Dependency>,
 }
 

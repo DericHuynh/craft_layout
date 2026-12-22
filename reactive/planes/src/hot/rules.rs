@@ -105,9 +105,13 @@ impl Hub {
 /// Graph adoption happens on each host's next outer flush.
 #[derive(Debug)]
 pub struct Report {
+    /// How many modules were published before it, and itself.
     pub generation: u64,
+    /// The module's size.
     pub bytes: u64,
+    /// How long it took to compile.
     pub build: Duration,
+    /// How long it took to load.
     pub load: Duration,
 }
 

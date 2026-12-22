@@ -15,7 +15,9 @@ use core::{
 /// A competing edit, or the error returned by the transaction body.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SnapshotError<E> {
+    /// An input it read was changed meanwhile. Nothing was written.
     Conflict,
+    /// The body returned this error. Nothing was written.
     Aborted(E),
 }
 
@@ -87,6 +89,7 @@ pub struct Draft<'a, B: Brand> {
 }
 
 impl<B: Brand> Draft<'_, B> {
+    /// Tells work outside the transaction that it was cancelled.
     pub fn cancellation(&self) -> Cancellation {
         self.slots.cancellation()
     }
@@ -110,10 +113,12 @@ impl<B: Brand> Draft<'_, B> {
         })
     }
 
+    /// `input`'s value in the draft.
     pub fn get<T: Copy + 'static, H: Under<B>>(&self, input: Input<T, H>) -> T {
         *self.borrow(input)
     }
 
+    /// Writes `value` to the draft of `input`.
     pub fn set<T: 'static, H: Under<B>>(&self, input: Input<T, H>, value: T) {
         self.value(input).borrow_mut().edited = Some(value);
     }
@@ -156,6 +161,7 @@ impl<'c, 'a, B: Brand + 'a> Snapshot<'c, 'a, B>
 where
     Cx<Local, B>: Stage<'a, B>,
 {
+    /// Selects `input` too.
     pub fn and<T: Clone + PartialEq + 'static, H: Under<B> + 'a>(
         mut self,
         input: Input<T, H>,

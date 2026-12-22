@@ -18,7 +18,9 @@ use crate::chain::Same;
 /// What a collection read takes: a collection's handle, or a
 /// projection's.
 pub trait Collection<B: Brand>: Copy {
+    /// Its keys.
     type K;
+    /// Its values.
     type V;
     /// A collection a cell writes: its reads bring that cell up to date
     /// first.

@@ -27,6 +27,7 @@
 //! transaction or at `flush`.
 
 #![no_std]
+#![warn(missing_docs)]
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
@@ -1853,7 +1854,9 @@ handle!(
 
 /// A map handle: [`Map`] or [`ProjectedMap`].
 pub trait MapOf<B: Brand>: Copy {
+    /// The collection's keys.
     type K;
+    /// What it maps each entry to.
     type W;
     /// Over a projection.
     const PRODUCED: bool;
@@ -3635,6 +3638,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 /// A cell [`Cx::set`] writes, comparing first.
 pub trait Settable<B: Brand>: Handle<B> {
+    /// What it holds.
     type Value: PartialEq;
     #[doc(hidden)]
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: Self::Value);
@@ -5254,7 +5258,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 /// What `cx.map` maps: a collection or projection (a map), a map (a map
 /// over the same collection), a family (a family).
 pub trait MapSource<M: Mode, B: Brand>: Copy {
+    /// Its keys.
     type K;
+    /// Its values.
     type V;
     /// What the map is.
     type Out<W>;

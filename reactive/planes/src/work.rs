@@ -26,6 +26,7 @@ struct Hooks {
 pub struct Cancellation(Arc<Signal>);
 
 impl Cancellation {
+    /// Whether its owner has cancelled.
     pub fn is_cancelled(&self) -> bool {
         self.0.stopped.load(Ordering::Acquire)
     }
@@ -51,12 +52,15 @@ impl Default for CancelGuard {
     }
 }
 impl CancelGuard {
+    /// A guard with a signal of its own.
     pub fn new() -> Self {
         Self(Some(Cancellation::default()))
     }
+    /// The signal, to hand to the worker.
     pub fn token(&self) -> Cancellation {
         self.0.as_ref().unwrap().clone()
     }
+    /// The work is done: dropping the guard cancels nothing any more.
     pub fn finish(mut self) {
         if let Some(token) = self.0.take() {
             let mut hooks = token.0.callbacks.lock();
@@ -166,9 +170,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 }
 
 impl<'a, B: Brand + 'a> Mutation<'a, Cx<Local, B>> {
+    /// Writes `value` to `input` when the transaction commits.
     pub fn set<T: 'a, H: Under<B> + 'a>(&mut self, input: Input<T, H>, value: T) {
         self.write(move |cx| cx[input] = value);
     }
+    /// Edits `input` in place when the transaction commits.
     pub fn update<T: 'a, H: Under<B> + 'a>(
         &mut self,
         input: Input<T, H>,

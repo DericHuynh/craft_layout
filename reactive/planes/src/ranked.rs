@@ -204,6 +204,7 @@ impl<T> Default for Ranked<T> {
     }
 }
 impl<T: Ord> Ranked<T> {
+    /// No items.
     pub fn new() -> Self {
         Self::default()
     }
@@ -233,12 +234,15 @@ impl<T: Ord> Ranked<T> {
             root: Node::build(&mut blocks.into_iter(), n),
         }
     }
+    /// How many items there are.
     pub fn len(&self) -> usize {
         count(&self.root)
     }
+    /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.root.is_none()
     }
+    /// Whether `t` is one of them.
     pub fn contains(&self, t: &T) -> bool {
         self.rank_of(t).is_some()
     }
@@ -271,12 +275,15 @@ impl<T: Ord> Ranked<T> {
         }
         Err(base)
     }
+    /// How many come before `t`, if it is there: O(log n).
     pub fn rank_of(&self, t: &T) -> Option<usize> {
         self.search(t).ok()
     }
+    /// How many come before `t`, there or not.
     pub fn rank_before(&self, t: &T) -> usize {
         self.search(t).unwrap_or_else(|i| i)
     }
+    /// The item `i` others come before: O(log n).
     pub fn nth(&self, mut i: usize) -> Option<&T> {
         let mut node = self.root.as_deref();
         while let Some(n) = node {
@@ -291,6 +298,7 @@ impl<T: Ord> Ranked<T> {
         }
         None
     }
+    /// The items in order.
     pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
         self.iter_from(0)
     }

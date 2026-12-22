@@ -25,11 +25,16 @@ use core::{marker::PhantomData, ops::Add};
 /// An independent left fold. Keep all changing state in the accumulator.
 /// Both sides of a fanout borrow each accepted item in source order.
 pub trait Reducer {
+    /// What it folds.
     type Item;
+    /// What it has folded so far.
     type State;
+    /// The fold of nothing.
     fn start(&self) -> Self::State;
+    /// Folds one more item in.
     fn push(&self, state: &mut Self::State, item: &Self::Item);
 
+    /// This and `right`, over the same items in one pass: a pair of states.
     fn fanout<R: Reducer<Item = Self::Item>>(self, right: R) -> Pair<Self, R>
     where
         Self: Sized,
@@ -48,6 +53,7 @@ pub trait Reducer {
 /// let _ = sum::<f64>().fanout(count()).maintain(|value: &f64| Some(*value));
 /// ```
 pub trait Retract: Reducer {
+    /// Takes out an item pushed before.
     fn remove(&self, state: &mut Self::State, item: &Self::Item);
 
     /// Start empty. The same row must always produce the same contribution,
@@ -93,6 +99,7 @@ impl<L: Retract, R: Retract<Item = L::Item>> Retract for Pair<L, R> {
 
 /// Use the iterator's own fold so adapters can fuse with the consumer.
 pub trait FoldWith: Iterator + Sized {
+    /// Folds every item with `reducer`.
     #[inline]
     fn fold_with<R: Reducer<Item = Self::Item>>(self, reducer: R) -> R::State {
         self.fold(reducer.start(), |mut state, item| {
@@ -167,6 +174,7 @@ where
     R::State: Copy,
     F: Fn(&Row) -> Option<R::Item>,
 {
+    /// The fold of the rows as they are now.
     pub fn value(&self) -> R::State {
         self.state
     }

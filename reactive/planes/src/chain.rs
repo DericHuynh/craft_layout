@@ -52,10 +52,13 @@ impl<K, V, B: Brand, M: Mode> Chain<K, V, Same, B, M> {
 /// reference: the entry itself when nothing changed it), or nothing (left
 /// out).
 pub trait Stage<M: Mode, B: Brand, K, V> {
+    /// What it gives for an entry.
     type Out;
     /// Whether replacing a stored slot must still visit its previous item
     /// for callbacks or dependencies. Only an identity stage can skip it.
     fn visits_previous(&self) -> bool { true }
+    /// Runs it on entry `k`: `then`'s result, or `None` if it leaves the entry
+    /// out.
     fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&Self::Out) -> R) -> Option<R>;
 }
 
@@ -104,13 +107,17 @@ impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out
 /// one added before (the same entry, slot `s`, and item), and the value it
 /// shows.
 pub trait Agg<M: Mode, B: Brand, K, T> {
+    /// What it keeps of them.
     type Acc;
+    /// What it shows.
     type Out: PartialEq;
     /// The fold of no items (made once, when the sink is).
     fn fresh(&mut self) -> Self::Acc;
     /// Back to the fold of no items.
     fn reset(&self, acc: &mut Self::Acc);
+    /// Adds item `t` of entry `k`, at slot `s`.
     fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T);
+    /// Takes off an item added before.
     fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T);
     /// A slot-addressed aggregate can replace its contribution directly.
     /// The writer accepts the final item, or None for a removed/filtered slot.
@@ -121,6 +128,7 @@ pub trait Agg<M: Mode, B: Brand, K, T> {
     /// Whether what was folded cannot be kept as it was: the sink resets
     /// the fold and adds every item again. True at most once a sink.
     fn restart(&self, _acc: &Self::Acc) -> bool { false }
+    /// What the fold is now.
     fn out(&self, acc: &Self::Acc) -> Self::Out;
     /// The run folded all it had to: writes what the fold writes, if it does.
     fn show(&self, _cx: &Cx<M, B>, _acc: &mut Self::Acc) {}
@@ -317,7 +325,9 @@ impl<I, K: Ord, C: Fn(&I, &I) -> Ordering, T> Seq<K, T> for SortedBy<I, K, C, T>
 
 /// What an ordered sink shows of the window.
 pub trait Pick<K, T> {
+    /// What it shows.
     type Out: PartialEq;
+    /// Reads it off the ordered items.
     fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out;
 }
 
@@ -784,23 +794,33 @@ impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for LastOf {
 pub struct Bag<K, V, S, B: Brand = Dynamic, M: Mode = Local>(Chain<K, V, S, B, M>);
 
 impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Bag<K, V, S, B, M> where S: Stage<M, B, K, V> {
+    /// As [`Chain::map`].
     pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Bag<K, V, MapS<S, F, W>, B, M> { Bag(self.0.map(f)) }
+    /// As [`Chain::filter`].
     pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Bag<K, V, FilterS<S, F>, B, M> { Bag(self.0.filter(keep)) }
+    /// As [`Chain::filter_map`].
     pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Bag<K, V, FilterMapS<S, F, W>, B, M> { Bag(self.0.filter_map(f)) }
+    /// As [`Chain::inspect`].
     pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Bag<K, V, InspectS<S, F>, B, M> { Bag(self.0.inspect(f)) }
     /// The items, in some order.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.by_key().collect_in(cx) }
+    /// As [`Chain::sum`].
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn sum(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: Copy + Default + PartialEq + Add<Output = S::Out> + Sub<Output = S::Out> + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.sum(cx) }
+    /// As [`Chain::count`].
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn count(self, cx: &mut Cx<M, B>) -> Derived<usize, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.count(cx) }
+    /// As [`Chain::any`].
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn any<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.any(cx, p) }
+    /// As [`Chain::all`].
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn all<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.all(cx, p) }
+    /// As [`Chain::max`].
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn max(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.max(cx) }
+    /// As [`Chain::min`].
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.min(cx) }
 }

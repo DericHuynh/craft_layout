@@ -182,6 +182,7 @@ impl<B: Brand> DiagnosticTarget<B> for CellAt<B> {
 /// What has a cell per key ([`Cx::cell_of`]): a [`Family`], a [`Keyed`], a
 /// [`Projection`], a [`Map`] or a [`ProjectedMap`].
 pub trait ByKey<B: Brand>: Copy {
+    /// What its cells are told apart by.
     type Key;
     #[doc(hidden)]
     fn cell_in<M: Mode>(self, cx: &Cx<M, B>, key: &Self::Key) -> Option<u64>;

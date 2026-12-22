@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub struct SharedCx(Arc<Mutex<Cx<Shared>>>);
 
 impl SharedCx {
+    /// An empty context.
     pub fn new() -> Self { SharedCx(Arc::new(Mutex::new(Cx::new()))) }
 
     fn lock(&self) -> MutexGuard<'_, Cx<Shared>> {

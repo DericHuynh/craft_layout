@@ -178,6 +178,7 @@ pub enum RequestPhase {
     Deferred,
     /// Revalidation of the same key, without a pending transition.
     Refreshing,
+    /// The result shown is the one asked for.
     Ready,
 }
 

@@ -26,6 +26,7 @@ impl Trace {
     }
     /// How many cells it read.
     pub fn len(&self) -> usize { self.ids.len() }
+    /// Whether it read none.
     pub fn is_empty(&self) -> bool { self.ids.is_empty() }
 }
 
@@ -35,15 +36,20 @@ impl Trace {
 pub struct Mismatch {
     /// The rule's type: which code made it.
     pub site: &'static str,
+    /// The rule's family.
     pub family: u32,
+    /// Its place in the family.
     pub slot: u32,
 }
 
 /// Live cells by kind, derived cells by the type of their rule.
 #[derive(Debug, Clone, Default)]
 pub struct Census {
+    /// How many inputs there are.
     pub inputs: usize,
+    /// How many effects.
     pub effects: usize,
+    /// How many derived cells of each rule type.
     pub derived: Vec<(&'static str, usize)>,
 }
 

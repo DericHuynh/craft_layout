@@ -10,28 +10,47 @@ use syn::{Expr, ExprClosure, FnArg, ItemFn, Lit, Pat, Stmt, Type, parse_quote};
 mod auto_layout;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A piece of a view's static layout.
 pub enum StaticNode {
+    /// Text shown as data.
     Text(String),
+    /// Text marked as not translated.
     Untranslated(String),
+    /// A row or column.
     Box {
+        /// A row, not a column.
         row: bool,
+        /// The space between its children.
         gap: Option<u8>,
+        /// What it holds.
         children: Vec<StaticNode>,
     },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// What a live site's source says now: the part of it an edit may change
+/// without a rebuild.
 pub enum Edit {
+    /// Whether a comparison is negated.
     Predicate(bool),
+    /// Whether text is upper case.
     Uppercase(bool),
+    /// A multiplication and an addition.
     Affine {
+        /// What it multiplies by.
         factor: u64,
+        /// Whether the operands change places.
         swap: bool,
+        /// Whether it adds.
         add: bool,
     },
+    /// A static layout.
     Layout {
+        /// A row, not a column.
         row: bool,
+        /// The space between its children.
         gap: Option<u8>,
+        /// What it holds.
         children: Vec<StaticNode>,
     },
 }

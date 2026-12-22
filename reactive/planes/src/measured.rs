@@ -65,10 +65,12 @@ impl<K: Ord + Clone> Default for Measured<K> {
 }
 
 impl<K: Ord + Clone> Measured<K> {
+    /// No rows.
     pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: BTreeMap::new(), est: 0 } }
 
     /// How many rows.
     pub fn len(&self) -> usize { self.size(self.root) as usize }
+    /// Whether there are none.
     pub fn is_empty(&self) -> bool { self.root == NIL }
     /// Every row's height.
     pub fn total(&self) -> i64 { self.sum(self.root) }

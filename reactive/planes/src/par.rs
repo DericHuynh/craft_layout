@@ -232,10 +232,10 @@ impl Pool {
     /// `settle_on(threads)` settles on).
     pub fn of(threads: usize) -> &'static Pool { Pool::shared(threads) }
 
-    /// The process's pool of one thread per core.
     /// The index of the pool thread this runs on (`0..threads`), if on one.
     pub fn worker() -> Option<usize> { rayon_core::current_thread_index() }
 
+    /// The process's pool of one thread per core.
     pub fn machine() -> &'static Pool { Pool::shared(std::thread::available_parallelism().map_or(1, |n| n.get())) }
 
     /// `f` of each of `items`, in order: in runs of at least `least` items

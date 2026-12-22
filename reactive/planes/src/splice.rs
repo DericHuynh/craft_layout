@@ -18,7 +18,9 @@ use super::*;
 /// key came in at one (each place in the order as it is just then).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Splice<K> {
+    /// The key at this place went out.
     Out(usize),
+    /// This key came in at this place.
     In(usize, K),
 }
 
@@ -60,6 +62,7 @@ impl<T> Default for SpliceLog<T> {
 }
 
 impl<T: Clone> SpliceLog<T> {
+    /// No changes.
     pub fn new() -> Self { Self::default() }
     /// A catch-up from count `from`.
     pub fn begin(&mut self, from: u64) {

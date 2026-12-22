@@ -149,10 +149,14 @@ fn differ<K: Ord + Clone>(a: &Tree<K>, b: &Tree<K>, f: &mut dyn FnMut(&K)) {
 }
 
 impl<K: Ord + Clone + Hash> PersistentSet<K> {
+    /// An empty set.
     pub fn new() -> Self { Self::default() }
+    /// How many keys it has.
     pub fn len(&self) -> usize { size(&self.root) }
+    /// Whether it has none.
     pub fn is_empty(&self) -> bool { self.root.is_none() }
 
+    /// Whether `key` is in it.
     pub fn contains(&self, key: &K) -> bool {
         let mut t = &self.root;
         while let Some(n) = t {

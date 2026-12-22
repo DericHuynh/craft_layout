@@ -41,7 +41,9 @@ pub trait Model: Sized + 'static {
 
 /// A model's handles: its whole.
 pub trait ModelCells<B: Brand>: Copy {
+    /// The type of the cell the model is in.
     type Root: 'static;
+    /// The model.
     type Model: Model;
     #[doc(hidden)]
     fn __whole(self) -> Field<Self::Root, Self::Model, B>;
@@ -443,6 +445,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 /// What [`Cx::fields`] lends: a model's cells, or a writable cell of a
 /// model.
 pub trait Lendable<B: Brand>: Copy {
+    /// The model lent.
     type Model: Model;
     #[doc(hidden)]
     fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> Lend<'_>;
