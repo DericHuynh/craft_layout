@@ -50,6 +50,8 @@ pub(crate) struct Inbox<M: Mode, B: Brand> {
     edits: core::sync::atomic::AtomicPtr<Head<M, B>>,
     /// Set once (`on_sent`).
     wake: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// The context has ended: nothing takes the edits any more.
+    closed: core::sync::atomic::AtomicBool,
 }
 
 /// A sent edit: one allocation, the edit in place after its header (the
@@ -72,7 +74,7 @@ unsafe fn take<M: Mode, B: Brand, F: FnOnce(&mut Cx<M, B>)>(p: *mut Head<M, B>, 
 }
 
 impl<M: Mode, B: Brand> Inbox<M, B> {
-    fn new() -> Self { Inbox { edits: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()), wake: std::sync::OnceLock::new() } }
+    fn new() -> Self { Inbox { edits: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()), wake: std::sync::OnceLock::new(), closed: core::sync::atomic::AtomicBool::new(false) } }
 
     fn push<F: FnOnce(&mut Cx<M, B>) + Send + 'static>(&self, edit: F) {
         use core::sync::atomic::Ordering::{Relaxed, Release};
@@ -86,6 +88,20 @@ impl<M: Mode, B: Brand> Inbox<M, B> {
                 Err(now) => head = now,
             }
         }
+    }
+
+    /// The context ends: what was sent and not taken is dropped unrun, as
+    /// is what is sent from now on.
+    pub(crate) fn close(&self) {
+        self.closed.store(true, core::sync::atomic::Ordering::SeqCst);
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        self.drop_edits();
+    }
+
+    /// Drops the edits sent, unrun.
+    fn drop_edits(&self) {
+        // SAFETY: each taken once.
+        for p in self.take() { unsafe { ((*p).take)(p, None) } }
     }
 
     /// Every edit sent so far, in the order sent (the stack's newest first,
@@ -104,10 +120,7 @@ impl<M: Mode, B: Brand> Inbox<M, B> {
 }
 
 impl<M: Mode, B: Brand> Drop for Inbox<M, B> {
-    fn drop(&mut self) {
-        // SAFETY: each taken once, dropped unrun.
-        for p in self.take() { unsafe { ((*p).take)(p, None) } }
-    }
+    fn drop(&mut self) { self.drop_edits() }
 }
 
 // SAFETY: the stack holds `Send` edits, reached only through the atomic
@@ -127,9 +140,17 @@ impl<M: Mode, B: Brand> Clone for Writer<M, B> {
 }
 
 impl<M: Mode, B: Brand> Writer<M, B> {
-    /// Queues `edit` and wakes the context's thread.
+    /// Queues `edit` and wakes the context's thread. Once the context has
+    /// ended, `edit` is dropped.
     pub fn send(&self, edit: impl FnOnce(&mut Cx<M, B>) + Send + 'static) {
+        use core::sync::atomic::Ordering::SeqCst;
+        if self.0.closed.load(SeqCst) { return; }
         self.0.push(edit);
+        // Closed since: `close` may have looked before the push. (Its
+        // store is before its look, the push before this load: one of the
+        // two takes the edit.)
+        core::sync::atomic::fence(SeqCst);
+        if self.0.closed.load(SeqCst) { return self.0.drop_edits(); }
         if let Some(wake) = self.0.wake.get() { wake(); }
     }
 

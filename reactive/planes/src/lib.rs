@@ -1504,6 +1504,8 @@ pub fn root_shared<R>(f: impl FnOnce(&mut Cx<Shared>) -> R) -> R {
 impl<M: Mode, B: Brand> Drop for Cx<M, B> {
     fn drop(&mut self) {
         self.end_root();
+        #[cfg(feature = "std")]
+        if let Some(inbox) = &self.g.get_mut().inbox { inbox.close(); }
         for fam in &mut self.g.get_mut().fams.0 {
             let (present, dead) = (fam.marks.plane(PRESENT), fam.marks.plane(DEAD));
             // SAFETY: the graph owns the column; nothing reads it any more.
