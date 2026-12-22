@@ -176,8 +176,9 @@ impl<K: Ord + Clone> Sorted<K> {
         let b = place(&self.fences, key);
         let block = self.blocks.get(b)?;
         let i = place(&block.keys, key);
-        // SAFETY: `key` is at most the block's last key: `i < len`.
-        let found = unsafe { block.keys.get_unchecked(i) } == key;
+        // `key` is at most the block's last key, so `i < len`, if `Ord` is
+        // an order: checked, a key's `Ord` being safe code.
+        let found = block.keys.get(i) == Some(key);
         if found { self.hint.store(hint(b, i), core::sync::atomic::Ordering::Relaxed); }
         found.then(|| block.slots[i])
     }
@@ -188,6 +189,8 @@ impl<K: Ord + Clone> Sorted<K> {
     pub(crate) fn add(&mut self, key: K, s: u32) { self.get_or_insert(key, || s); }
 
     /// `key`'s slot, made by `make` if it has none; whether it was made.
+    /// What it clones, it clones before it changes anything: a clone (or a
+    /// comparison) that panics leaves the index as it was.
     #[inline(always)]
     pub(crate) fn get_or_insert(&mut self, key: K, make: impl FnOnce() -> u32) -> (u32, bool) {
         if let Some(number) = self.direct {
@@ -199,8 +202,9 @@ impl<K: Ord + Clone> Sorted<K> {
             return (s, true);
         }
         if self.blocks.is_empty() {
+            let fence = key.clone();
             let s = make();
-            self.fences.push(key.clone());
+            self.fences.push(fence);
             self.blocks.push(Block { keys: alloc::vec![key], slots: alloc::vec![s] });
             return (s, true);
         }
@@ -215,21 +219,32 @@ impl<K: Ord + Clone> Sorted<K> {
         let block = &mut self.blocks[b];
         let i = if past { block.keys.len() } else { place(&block.keys, &key) };
         if i < block.keys.len() && block.keys[i] == key { *self.hint.get_mut() = hint(b, i); return (block.slots[i], false); }
-        let s = make();
         // Past every key, the last block full: a new block (keys made in
         // rising order fill their blocks, not leave them half empty).
         if i == block.keys.len() && last && block.keys.len() == BLOCK {
-            self.fences.push(key.clone());
+            let fence = key.clone();
+            let s = make();
+            self.fences.push(fence);
             self.blocks.push(Block { keys: alloc::vec![key], slots: alloc::vec![s] });
             return (s, true);
         }
-        if i == block.keys.len() { self.fences[b] = key.clone(); }
+        let fence = (i == block.keys.len()).then(|| key.clone());
+        // One key too many, the block splits: the last key of the half that
+        // stays, once `key` is in (the other half's is the block's).
+        let half = BLOCK / 2;
+        let stays = (block.keys.len() == BLOCK).then(|| match i {
+            _ if i < half - 1 => block.keys[half - 2].clone(),
+            _ if i == half - 1 => key.clone(),
+            _ => block.keys[half - 1].clone(),
+        });
+        let s = make();
+        // The key it replaces is dropped last (a drop may panic).
+        let _past = fence.map(|fence| core::mem::replace(&mut self.fences[b], fence));
         block.keys.insert(i, key);
         block.slots.insert(i, s);
-        if block.keys.len() > BLOCK {
-            let upper = Block { keys: block.keys.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
-            self.fences[b] = block.keys.last().expect("half stays").clone();
-            self.fences.insert(b + 1, upper.keys.last().expect("half moves").clone());
+        if let Some(stays) = stays {
+            let upper = Block { keys: block.keys.split_off(half), slots: block.slots.split_off(half) };
+            self.fences.insert(b, stays);
             self.blocks.insert(b + 1, upper);
         }
         (s, true)
@@ -247,12 +262,16 @@ impl<K: Ord + Clone> Sorted<K> {
         let block = self.blocks.get_mut(b)?;
         let i = place(&block.keys, key);
         if i == block.keys.len() || block.keys[i] != *key { return None; }
-        block.keys.remove(i);
+        // Cloned before the key goes, and what goes dropped last: a clone or
+        // a drop that panics leaves the fences right.
+        let fence = (i > 0 && i + 1 == block.keys.len()).then(|| block.keys[i - 1].clone());
+        let _key = block.keys.remove(i);
         let s = block.slots.remove(i);
-        match block.keys.last() {
-            None => { self.blocks.remove(b); self.fences.remove(b); }
-            Some(last) => if i == block.keys.len() { self.fences[b] = last.clone(); },
-        }
+        let _fence = match fence {
+            Some(fence) => Some(core::mem::replace(&mut self.fences[b], fence)),
+            None if block.keys.is_empty() => { self.blocks.remove(b); Some(self.fences.remove(b)) }
+            None => None,
+        };
         Some(s)
     }
 }
