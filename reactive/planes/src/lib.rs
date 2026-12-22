@@ -3690,8 +3690,12 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
     }
     fn release(&mut self, present: &Plane, dead: &Plane) {
         // A keyed slot holds its key until the family goes; a slot's rule
-        // goes when it is freed (`dead`).
-        for s in 0..self.vals.len.get() {
+        // goes when it is freed (`dead`). No slots from now: a destructor
+        // that panics leaves the rest undropped, none to drop again.
+        let slots = self.vals.len.get();
+        if S::KEYED { self.space.empty(); }
+        self.vals.empty();
+        for s in 0..slots {
             if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
             self.space.drop_slot(s);
             if !dead.contains(s) { self.task.drop_slot(s) }
@@ -3705,8 +3709,6 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
     }
     fn clear(&mut self, present: &Plane, dead: &Plane) {
         <Self as Ops<M, B>>::release(self, present, dead);
-        if S::KEYED { self.space.empty(); }
-        self.vals.empty();
     }
 }
 
@@ -4360,13 +4362,14 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         // SAFETY: a value taken out of the graph (`bury`), read by nothing.
         if present { unsafe { (&mut (*self.0.get()).vals)[s as usize].assume_init_drop() } }
     }
-    fn clear(&mut self, present: &Plane, dead: &Plane) {
-        <Self as Ops<M, B>>::release(self, present, dead);
+    fn clear(&mut self, present: &Plane, _: &Plane) {
+        // Empty first: a destructor that panics leaves the rest undropped.
         let d = self.0.get_mut();
-        d.vals.clear();
-        d.keys.clear();
+        let vals = core::mem::take(&mut d.vals);
         d.owed.clear();
-        d.index = d.index.emptied();
+        let index = d.index.emptied();
+        let _gone = (core::mem::replace(&mut d.index, index), core::mem::take(&mut d.keys));
+        for (s, v) in vals.into_iter().enumerate() { if present.contains(s as u32) { unsafe { drop(v.assume_init()) } } }
     }
 }
 
