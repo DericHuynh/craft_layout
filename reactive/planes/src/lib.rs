@@ -2444,6 +2444,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         #[cfg(feature = "std")]
         if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
+        if !EFFECT && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].sources[s as usize] != NONE { self.settle_sink(x); }
+        let g = self.g();
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         if b[COMPUTING] & bit != 0 { self.cycle(x) }
@@ -2530,6 +2532,33 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 self.g().diagnostics.changed(x);
                 self.g().fams[f as usize].marks.set(DELIVER, s);
             } else { self.changed(x); }
+        }
+    }
+
+    /// Sink `x` is about to run. Raised by its entries, it may read cells
+    /// that are not up to date: it applies differences only while every
+    /// cell it read stands as it was, so they are settled first (one that
+    /// changed has it fold everything again). A family's member counts as
+    /// changed: often an entry's own, it may have nothing to be computed
+    /// from once that is gone. So does any cell where one may stop.
+    fn settle_sink(&self, x: Id) {
+        let (f, s) = (fam_of(x) as usize, slot_of(x));
+        let mut i = 0;
+        loop {
+            let g = self.g();
+            let marks = &g.fams[f].marks;
+            if !marks.get(PRESENT, s) || marks.get(GENERAL, s) || marks.get(COMPUTING, s) { return; }
+            let Some(&src) = Self::sources_of(g, x).get(i) else { return };
+            i += 1;
+            let from = &g.fams[fam_of(src) as usize];
+            if matches!(from.kind, Kind::Input | Kind::State | Kind::Keyed) || !(from.marks.get(DIRTY, slot_of(src)) || from.marks.get(CHECK, slot_of(src))) { continue; }
+            #[cfg(feature = "std")]
+            let stops = g.has_async;
+            #[cfg(not(feature = "std"))]
+            let stops = false;
+            if !stops && from.kind != Kind::Member { self.refresh(src); continue; }
+            // SAFETY: the family owns its live column.
+            if !unsafe { (*g.fams[f].ops).cell_changed(src) } { self.g().fams[f].marks.set(GENERAL, s); }
         }
     }
 
