@@ -17,7 +17,7 @@ case "${APP:-showcase}:${1:-webgpu}" in
     showcase:headless) out=headless; set -- --no-default-features ;;
     *) echo "Usage: ./build.sh [headless] or APP=triage ./build.sh" >&2; exit 1 ;;
 esac
-cargo build --locked --release --target wasm32-unknown-unknown "$@"
+cargo build --release --target wasm32-unknown-unknown "$@"
 # Retain the generated JS imports, including the WebGPU bindings.
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
     --out-dir "$out" --out-name "$module" \

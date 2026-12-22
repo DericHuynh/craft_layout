@@ -3,7 +3,7 @@
 Run the [headless document approvals workload](../../compare-gpui/src/auth.rs) from the repository root with the following command. Add `--quick` after `--auth` for three measured rounds.
 
 ```sh
-CARGO_PROFILE_RELEASE_DEBUG=0 cargo run --locked --release --manifest-path ui/compare-gpui/Cargo.toml -- --auth
+CARGO_PROFILE_RELEASE_DEBUG=0 cargo run --release --manifest-path ui/compare-gpui/Cargo.toml -- --auth
 ```
 
 ## Workload
