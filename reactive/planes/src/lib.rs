@@ -3502,7 +3502,10 @@ impl<K, V, const P: bool> Space for Over<K, V, P> {
     #[inline(always)]
     fn present<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> bool {
         if P { cx.fetch(project::producer(self.src)) }
-        cx.gr().fams[self.src as usize].marks.get(PRESENT, s)
+        // No such slot: the map ended, then its collection (a map in place
+        // has a member only for its slots).
+        let blocks = &cx.gr().fams[self.src as usize].marks.blocks;
+        blocks.get((s >> 6) as usize).is_some_and(|b| b[PRESENT] >> (s & 63) & 1 != 0)
     }
 }
 
@@ -3632,7 +3635,7 @@ impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool>
         let x = cx.map_member::<W0>(self.from, s);
         cx.fetch(x);
         let d = cx.keyed_ref::<K, ()>(space.src);
-        hot::call(|| (self.f)(cx, &d.keys[s as usize], cx.derived_value::<W0>(x)))
+        hot::call(|| (self.f)(cx, &d.keys[s as usize], cx.mapped_value::<W0>(x)))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
@@ -4855,6 +4858,24 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         id(m, s)
     }
 
+    /// Map member `x`'s value, just fetched, its entry there.
+    #[inline(always)]
+    fn mapped_value<T>(&self, x: Id) -> &T {
+        if !self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)) { self.map_again(x) }
+        self.derived_value(x)
+    }
+
+    /// The member last ran while its entry was away. In a map that ended,
+    /// nothing tells it that the entry is back.
+    #[cold]
+    fn map_again(&self, x: Id) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        self.g().fams[fam_of(x) as usize].marks.dirty(slot_of(x));
+        self.fetch(x);
+        assert!(self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)), "a map used after its scope was disposed");
+    }
+
     #[cold]
     fn map_grow<W>(&self, m: u32, s: u32) {
         #[cfg(feature = "std")]
@@ -4882,7 +4903,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Some(s) if self.gr().fams[src as usize].marks.get(PRESENT, s) => {
                 let x = self.map_member::<Mp::W>(mf, s);
                 self.fetch(x);
-                Some(self.derived_value::<Mp::W>(x))
+                Some(self.mapped_value::<Mp::W>(x))
             }
             _ => { self.read_whole(src); None }
         }
@@ -4996,7 +5017,7 @@ impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
         let s = self.slots.find(|&s| cx.gr().fams[src as usize].marks.get(PRESENT, s))?;
         let x = id(self.mf, s);
         cx.fetch(x);
-        Some((&self.keys[s as usize], cx.derived_value::<W>(x)))
+        Some((&self.keys[s as usize], cx.mapped_value::<W>(x)))
     }
     /// The whole pass in one loop (as `Filter`'s and `Map`'s `fold`).
     #[inline(always)]
@@ -5006,7 +5027,7 @@ impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
             if !cx.gr().fams[src as usize].marks.get(PRESENT, s) { return acc; }
             let x = id(mf, s);
             cx.fetch(x);
-            g(acc, (&keys[s as usize], cx.derived_value::<W>(x)))
+            g(acc, (&keys[s as usize], cx.mapped_value::<W>(x)))
         })
     }
 }
