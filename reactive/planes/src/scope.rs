@@ -10,7 +10,12 @@
 //!   slot goes to its family's free list, to be reused by the next cell of
 //!   the family (one type, one closure type: the same types);
 //! - a family, a collection or a sum is emptied (its values and keys
-//!   dropped); it works on, empty, for a handle that outlives it.
+//!   dropped); it works on, empty, for a handle that outlives it, until
+//!   its place too is taken by a later one of the same type.
+//!
+//! What outlives the scope and read any of it (a cell given a handle)
+//! reads it no more: it runs again if the collection it read is emptied,
+//! and otherwise as its other sources change.
 //!
 //! Nothing is dropped while a flush runs: an effect's apply may dispose its
 //! own scope and go on running; its closures go when the flush ends.
@@ -18,7 +23,7 @@
 //! A handle outlives its cell (handles are plain ids): reading a disposed
 //! derived cell panics; once the slot is reused, the handle reads the new
 //! cell, of the same type (a stale handle is a bug in the program, never
-//! undefined behaviour). An input of a persistent context keeps its value
+//! undefined behaviour), and so with a family's. An input of a persistent context keeps its value
 //! until its slot is reused. Fresh scopes may own borrowed data and retire
 //! their allocations only after all borrowers, including callbacks, exit.
 
@@ -81,13 +86,22 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     /// Disposed cells (with whether they held a value) and families (with
     /// their present slots), dropped when no flush runs.
     graveyard: Vec<(Id, bool, bool)>,
-    graveyard_fams: Vec<(u32, Plane)>,
+    graveyard_fams: Vec<Buried>,
+    /// Emptied families whose last user has ended since: to look at again.
+    unused: Vec<u32>,
+    /// The places of families that ended, by their column's type (a
+    /// projection's two by its producer's, the first of them).
+    places: BTreeMap<TypeId, Vec<u32>>,
     graveyard_scopes: Vec<u32>,
     /// Handlers ([`Cx::handler`]): each its scope, generation and closure
     /// (taken out while it runs).
     handlers: Vec<HandlerRec<M, B>>,
     handlers_free: Vec<u32>,
 }
+
+/// A family that ended, to empty: its kind (a fresh context marks it
+/// retired), its slots that held a value then, and those freed already.
+struct Buried { f: u32, kind: Kind, present: Plane, dead: Plane }
 
 /// A handler's closure, its event type erased (its id carries it).
 type HandlerFn<M, B> = Box<dyn Fn(&mut Cx<M, B>, *const ())>;
@@ -97,11 +111,11 @@ struct HandlerRec<M: Mode, B: Brand> { scope: u32, generation: u32, f: Option<Ha
 impl<M: Mode, B: Brand> Scopes<M, B> {
     #[inline]
     pub(crate) fn needs_burial(&self) -> bool {
-        !self.graveyard.is_empty() || !self.graveyard_fams.is_empty() || !self.graveyard_scopes.is_empty()
+        !self.graveyard.is_empty() || !self.graveyard_fams.is_empty() || !self.graveyard_scopes.is_empty() || !self.unused.is_empty()
     }
 
     pub(crate) fn new() -> Self {
-        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), graveyard_scopes: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), unused: Vec::new(), places: BTreeMap::new(), graveyard_scopes: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
     }
 }
 
@@ -480,7 +494,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let (f, s) = (fam_of(e.id), slot_of(e.id));
         let g = self.g.get_mut();
         let fam = &g.fams[f as usize];
-        if fam.marks.get(DEAD, s) || fam.made.0.get(s as usize) != Some(&e.made) { return; }
+        if fam.made.0.get(s as usize) != Some(&e.made) || fam.marks.get(DEAD, s) { return; }
         // Off its scope's list (a scope that ended has retired it already).
         let sc = &mut g.sc;
         if e.scope != ROOT && let Some(rec) = sc.recs.get_mut(e.scope as usize) && rec.live && rec.generation == e.generation { rec.cells.retain(|&x| x != e.id); }
@@ -541,8 +555,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // the stack, even after a nested transaction has flushed. Keep
         // these ids off the free lists until the last such frame exits.
         let pinned = B::SCOPED && rec.pins != 0;
+        // Off their sources first, all of them: none is then left among
+        // the readers of another that ends with it.
+        let g = self.g.get_mut();
+        for &x in &cells { if (slot_of(x) as usize) < g.fams[fam_of(x) as usize].sources.len() { Self::cut(&mut g.fams, x); } }
+        for &f in &fams { Self::cut_family(g, f); }
         for &x in &cells { self.retire_slot(x, !pinned); }
-        for &f in &fams { self.retire_family(f); }
+        // The latest first: a sum before the collection it is over. (A
+        // collection's log and hook, made by its use, end with it and
+        // join the list.)
+        for i in (0..fams.len()).rev() { self.retire_family(fams[i], &mut fams); }
         // The lists' memory stays with the record, for its next scope.
         if !pinned { cells.clear(); }
         if !B::SCOPED { fams.clear(); }
@@ -575,29 +597,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let loading = g.fams[f as usize].kind == Kind::Async && g.fams[f as usize].marks.get(crate::tasks::LOADING, s);
         g.tasks.forget(x, loading);
         // Its sources no longer reach it (inputs and state have none).
-        let mut k = 0;
-        while (s as usize) < g.fams[f as usize].sources.len() && let Some(&src) = Self::sources_in(&g.fams, x).get(k) {
-            Self::unsubscribe(&mut g.fams, src, x);
-            k += 1;
-        }
-        let fam = &mut g.fams[f as usize];
-        if let Some(w) = fam.sources.0.get_mut(s as usize) {
-            if *w != NONE && *w & OVER != 0 {
-                let i = (*w & !OVER) as usize;
-                fam.sources_over[i].clear();
-                fam.sources_free.push(i as u32);
-            }
-            *w = NONE;
-        }
-        // Its readers (they keep it among their sources: they drop it when
-        // they run again, or panic if they read it).
-        let w = &mut fam.readers[s as usize];
-        if *w != NONE && *w & OVER != 0 {
-            let i = (*w & !OVER) as usize;
-            fam.readers_over[i].clear();
-            fam.readers_free.push(i as u32);
-        }
-        *w = NONE;
+        if (s as usize) < g.fams[f as usize].sources.len() { Self::cut(&mut g.fams, x); }
+        // Its readers drop it: the slot's next cell has the same id, and
+        // one that still listed it would not subscribe to that.
+        self.leave_readers(x);
+        let fam = &mut self.g.get_mut().fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         let present = b[PRESENT] & bit != 0;
         let pending = b[PENDING] & bit;
@@ -612,60 +616,183 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             b[DIRTY] |= bit;
             b[CHECK] |= bit;
         }
-        g.sc.graveyard.push((x, present, reusable));
+        self.g.get_mut().sc.graveyard.push((x, present, reusable));
+    }
+
+    /// Nothing reads slot `x` any more: off its readers' source lists. One
+    /// being checked runs again rather than trust what is left of them; a
+    /// sink folds everything again when it next runs.
+    fn leave_readers(&self, x: Id) {
+        if self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] == NONE { return; }
+        let readers = self.readers_list(x);
+        let g = self.g();
+        for r in readers {
+            let fam = &mut g.fams[fam_of(r) as usize];
+            let s = slot_of(r);
+            let Some(w) = fam.sources.0.get_mut(s as usize) else { continue };
+            if *w != NONE && *w & OVER != 0 { fam.sources_over[(*w & !OVER) as usize].retain(|&y| y != x); }
+            else if *w == x { *w = NONE; }
+            if fam.marks.get(CHECK, s) && !fam.marks.get(DIRTY, s) { fam.marks.dirty(s); }
+            if matches!(fam.kind, Kind::Sum | Kind::MapFold) { fam.marks.set(GENERAL, s); }
+        }
+        let fam = &mut g.fams[fam_of(x) as usize];
+        let w = &mut fam.readers[slot_of(x) as usize];
+        if *w != NONE && *w & OVER != 0 {
+            let i = (*w & !OVER) as usize;
+            fam.readers_over[i].clear();
+            fam.readers_free.push(i as u32);
+        }
+        *w = NONE;
+    }
+
+    /// Family `f`'s slots read nothing any more.
+    fn cut_family(g: &mut Graph<M, B>, f: u32) {
+        for s in 0..g.fams[f as usize].sources.len() as u32 { Self::cut(&mut g.fams, id(f, s)); }
     }
 
     /// Cuts family `f` (a `family`, a `keyed`, a sum) from the graph; it is
-    /// emptied at the next `bury`.
-    fn retire_family(&mut self, f: u32) {
+    /// emptied at the next `bury`. Until then its slots stand: a rule or an
+    /// apply on the stack may hold its values, and what outlives it may
+    /// still look. The families that end with it join `ending`.
+    fn retire_family(&mut self, f: u32, ending: &mut Vec<u32>) {
         let g = self.g.get_mut();
+        debug_assert_eq!(g.fams[f as usize].ended, Ended::No);
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
         g.code_sites.remove_family(f);
         #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
         g.automatic.remove_family(f);
         #[cfg(feature = "diagnostics")]
         g.diagnostics.forget(id(f, 0));
-        let slots = g.fams[f as usize].readers.len() as u32;
-        if g.fams[f as usize].kind != Kind::Keyed {
-            for s in 0..slots {
-                let x = id(f, s);
-                let mut k = 0;
-                while let Some(&src) = Self::sources_in(&g.fams, x).get(k) {
-                    Self::unsubscribe(&mut g.fams, src, x);
-                    k += 1;
+        Self::cut_family(g, f);
+        // Off the lists of the families it is over.
+        for u in core::mem::take(&mut g.fams[f as usize].uses) {
+            let under = &mut g.fams[u as usize];
+            under.notify.retain(|&x| fam_of(x) != f);
+            under.fan_to.retain(|&t| t != f);
+            under.users -= 1;
+            if under.users == 0 && under.ended == Ended::Emptied { g.sc.unused.push(u); }
+        }
+        if g.fams[f as usize].transient { g.whiches.retain(|&w| w != f); }
+        g.missed.retain(|&(sink, x)| fam_of(sink) != f && fam_of(x) != f);
+        let kind = g.fams[f as usize].kind;
+        let marks = &g.fams[f as usize].marks;
+        let (present, dead) = (marks.plane(PRESENT), marks.plane(DEAD));
+        match kind {
+            Kind::Keyed => {
+                for own in [self.end_entries(f), self.end_log(f)].into_iter().flatten() {
+                    ending.push(own);
+                    self.retire_family(own, ending);
+                }
+                self.empty_collection(f, &present);
+            }
+            // None runs again. (The family stays queued until it drains.)
+            Kind::Effect => {
+                g.tasks.forget_family(f);
+                for b in &mut g.fams[f as usize].marks.blocks {
+                    let pending = b[PENDING];
+                    *b = Block::default();
+                    b[PENDING] = pending;
+                    b[DEAD] = !0;
                 }
             }
+            _ => {}
         }
-        // Sinks folding a collection: off its list.
-        for fam in g.fams.0.iter_mut() { fam.notify.retain(|&x| fam_of(x) != f); }
-        g.whiches.retain(|&w| w != f);
-        // Its proxy reads no member now (their slots go).
-        let p = g.fams[f as usize].proxy;
-        if p != crate::NO_PROXY {
-            let p = id(g.whole, p);
-            let pf = &mut g.fams[fam_of(p) as usize];
-            let w = &mut pf.sources[slot_of(p) as usize];
-            if *w != NONE && *w & OVER != 0 {
-                let i = (*w & !OVER) as usize;
-                pf.sources_over[i].clear();
-                pf.sources_free.push(i as u32);
-            }
-            *w = NONE;
+        // Its proxy's readers run again.
+        self.family_changed(f);
+        let g = self.g.get_mut();
+        g.fams[f as usize].ended = Ended::Retired;
+        if B::SCOPED { g.fams[f as usize].kind = Kind::Retired; }
+        g.sc.graveyard_fams.push(Buried { f, kind, present, dead });
+    }
+
+    /// Every entry of collection `f` goes, as if removed, but for its
+    /// value, which `bury` drops: what outlives the collection is told.
+    fn empty_collection(&mut self, f: u32, present: &Plane) {
+        for (w, &word) in present.words.iter().enumerate() {
+            visit_bits(w as u32, word, |s| {
+                // SAFETY: the column lives with the graph.
+                let old = unsafe { (*self.gr().fams[f as usize].ops).entry(s) };
+                self.note_whole(f, s, Some(old));
+                self.g().fams[f as usize].marks.clear(PRESENT, s);
+                self.changed(id(f, s));
+            });
         }
-        let fam = &mut g.fams[f as usize];
-        let present = fam.marks.plane(PRESENT);
+        if present.words.iter().any(|&w| w != 0) { self.members_changed(f); }
+    }
+
+    /// Forgets family `f`'s slots, its column's emptied: nothing names them
+    /// after.
+    fn strip(&self, f: u32) {
+        for s in 0..self.gr().fams[f as usize].readers.len() as u32 { self.leave_readers(id(f, s)); }
+        Self::cut_family(self.g(), f);
+        let fam = &mut self.g().fams[f as usize];
+        let whole = [core::mem::replace(&mut fam.proxy, NO_PROXY), core::mem::replace(&mut fam.members, NO_PROXY)];
+        for p in whole.into_iter().filter(|&p| p != NO_PROXY) {
+            let p = id(self.gr().whole, p);
+            self.leave_readers(p);
+            let g = self.g();
+            Self::cut(&mut g.fams, p);
+            g.fams[f as usize].notify.retain(|&x| x != p);
+            let fam = &mut g.fams[fam_of(p) as usize];
+            let (b, bit) = fam.marks.block(slot_of(p));
+            for plane in b.iter_mut() { *plane &= !bit; }
+            fam.free.push(slot_of(p));
+        }
+        let fam = &mut self.g().fams[f as usize];
         fam.marks.blocks.clear();
         fam.marks.pending_blocks.clear();
+        fam.made.0.clear();
+        fam.free.clear();
         fam.readers.0.clear();
         fam.readers_over.clear();
         fam.readers_free.clear();
         fam.sources.0.clear();
         fam.sources_over.clear();
         fam.sources_free.clear();
-        g.sc.graveyard_fams.push((f, present));
-        // Emptied: its proxy's readers run again.
-        self.family_changed(f);
-        if B::SCOPED { self.g.get_mut().fams[f as usize].kind = Kind::Retired; }
+    }
+
+    /// Family `f`, emptied, leaves its place to the next of its type, once
+    /// no family is over it (one that outlives it still names it). A
+    /// projection's two leave theirs together.
+    fn leave_place(&mut self, f: u32) {
+        let g = self.g.get_mut();
+        let fam = &g.fams[f as usize];
+        let (first, last) = if fam.produced { (f, f + 1) } else if fam.produces { (f - 1, f) } else { (f, f) };
+        if (first..=last).any(|f| { let fam = &g.fams[f as usize]; fam.ended != Ended::Emptied || fam.users != 0 }) { return; }
+        for f in first..=last { g.fams[f as usize].ended = Ended::Free; }
+        g.sc.places.entry(g.fams[last as usize].column).or_default().push(first);
+    }
+
+    /// The place of a family (a projection's two) that ended, whose column
+    /// (the producer's) was of type `column`.
+    pub(crate) fn free_place(&self, column: TypeId) -> Option<u32> {
+        let g = self.g();
+        let places = g.sc.places.get_mut(&column)?;
+        while let Some(f) = places.pop() {
+            let last = f + g.fams[f as usize].produced as u32;
+            if (f..=last).all(|f| g.fams[f as usize].users == 0) { return Some(f); }
+            // A sink made since over a stale handle: looked at again when
+            // it ends.
+            for f in f..=last { g.fams[f as usize].ended = Ended::Emptied; }
+        }
+        None
+    }
+
+    /// Puts `new` at the place of family `f`, which ended.
+    pub(crate) fn replace_fam(&self, f: u32, mut new: Fam<M, B>) {
+        debug_assert_eq!(self.gr().fams[f as usize].ended, Ended::Free);
+        // Used since through a stale handle: cut again. (Nothing runs or
+        // holds a value of a family that ended and was emptied.)
+        let kind = self.gr().fams[f as usize].kind;
+        let marks = &self.gr().fams[f as usize].marks;
+        let (present, dead) = (marks.plane(PRESENT), marks.plane(DEAD));
+        if kind != Kind::Retired { self.strip(f); }
+        let fam = &mut self.g().fams[f as usize];
+        // Still queued: it is on the graph's list.
+        new.queued = fam.queued;
+        let old = core::mem::replace(fam, new);
+        // SAFETY: the graph owned the column.
+        unsafe { (*old.ops).release(&present, &dead); drop(Box::from_raw(old.ops)); }
     }
 
     /// Drops what disposed cells and families held, once no flush runs (no
@@ -680,22 +807,56 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // A site family's slots are its row table's to place.
             if reusable && !fam.placed { fam.free.push(slot_of(x)); }
         }
-        let fams = core::mem::take(&mut g.sc.graveyard_fams);
-        for (f, present) in &fams {
-            let fam = &mut g.fams[*f as usize];
-            // SAFETY: as above; the family is cut from the graph.
-            unsafe { (*fam.ops).clear(present) };
-            // A sum's one slot, a family's members, a collection's entries:
-            // made again as the emptied family is used.
-            if matches!(fam.kind, Kind::Sum | Kind::MapFold | Kind::Project) { fam.slot(); fam.marks.set(DIRTY, 0); }
-        }
         g.sc.graveyard = cells;
         g.sc.graveyard.clear();
+        // A value's destructor cannot reach the graph: nothing more ends.
+        let mut fams = core::mem::take(&mut g.sc.graveyard_fams);
+        for Buried { f, kind, mut present, dead } in fams.drain(..) {
+            let fam = &mut self.g.get_mut().fams[f as usize];
+            let now = fam.marks.plane(PRESENT);
+            let ops = fam.ops;
+            if kind == Kind::Keyed && fam.users != 0 {
+                // Its slots stay, for the maps and sinks that outlive it:
+                // their entries go as removed ones do.
+                for (w, &word) in present.words.iter().enumerate() {
+                    visit_bits(w as u32, word & !now.words[w], |s| {
+                        // SAFETY: taken out by `empty_collection`.
+                        unsafe { (*ops).free(s, true) }
+                        self.g().fams[f as usize].marks.clear(PINNED, s);
+                        self.entry_gone(f, s);
+                    });
+                }
+            } else {
+                // What it holds: a collection's entries, those that went as
+                // it ended too; an effect's values, unmarked then; else
+                // what it holds now.
+                match kind {
+                    Kind::Keyed => for (w, now) in present.words.iter_mut().zip(&now.words) { *w |= now; },
+                    Kind::Effect => {}
+                    _ => present = now,
+                }
+                self.strip(f);
+                // SAFETY: the family is cut from the graph, and no closure
+                // of its scope is on the stack.
+                unsafe { (*ops).clear(&present, &dead); }
+                // A sum's one slot, a producer's (a family's members and a
+                // collection's entries are made as they are used).
+                let fam = &mut self.g.get_mut().fams[f as usize];
+                if matches!(kind, Kind::Sum | Kind::MapFold | Kind::Project) { fam.slot(); fam.marks.set(DIRTY, 0); }
+            }
+            self.g.get_mut().fams[f as usize].ended = Ended::Emptied;
+            // A fresh context's goes once its scope's frames have.
+            if !B::SCOPED { self.leave_place(f); }
+        }
+        let g = self.g.get_mut();
+        if g.sc.graveyard_fams.is_empty() { g.sc.graveyard_fams = fams; }
+        while let Some(f) = self.g.get_mut().sc.unused.pop() { self.leave_place(f); }
 
         // All consumers in the graph are gone. A child can still be
         // executing after self-disposal, pinning its ancestors as well.
         // Queue each parent only when its last child and frame have gone.
-        while let Some(i) = g.sc.graveyard_scopes.pop() {
+        while let Some(i) = self.g.get_mut().sc.graveyard_scopes.pop() {
+            let g = self.g.get_mut();
             let rec = &mut g.sc.recs[i as usize];
             debug_assert!(rec.retired && rec.pins == 0);
             for x in rec.cells.drain(..) {
@@ -705,18 +866,28 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // Fresh family handles cannot outlive this scope. Clearing
             // values alone leaves the family's rule (and its captures)
             // alive. Drop it before the allocation those captures use.
-            // Keep the index occupied, so no queued id can ever name a
-            // different family. Persistent handles retain their empty family.
-            for f in rec.fams.drain(..) {
+            // Its place goes to a later family of the same type.
+            // Persistent handles retain their empty family until then.
+            let fams = core::mem::take(&mut rec.fams);
+            for &f in &fams {
                 struct Retired;
                 impl<M: Mode, B: Brand> Ops<M, B> for Retired {
                     fn vals(&self) -> *const () { core::ptr::null() }
                 }
-                let old = core::mem::replace(&mut g.fams[f as usize], Fam::new(Kind::Retired, Box::new(Retired)));
+                let mut left = Fam::new(Kind::Retired, Box::new(Retired));
+                let old = &mut g.fams[f as usize];
+                (left.column, left.produced, left.produces) = (old.column, old.produced, old.produces);
+                (left.users, left.ended, left.queued) = (old.users, old.ended, old.queued);
+                let old = core::mem::replace(old, left);
                 // SAFETY: the unique family has been cleared and no frame
                 // can still be using it. The graph now owns the empty column.
                 unsafe { drop(Box::from_raw(old.ops)); }
             }
+            for &f in &fams { self.leave_place(f); }
+            let g = self.g.get_mut();
+            let rec = &mut g.sc.recs[i as usize];
+            rec.fams = fams;
+            rec.fams.clear();
             free_allocations(&mut rec.allocations);
             g.sc.free.push(i);
             if rec.parent != ROOT {

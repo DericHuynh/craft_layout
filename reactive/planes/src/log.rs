@@ -17,6 +17,8 @@ use core::cell::Cell;
 const GONE: usize = 1024;
 
 /// The log: a change count, the changes, and each entry's latest.
+/// (`repr(C)`: the count is read whatever the keys, `Cx::end_log`.)
+#[repr(C)]
 struct LogCol<K> {
     count: Cell<u64>,
     /// The changes as (count, entry), in count order; one stands where it
@@ -35,6 +37,12 @@ struct LogCol<K> {
 
 impl<M: Mode, B: Brand, K: Clone> Ops<M, B> for LogCol<K> {
     fn vals(&self) -> *const () { core::ptr::null() }
+    fn clear(&mut self, _: &Plane, _: &Plane) {
+        self.changes.get_mut().clear();
+        self.at.get_mut().clear();
+        self.gone.get_mut().clear();
+        self.live.set(0);
+    }
     fn note(&self, s: u32, _: Option<*const ()>) {
         let n = self.count.get() + 1;
         self.count.set(n);
@@ -62,26 +70,39 @@ impl<M: Mode, B: Brand, K: Clone> Ops<M, B> for LogCol<K> {
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
-    /// Collection family `f`'s log, made if need be (its count starts at 1).
+    /// Collection family `f`'s log, made if need be. Its count starts past
+    /// those of the logs that ended, none of whose changes it knows.
     fn log_of<K: Clone>(&self, f: u32) -> &LogCol<K> {
         let l = match self.gr().logs.get(&f) {
             Some(&l) => l,
             None => {
                 #[cfg(feature = "std")]
                 if self.gr().running == PAR { par::conflict() }
+                let first = self.gr().logs_ended + 1;
+                let col = LogCol::<K> { count: Cell::new(first), changes: UnsafeCell::new(Vec::new()), at: UnsafeCell::new(Vec::new()), live: Cell::new(0), gone: UnsafeCell::new(BTreeMap::new()), from: Cell::new(first) };
+                let l = self.place_fam(Kind::Sum, Box::new(col));
                 let g = self.g();
-                let col = LogCol::<K> { count: Cell::new(1), changes: UnsafeCell::new(Vec::new()), at: UnsafeCell::new(Vec::new()), live: Cell::new(0), gone: UnsafeCell::new(BTreeMap::new()), from: Cell::new(0) };
-                g.fams.push(Fam::new(Kind::Sum, erase(Box::new(col))));
-                let l = g.fams.len() as u32 - 1;
                 g.fams[l as usize].slot();
                 g.fams[f as usize].notify.push(id(l, 0));
                 g.logs.insert(f, l);
+                self.fam_over(l, &[f]);
                 l
             }
         };
         // SAFETY: a log family's column is a `LogCol` of its collection's
         // keys' type.
         unsafe { &*(self.gr().fams[l as usize].ops as *const dyn Ops<M, B> as *const LogCol<K>) }
+    }
+
+    /// Collection family `f` ends: its log's family, if it has one, to end
+    /// with it.
+    pub(crate) fn end_log(&mut self, f: u32) -> Option<u32> {
+        let g = self.g.get_mut();
+        let l = g.logs.remove(&f)?;
+        // SAFETY: a `LogCol` of some key type: `count` is its first field.
+        let count = unsafe { (*(g.fams[l as usize].ops as *const dyn Ops<M, B> as *const Cell<u64>)).get() };
+        g.logs_ended = g.logs_ended.max(count);
+        Some(l)
     }
 
     /// The keys of collection `c` changed since `since`, and the change

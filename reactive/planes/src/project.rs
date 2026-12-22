@@ -137,7 +137,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
         // Never a change: its readers read the entries.
         false
     }
-    fn clear(&mut self, _: &Plane) { self.0.rule = None; }
+    fn clear(&mut self, _: &Plane, _: &Plane) { self.0.rule = None; }
 }
 
 /// `collect` in key order: the chain's items, entry by entry (the noted
@@ -219,7 +219,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         }
         false
     }
-    fn clear(&mut self, _: &Plane) {
+    fn clear(&mut self, _: &Plane, _: &Plane) {
         self.dead = true;
         self.deltas.get_mut().clear();
         *self.noted.get_mut() = Plane::default();
@@ -262,29 +262,41 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     fn project_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, index: Sorted<K>, rule: F) -> Projection<K, V, B> {
-        let o = self.new_output::<K, V>(index);
-        let col = Box::new((ProjectCol { out: o, rule: Some(rule), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>));
-        col.0.unit.push(MaybeUninit::uninit());
-        self.new_producer(o, col)
+        self.new_projection::<K, V, (ProjectCol<F>, PhantomData<fn() -> (K, V)>)>(index, Kind::Project, |out| {
+            let col = (ProjectCol { out, rule: Some(rule), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>);
+            col.0.unit.push(MaybeUninit::uninit());
+            col
+        })
     }
 
-    /// A projection's collection: a family of its own.
-    fn new_output<K: Ord + Clone, V>(&mut self, index: Sorted<K>) -> u32 {
+    /// A projection: its collection, a family of its own, and the family
+    /// after it, its producer (slot 0, dirty), whose column `make` makes
+    /// given the collection's. The two go to a pair's place, if one with a
+    /// producer of the same type ended.
+    fn new_projection<K: Ord + Clone, V, C: Ops<M, B>>(&mut self, index: Sorted<K>, kind: Kind, make: impl FnOnce(u32) -> C) -> Projection<K, V, B> {
         self.before_write();
-        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData::new(index))));
-        let f = self.new_fam(Kind::Keyed, col);
-        self.g.get_mut().fams[f as usize].produced = true;
-        f
-    }
-
-    /// Its producer, the family after it (slot 0), dirty.
-    fn new_producer<'a, K, V>(&mut self, o: u32, col: Box<dyn Ops<M, B> + 'a>) -> Projection<K, V, B> {
-        let p = self.new_fam(Kind::Project, col);
-        debug_assert_eq!(p, o + 1, "a projection's producer follows its collection");
-        let g = self.g.get_mut();
-        g.fams[p as usize].slot();
-        g.fams[p as usize].marks.set(DIRTY, 0);
-        Projection::at(id(o, WHOLE), g.root)
+        self.assert_building_live();
+        let place = self.free_place(type_key::<C>());
+        let o = place.unwrap_or(self.gr().fams.len() as u32);
+        let mut out = Fam::new(Kind::Keyed, erase(Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData::new(index))))));
+        out.produced = true;
+        let mut made = Fam::new(kind, erase(Box::new(make(o))));
+        made.produces = true;
+        made.slot();
+        made.marks.set(DIRTY, 0);
+        if place.is_some() {
+            self.replace_fam(o, out);
+            self.replace_fam(o + 1, made);
+        } else {
+            let fams = &mut self.g.get_mut().fams;
+            fams.push(out);
+            fams.push(made);
+        }
+        #[cfg(feature = "diagnostics")]
+        if kind == Kind::Sum { self.g.get_mut().diagnostics.created(id(o + 1, 0), None); }
+        self.own_fam(o);
+        self.own_fam(o + 1);
+        Projection::at(id(o, WHOLE), self.g.get_mut().root)
     }
 
     /// Writes `key`'s entry of output collection `f` to `v` (`None`:
@@ -342,15 +354,16 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// that key's item changes. Composes: a projection's own chains.
     pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
         let src = fam_of(self.c.id);
-        let o = cx.new_output::<K, S::Out>(Sorted::new());
-        let col = Box::new(CollectCol::<K, V, S> { src, from: self.from, out: o, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), dead: false, unit: Chunks::new(), _kv: PhantomData });
-        col.unit.push(MaybeUninit::uninit());
-        let p = cx.new_producer(o, col);
         // A sink of its source: noted on its writes; a sum for the marks
         // (a cell its stages read folds everything again).
-        let g = cx.g.get_mut();
-        g.fams[o as usize + 1].kind = Kind::Sum;
-        g.fams[src as usize].notify.push(producer(o));
+        let p = cx.new_projection::<K, S::Out, CollectCol<K, V, S>>(Sorted::new(), Kind::Sum, |out| {
+            let col = CollectCol { src, from: self.from, out, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), dead: false, unit: Chunks::new(), _kv: PhantomData };
+            col.unit.push(MaybeUninit::uninit());
+            col
+        });
+        let made = producer(fam_of(p.id));
+        cx.g.get_mut().fams[src as usize].notify.push(made);
+        cx.fam_over(fam_of(made), &[src]);
         p
     }
 }

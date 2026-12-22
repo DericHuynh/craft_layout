@@ -247,6 +247,12 @@ impl Tasks {
         self.waiting_rules.retain(|&y| y != x);
         self.probes.retain(|p| p.0 != x && p.1 != x);
     }
+    /// Effect family `f` ends: none of its slots waits.
+    pub(crate) fn forget_family(&mut self, f: u32) {
+        self.waiting_effects.retain(|&y| fam_of(y) != f);
+        self.drivers.retain(|&y| fam_of(y) != f);
+        self.probes.retain(|p| fam_of(p.0) != f && fam_of(p.1) != f);
+    }
     pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 

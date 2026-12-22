@@ -715,8 +715,13 @@ trait Ops<M: Mode, B: Brand> {
     /// `present`. Its slot is then reused.
     fn free(&self, _s: u32, _present: bool) {}
     /// Empties the family (disposed whole, its handle may outlive it):
-    /// drops every value and key; it works on, empty.
-    fn clear(&mut self, present: &Plane) { self.release(present, &Plane::default()) }
+    /// drops every value and key, and forgets its slots; it works on,
+    /// empty. `dead`: slots freed already, as `release`'s.
+    fn clear(&mut self, present: &Plane, dead: &Plane) { self.release(present, dead) }
+    /// A collection: where entry `s`'s value is.
+    fn entry(&self, _s: u32) -> *const () { unreachable!() }
+    /// The column's type (lifetimes erased).
+    fn column(&self) -> TypeId { type_key::<Self>() }
     /// Where its values are, for the reads by type (`Fam::vals`).
     fn vals(&self) -> *const ();
     /// Slot `s`'s key, where it can be shown (a cycle's panic).
@@ -757,6 +762,18 @@ fn keep<T: PartialEq>(slot: &mut MaybeUninit<T>, v: T, had: bool) -> bool {
         *old = v;
     } else { slot.write(v); }
     true
+}
+
+/// Where a family is in its end (`scope.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ended {
+    No,
+    /// Its scope ended; its column is still to be emptied (`bury`).
+    Retired,
+    /// Emptied. Its place waits for the families over it to end too.
+    Emptied,
+    /// Its place is another's to take (`Scopes::places`).
+    Free,
 }
 
 struct Fam<M: Mode, B: Brand> {
@@ -813,6 +830,18 @@ struct Fam<M: Mode, B: Brand> {
     /// its proxy reads that producer (checked through it, the producer's
     /// writes raise it before a reader walks past).
     produced: bool,
+    /// A projection's producer: the family before it is its collection.
+    produces: bool,
+    /// The families it is over (a sum's collection, a map's source, a
+    /// site's table), which it is on the lists of (`notify`, `fan_to`);
+    /// and how many are over it.
+    uses: Vec<u32>,
+    users: u32,
+    /// Its owner ended (`scope.rs`).
+    ended: Ended,
+    /// Its column's type: a family that ended leaves its place to one of
+    /// the same.
+    column: TypeId,
 
     /// An effect family's slots' creation numbers: the flush delivers in
     /// creation order across families.
@@ -833,7 +862,9 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
-            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, made: Col::new(), ops, vals,
+            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, produces: false, uses: Vec::new(), users: 0, ended: Ended::No,
+            // SAFETY: just made.
+            column: unsafe { (*ops).column() }, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -913,8 +944,11 @@ struct Graph<M: Mode, B: Brand> {
     round_hook: Option<fn(&mut Cx<M, B>)>,
     /// The round of the flush running, from 0 ([`Cx::round_number`]).
     round_now: u32,
-    /// Collections' change logs (`changed_since`), by collection family.
+    /// Collections' change logs (`changed_since`), by collection family;
+    /// and the highest count of any whose collection ended (a later log
+    /// counts on from it, so a count is of one log).
     logs: BTreeMap<u32, u32>,
+    logs_ended: u64,
     /// `which` families: each one's choice is looked at before a read from
     /// outside rules and before each flush round (`settle_whiches`).
     whiches: Vec<u32>,
@@ -1314,8 +1348,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frames: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
-        let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frames: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+        let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
     }
@@ -1593,13 +1627,28 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cfg_attr(feature = "diagnostics", track_caller)]
     fn new_fam<'a>(&mut self, kind: Kind, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
         self.assert_building_live();
-        let g = self.g.get_mut();
-        g.fams.push(Fam::new(kind, erase(ops)));
-        let f = g.fams.len() as u32 - 1;
+        let f = self.place_fam(kind, ops);
         #[cfg(feature = "diagnostics")]
-        if matches!(kind, Kind::Sum | Kind::MapFold) { g.diagnostics.created(id(f, 0), None); }
+        if matches!(kind, Kind::Sum | Kind::MapFold) { self.g.get_mut().diagnostics.created(id(f, 0), None); }
         self.own_fam(f);
         f
+    }
+
+    /// A new family of its own, nobody's yet: at the place of one with a
+    /// column of the same type that ended, or after the last.
+    fn place_fam<'a>(&self, kind: Kind, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
+        let new = Fam::new(kind, erase(ops));
+        match self.free_place(new.column) {
+            Some(f) => { self.replace_fam(f, new); f }
+            None => { let g = self.g(); g.fams.push(new); g.fams.len() as u32 - 1 }
+        }
+    }
+
+    /// Family `f` is over the families `of`: on their lists.
+    fn fam_over(&self, f: u32, of: &[u32]) {
+        let g = self.g();
+        for &u in of { g.fams[u as usize].users += 1; }
+        g.fams[f as usize].uses.extend_from_slice(of);
     }
 
     // ------------------------------------------------------------ edges
@@ -1663,7 +1712,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     fn subscribe_edge(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
         let fam = &mut fams[fam_of(target) as usize];
-        // A retired family's readers went with it.
+        // An ended family's readers went with it.
         let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
         match *w {
             NONE => *w = reader,
@@ -1684,7 +1733,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     fn unsubscribe(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
         let fam = &mut fams[fam_of(target) as usize];
-        // A retired family's readers went with it.
+        // An ended family's readers went with it.
         let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
         match *w {
             NONE => {}
@@ -2668,8 +2717,9 @@ const NO_PROXY: u32 = u32::MAX;
 /// The proxies: a family read as a whole, each a cell. A proxy runs only
 /// when raised to dirty: a member's value changed, a member was made, an
 /// entry inserted, written or removed. So a run is a change; it brings the
-/// other members up to date, so their changes are in it.
-struct WholeCol { slots: core::cell::Cell<u32> }
+/// other members up to date, so their changes are in it. A slot whose
+/// family's place is freed goes to the next proxy.
+struct WholeCol;
 
 impl<M: Mode, B: Brand> Ops<M, B> for WholeCol {
     fn vals(&self) -> *const () { core::ptr::null() }
@@ -2912,12 +2962,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if self.gr().running == PAR { par::conflict() }
         let g = self.g();
         let w = g.whole;
-        // SAFETY: the `Whole` family's column is a `WholeCol`.
-        let col = unsafe { &*(g.fams[w as usize].ops as *const dyn Ops<M, B> as *const WholeCol) };
-        let s = col.slots.get();
-        col.slots.set(s + 1);
-        g.fams[w as usize].slot();
-        g.fams[w as usize].marks.set(DIRTY, s);
+        let s = Self::whole_slot(g);
         let p = id(w, s);
         g.fams[f as usize].members = s;
         if g.fams[f as usize].produced {
@@ -2939,6 +2984,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.propagate();
     }
 
+    /// A slot of the `Whole` family, dirty: one whose family ended, or new.
+    fn whole_slot(g: &mut Graph<M, B>) -> u32 {
+        let fam = &mut g.fams[g.whole as usize];
+        let s = match fam.free.pop() {
+            Some(s) => s,
+            None => { fam.slot(); fam.readers.len() as u32 - 1 }
+        };
+        fam.marks.set(DIRTY, s);
+        s
+    }
+
     /// Family `f`'s proxy, or `NONE`.
     #[inline]
     pub(crate) fn proxy_of(&self, f: u32) -> Id {
@@ -2956,12 +3012,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if self.gr().running == PAR { par::conflict() }
         let g = self.g();
         let w = g.whole;
-        // SAFETY: the `Whole` family's column is a `WholeCol`.
-        let col = unsafe { &*(g.fams[w as usize].ops as *const dyn Ops<M, B> as *const WholeCol) };
-        let s = col.slots.get();
-        col.slots.set(s + 1);
-        g.fams[w as usize].slot();
-        g.fams[w as usize].marks.set(DIRTY, s);
+        let s = Self::whole_slot(g);
         let p = id(w, s);
         let fam = &mut g.fams[f as usize];
         fam.proxy = s;
@@ -3413,12 +3464,10 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
         if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
         self.task.drop_slot(s);
     }
-    fn clear(&mut self, present: &Plane) {
-        <Self as Ops<M, B>>::release(self, present, &Plane::default());
-        if S::KEYED {
-            self.space.empty();
-            self.vals.empty();
-        }
+    fn clear(&mut self, present: &Plane, dead: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, dead);
+        if S::KEYED { self.space.empty(); }
+        self.vals.empty();
     }
 }
 
@@ -4080,8 +4129,16 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
     fn release(&mut self, present: &Plane, _: &Plane) {
         for (s, v) in self.0.get_mut().vals.iter_mut().enumerate() { if present.contains(s as u32) { unsafe { v.assume_init_drop() } } }
     }
-    fn clear(&mut self, present: &Plane) {
-        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+    fn entry(&self, s: u32) -> *const () {
+        // SAFETY: on the graph's thread, no rule running over the entry.
+        unsafe { (&(*self.0.get()).vals)[s as usize].as_ptr() as *const () }
+    }
+    fn free(&self, s: u32, present: bool) {
+        // SAFETY: a value taken out of the graph (`bury`), read by nothing.
+        if present { unsafe { (&mut (*self.0.get()).vals)[s as usize].assume_init_drop() } }
+    }
+    fn clear(&mut self, present: &Plane, dead: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, dead);
         let d = self.0.get_mut();
         d.vals.clear();
         d.keys.clear();
@@ -4556,6 +4613,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: just made, a `DerivedCol<Over<K, V, P>, W, T>`.
         unsafe { (*(g.fams[m as usize].ops as *mut DerivedCol<Over<K, V, P>, W, T>)).space.fam = m };
         g.fams[src as usize].notify.push(id(m, WHOLE));
+        self.fam_over(m, &[src]);
         id(m, WHOLE)
     }
 
@@ -4664,6 +4722,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W
         let from = fam_of(self.of(cx));
         let src = cx.map_src(from);
         let m = cx.map_over::<K, (), W, _, false>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        cx.fam_over(fam_of(m), &[from]);
         Map::at(m, cx.g.get_mut().root)
     }
 }
@@ -4676,6 +4735,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W
         let from = fam_of(self.of(cx));
         let src = cx.map_src(from);
         let m = cx.map_over::<K, (), W, _, true>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        cx.fam_over(fam_of(m), &[from]);
         ProjectedMap::at(m, cx.g.get_mut().root)
     }
 }

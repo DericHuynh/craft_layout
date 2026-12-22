@@ -124,7 +124,9 @@ impl<M: Mode, B: Brand> Ops<M, B> for AspectCol {
 /// A collection's hook for its entries' models: a map's place on its
 /// `notify` list (slot `s` raised when entry `s` is written whole), read
 /// by the slots of entry `s`'s model. Runs as a change.
-struct HookCol;
+/// It keeps where those slots are: the models' aspect family, and how many
+/// each has.
+struct HookCol { af: u32, nodes: u32 }
 impl<M: Mode, B: Brand> Ops<M, B> for HookCol {
     fn vals(&self) -> *const () { core::ptr::null() }
     fn run(&self, _: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool { true }
@@ -193,7 +195,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::conflict() }
         let g = self.g();
-        g.fams.push(Fam::new(Kind::Aspect, erase(Box::new(AspectCol { ups: UnsafeCell::new(Vec::new()), free: UnsafeCell::new(Vec::new()), entries: UnsafeCell::new(BTreeMap::new()), hooks: UnsafeCell::new(BTreeMap::new()) }))));
+        let mut fam = Fam::new(Kind::Aspect, erase(Box::new(AspectCol { ups: UnsafeCell::new(Vec::new()), free: UnsafeCell::new(Vec::new()), entries: UnsafeCell::new(BTreeMap::new()), hooks: UnsafeCell::new(BTreeMap::new()) })));
+        // Its slots are reused by the block (`AspectCol::free`).
+        fam.placed = true;
+        g.fams.push(fam);
         let f = g.fams.len() as u32 - 1;
         g.by_type.insert(key, f);
         f
@@ -236,7 +241,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 unsafe { (*col.entries.get()).insert((f, s), b) };
                 // The collection's writes to entry `s` reach its fields:
                 // through the hook's slot `s`, which they read.
-                let hf = self.entry_hook_fam(col, f);
+                let hf = self.entry_hook_fam(col, f, af, V::NODES);
                 let hfam = &mut self.g().fams[hf as usize];
                 while hfam.readers.len() <= s as usize { let n = hfam.slot(); let _ = n; }
                 for a in b..b + V::NODES {
@@ -261,16 +266,34 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Collection `f`'s hook for its entries' models (made if need be).
-    fn entry_hook_fam(&self, col: &AspectCol, f: u32) -> u32 {
+    fn entry_hook_fam(&self, col: &AspectCol, f: u32, af: u32, nodes: u32) -> u32 {
         // SAFETY: only the graph's thread touches the column.
         let hooks = unsafe { &mut *col.hooks.get() };
         if let Some(&hf) = hooks.get(&f) { return hf; }
-        let g = self.g();
-        g.fams.push(Fam::new(Kind::Aspect, erase(Box::new(HookCol))));
-        let hf = g.fams.len() as u32 - 1;
+        let hf = self.place_fam(Kind::Aspect, Box::new(HookCol { af, nodes }));
         hooks.insert(f, hf);
-        g.fams[f as usize].notify.push(id(hf, WHOLE));
+        self.g().fams[f as usize].notify.push(id(hf, WHOLE));
+        self.fam_over(hf, &[f]);
         hf
+    }
+
+    /// Collection family `f` ends: its entries' models end, their blocks
+    /// reused. Their hook's family, if they had one, to end with it.
+    pub(crate) fn end_entries(&mut self, f: u32) -> Option<u32> {
+        let g = self.g.get_mut();
+        let hf = g.fams[f as usize].notify.iter().map(|&x| fam_of(x)).find(|&h| g.fams[h as usize].kind == Kind::Aspect)?;
+        // SAFETY: a hook on a `notify` list has a `HookCol`, its `af` an
+        // `AspectCol`.
+        let &HookCol { af, nodes } = unsafe { &*(g.fams[hf as usize].ops as *const dyn Ops<M, B> as *const HookCol) };
+        let bases: Vec<u32> = unsafe {
+            let col = &*(g.fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol);
+            (*col.hooks.get()).remove(&f);
+            let entries = &mut *col.entries.get();
+            let slots: Vec<_> = entries.range((f, 0)..=(f, u32::MAX)).map(|(&at, _)| at).collect();
+            slots.iter().filter_map(|at| entries.remove(at)).collect()
+        };
+        for base in bases { self.end_model(af, base, nodes); }
+        Some(hf)
     }
 
     /// A model's scope ended: its slots are cut and their block reused.
@@ -288,8 +311,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if self.gr().fams[vf as usize].kind == Kind::Keyed {
             // An entry: as a write to it (sums take its value before), its
             // other fields left alone (the hook passes).
-            let d = self.keyed_ref::<(), u8>(vf);
-            let old = d.vals[slot_of(value) as usize].as_ptr() as *const ();
+            // A field of an entry that went with its collection: nothing.
+            if slot_of(value) as usize >= self.gr().fams[vf as usize].readers.len() { return; }
+            // SAFETY: the column lives with the graph.
+            let old = unsafe { (*self.gr().fams[vf as usize].ops).entry(slot_of(value)) };
             // The hook is taken off the collection's list meanwhile.
             let hook = if af == NO_AF { None } else {
                 // SAFETY: an `AspectCol`.
@@ -325,7 +350,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // A collection's entry (its key's type left out: the layout is
             // the same).
             Kind::Keyed => {
-                if !fam.marks.get(PRESENT, slot_of(v)) { panic!("an entry's model read with its key absent") }
+                if slot_of(v) as usize >= fam.readers.len() || !fam.marks.get(PRESENT, slot_of(v)) { panic!("an entry's model read with its key absent") }
                 self.keyed_col::<(), R>(fam_of(v)).vals[slot_of(v) as usize].as_mut_ptr()
             }
             // A writable cell's value (brought up to date by `fields`).

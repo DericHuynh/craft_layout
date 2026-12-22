@@ -128,8 +128,8 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
         if present.contains(0) { unsafe { (*self.out.at(0)).assume_init_drop() } }
     }
 
-    fn clear(&mut self, present: &Plane) {
-        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+    fn clear(&mut self, present: &Plane, dead: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, dead);
         self.last.get_mut().clear();
         *self.pending.get_mut() = Pending::default();
         self.agg.reset(self.acc.get_mut());
@@ -167,7 +167,9 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
         unsafe { (*(g.fams[f as usize].vals as *const Chunks<MaybeUninit<A::Out>>)).push(MaybeUninit::uninit()) };
         g.fams[f as usize].slot();
         g.fams[f as usize].marks.set(DIRTY, 0);
-        Derived::at(id(f, 0), g.root)
+        let root = g.root;
+        cx.fam_over(f, &[m, src]);
+        Derived::at(id(f, 0), root)
     }
 
     /// Fold the cached contributions of this map into one reactive value.

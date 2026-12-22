@@ -445,8 +445,8 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
     fn release(&mut self, present: &Plane, _: &Plane) {
         if present.contains(0) { unsafe { (*self.out.at(0)).assume_init_drop() } }
     }
-    fn clear(&mut self, present: &Plane) {
-        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+    fn clear(&mut self, present: &Plane, dead: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, dead);
         self.deltas.get_mut().clear();
         *self.noted.get_mut() = Plane::default();
         self.agg.reset(self.acc.get_mut());
@@ -498,6 +498,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         g.fams[f as usize].slot();
         g.fams[f as usize].marks.set(DIRTY, 0);
         g.fams[src as usize].notify.push(id(f, 0));
+        cx.fam_over(f, &[src]);
         Derived::at(id(f, 0), cx.g.get_mut().root)
     }
 

@@ -83,6 +83,12 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
             if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } }
         }
     }
+    fn clear(&mut self, present: &Plane, dead: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, dead);
+        self.rules.empty();
+        self.vals.empty();
+        self.shared.get_mut().clear();
+    }
     fn free(&self, s: u32, present: bool) {
         unsafe {
             if present { (*self.vals.at(s)).assume_init_drop() }

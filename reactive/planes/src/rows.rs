@@ -50,7 +50,8 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
         // change there raises it through the table.
         {
             let Graph { fams, reads, running_from, .. } = cx.g();
-            let row = Cx::<M, B>::sources_in(fams, id(self.table, s));
+            // (A table that ended has no rows.)
+            let row = if (s as usize) < fams[self.table as usize].sources.len() { Cx::<M, B>::sources_in(fams, id(self.table, s)) } else { &[] };
             if !row.is_empty() {
                 let mut k = *running_from;
                 for i in *running_from..reads.len() { if !row.contains(&reads[i]) { reads[k] = reads[i]; k += 1; } }
@@ -82,7 +83,11 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
         (self.deliver)(cx, target, &v);
     }
     fn release(&mut self, present: &Plane, _: &Plane) { self.drop_all(present) }
-    fn clear(&mut self, present: &Plane) { self.drop_all(present) }
+    fn clear(&mut self, present: &Plane, _: &Plane) {
+        self.drop_all(present);
+        self.targets.empty();
+        self.vals.empty();
+    }
     fn free(&self, s: u32, present: bool) {
         // SAFETY: a placed slot holds its target; under `&mut Cx` (bury).
         unsafe {
@@ -175,6 +180,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         unsafe { (*(g.fams[fam as usize].ops as *const SiteCol<M, B, T, D>)).fam.set(fam) };
         g.fams[fam as usize].placed = true;
         g.fams[table.fam as usize].fan_to.push(fam);
+        self.fam_over(fam, &[table.fam]);
         Site { fam, stamp: B::stamp(self.root_id()), _t: PhantomData }
     }
 
