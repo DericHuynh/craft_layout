@@ -164,6 +164,8 @@ impl<T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Total<T>
         let float = [TypeId::of::<f32>(), TypeId::of::<f64>()].contains(&type_key::<T>());
         Total { total: T::default(), items: float.then(Default::default), inexact: float }
     }
+    /// Of no items, those to come kept from the first on.
+    pub(crate) fn kept() -> Self { Total { total: T::default(), items: Some(Default::default()), inexact: true } }
 }
 
 impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Agg<M, B, K, T> for SumA {

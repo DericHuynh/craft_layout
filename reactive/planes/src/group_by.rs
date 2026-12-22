@@ -18,13 +18,14 @@ pub struct Groups<K, V, S, F, B: Brand = Dynamic, M: Mode = Local> { pub(crate) 
 
 /// A fold there may be several of: one a group.
 pub trait GroupAgg<M: Mode, B: Brand, K, T>: Agg<M, B, K, T> {
-    /// The fold of no items.
-    fn group(&self) -> Self::Acc;
+    /// The fold of no items. `restarted`: a group's fold asked to start over
+    /// ([`Agg::restart`]): this one starts as that one went on.
+    fn group(&self, restarted: bool) -> Self::Acc;
 }
 macro_rules! group_aggs {
     ($(($($g:tt)*) $t:ty, [$($b:tt)*];)*) => {$(
         impl<M: Mode, B: Brand, K, T, $($g)*> GroupAgg<M, B, K, T> for $t where $t: Agg<M, B, K, T>, $($b)* {
-            fn group(&self) -> Self::Acc { Default::default() }
+            fn group(&self, _: bool) -> Self::Acc { Default::default() }
         }
     )*};
 }
@@ -36,7 +37,7 @@ group_aggs! {
     () Items, [Self::Acc: Default];
 }
 impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> GroupAgg<M, B, K, T> for SumA {
-    fn group(&self) -> Self::Acc { <SumA as Agg<M, B, K, T>>::fresh(&mut SumA) }
+    fn group(&self, restarted: bool) -> Self::Acc { if restarted { Self::Acc::kept() } else { <SumA as Agg<M, B, K, T>>::fresh(&mut SumA) } }
 }
 
 /// A group's items, by key.
@@ -65,7 +66,7 @@ impl<M: Mode, B: Brand, K, T, O: PartialEq, A: Agg<M, B, K, T, Out = Option<O>>>
     fn out(&self, acc: &Self::Acc) -> O { self.0.out(acc).expect("a group has an item") }
 }
 impl<M: Mode, B: Brand, K, T, O: PartialEq, A: GroupAgg<M, B, K, T, Out = Option<O>>> GroupAgg<M, B, K, T> for Full<A> {
-    fn group(&self) -> Self::Acc { self.0.group() }
+    fn group(&self, restarted: bool) -> Self::Acc { self.0.group(restarted) }
 }
 
 /// The folds of a `group_by`, written to collection `out`.
@@ -74,28 +75,32 @@ pub(crate) struct GroupA<F, A, G> { out: u32, by: F, agg: A, _g: PhantomData<fn(
 /// `at`: by source slot, the group its item is in and its place there (a
 /// tree's leaf: a group's tree is as deep as the group is large).
 /// `touched`: the groups folded since `show`; `whole`: all of them.
-pub(crate) struct Grouped<G, C> { groups: BTreeMap<G, Group<C>>, at: Vec<Option<(G, u32)>>, touched: BTreeSet<G>, whole: bool }
+/// `restarted`: a group's fold asked to start over once: every group is made
+/// so from then on, so that the sink starts over once, not once a group.
+pub(crate) struct Grouped<G, C> { groups: BTreeMap<G, Group<C>>, at: Vec<Option<(G, u32)>>, touched: BTreeSet<G>, whole: bool, restarted: bool }
 struct Group<C> { acc: C, items: usize, places: u32, free: Vec<u32> }
 
 impl<M: Mode, B: Brand, K, T, G: Ord + Clone, F: Fn(&Cx<M, B>, &K, &T) -> G, A: GroupAgg<M, B, K, T>> Agg<M, B, K, T> for GroupA<F, A, G> {
     type Acc = Grouped<G, A::Acc>;
     type Out = ();
-    fn fresh(&mut self) -> Self::Acc { Grouped { groups: BTreeMap::new(), at: Vec::new(), touched: BTreeSet::new(), whole: true } }
+    fn fresh(&mut self) -> Self::Acc { Grouped { groups: BTreeMap::new(), at: Vec::new(), touched: BTreeSet::new(), whole: true, restarted: false } }
     fn reset(&self, acc: &mut Self::Acc) {
         // (The groups stay until `show`: one's fold that asked to start over
         // knows it did.)
+        acc.restarted |= acc.groups.values().any(|g| self.agg.restart(&g.acc));
         acc.whole = true;
         acc.touched.clear();
         acc.at.clear();
         for g in acc.groups.values_mut() {
-            self.agg.reset(&mut g.acc);
+            if acc.restarted { g.acc = self.agg.group(true) } else { self.agg.reset(&mut g.acc) }
             (g.items, g.places) = (0, 0);
             g.free.clear();
         }
     }
     fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T) {
         let key = (self.by)(cx, k, t);
-        let g = acc.groups.entry(key.clone()).or_insert_with(|| Group { acc: self.agg.group(), items: 0, places: 0, free: Vec::new() });
+        let restarted = acc.restarted;
+        let g = acc.groups.entry(key.clone()).or_insert_with(|| Group { acc: self.agg.group(restarted), items: 0, places: 0, free: Vec::new() });
         let place = g.free.pop().unwrap_or_else(|| { g.places += 1; g.places - 1 });
         self.agg.add(cx, &mut g.acc, place, k, t);
         g.items += 1;
