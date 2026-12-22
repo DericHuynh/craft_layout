@@ -82,6 +82,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// access to the cells. Does not run a rule or subscribe to anything.
     pub fn running_sources(&self) -> Vec<(u32, u32)> {
         let g = self.gr();
+        // A thread of `settle` keeps its rule's reads elsewhere.
+        #[cfg(feature = "std")]
+        if g.running == PAR { par::conflict() }
         if outside(g.running) { return Vec::new(); }
         let mut ids: Vec<_> = g.reads[g.running_from..].iter().map(|&id| (fam_of(id), slot_of(id))).collect();
         ids.sort_unstable();

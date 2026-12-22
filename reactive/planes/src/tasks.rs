@@ -666,8 +666,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
+    /// What follows writes the graph (a catch's count, a probe), which
+    /// `settle`'s threads only share: a rule on one stops here, to run
+    /// alone.
+    #[inline(always)]
+    fn alone(&self) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+    }
+
     /// Runs `f`, a stop caught: `None` if what it read has no answer yet.
     pub fn try_read<R>(&self, f: impl FnOnce(&Self) -> R) -> Option<R> {
+        self.alone();
         let (checks, reads) = (self.gr().checks.len(), self.gr().reads.len());
         self.g().tasks.catching += 1;
         let r = catch(|| f(self));
@@ -684,6 +694,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// depends on the cell with no answer, and runs again when it lands):
     /// `None` if it stopped.
     pub(crate) fn attempt<R>(&self, f: impl FnOnce(&Self) -> R) -> Option<R> {
+        self.alone();
         let checks = self.gr().checks.len();
         self.g().tasks.catching += 1;
         let r = catch(|| f(self));
@@ -782,6 +793,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     fn probe(&self, x: Id) {
+        self.alone();
         let r = self.gr().running;
         if r < crate::inspect::TRACE {
             self.record(x);
@@ -844,6 +856,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// highlight before the selected item's data lands); it still runs
     /// again when what it read changes.
     pub fn unheld<R>(&self, f: impl FnOnce(&Self) -> R) -> R {
+        self.alone();
         let r = self.gr().running;
         let start = self.gr().reads.len();
         let out = f(self);

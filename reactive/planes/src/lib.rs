@@ -3804,6 +3804,8 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
         // entry missing), its value as it was (none if it had none).
         if !self.space.present(cx, s) { return self.absent(cx, s, at, had) }
         let v = self.task.call(cx, &self.space, s, at);
+        #[cfg(feature = "std")]
+        if cx.gr().running == PAR { par::returned() }
         // SAFETY: slot `s` was pushed (at `at`); its value is initialized
         // when `had`.
         keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
@@ -3912,6 +3914,11 @@ impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> fo
     fn value(&self) -> TypeId { type_key::<V>() }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // Its value is edited as the rule runs: one that stopped midway on a
+        // thread of `settle` would edit it again when run alone. Alone from
+        // the start.
+        #[cfg(feature = "std")]
+        if cx.gr().running == PAR { par::conflict() }
         // SAFETY: slot `s` was pushed (at `at`) with its rule and first
         // value; its value is initialized when `had`.
         let (f, init) = unsafe { &*self.task.at_in(at) };
@@ -4147,6 +4154,8 @@ impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, 
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         let v = self.rules.compute(cx, at);
+        #[cfg(feature = "std")]
+        if cx.gr().running == PAR { par::returned() }
         keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {

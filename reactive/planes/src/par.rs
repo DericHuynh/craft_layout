@@ -48,6 +48,9 @@ struct Tls {
     blocks: ManuallyDrop<Vec<Block>>, odd: ManuallyDrop<Odd>, odd_reads: ManuallyDrop<Vec<Id>>, ready: ManuallyDrop<Vec<Id>>,
     panic: Option<Box<dyn core::any::Any + Send>>, fell: Id, stack: ManuallyDrop<Vec<Id>>,
     runs: ManuallyDrop<Vec<Live>>,
+    /// The running rule was stopped (`conflict`): if it returns all the
+    /// same (it caught the unwinding), what it gives is not its value.
+    stopped: bool,
 }
 
 /// A block's run in progress on this thread (`drive`), innermost last:
@@ -65,7 +68,7 @@ std::thread_local! {
     static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls {
         reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
         blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
-        panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()),
+        panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false,
     }) };
 }
 
@@ -83,7 +86,15 @@ pub(crate) fn kept_as_it_fell() { unsafe { (*tls()).fell = PAR; } }
 
 /// Stops the running rule (its thread catches it; no panic message).
 #[cold]
-pub(crate) fn conflict() -> ! { crate::trace::stop(Box::new(Conflict)) }
+pub(crate) fn conflict() -> ! {
+    unsafe { (*tls()).stopped = true };
+    crate::trace::stop(Box::new(Conflict))
+}
+
+/// On a thread of `settle`, the rule that ran returned: one that caught
+/// its stop is stopped again here, before what it gave is kept.
+#[inline(always)]
+pub(crate) fn returned() { if unsafe { (*tls()).stopped } { conflict() } }
 
 /// Whether `p` is a conflict's stop.
 pub(crate) fn is_conflict(p: &crate::tasks::Caught) -> bool { p.is::<Conflict>() }
@@ -1002,6 +1013,7 @@ pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, 
             t.untracking = NONE;
             t.current = x;
             t.waits = NONE;
+            t.stopped = false;
             t.start
         };
         let changed = step(s, r.present & bit != 0);
@@ -1180,7 +1192,7 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
     // Run it here: the running rule's state kept, and back after.
     let g = cx.gr();
     let fam = &g.fams[f as usize];
-    let (start, untracking, current, waits) = { let t = unsafe { &mut *tls() }; t.stack.push(x); (t.start, t.untracking, t.current, t.waits) };
+    let (start, untracking, current, waits, stopped) = { let t = unsafe { &mut *tls() }; t.stack.push(x); (t.start, t.untracking, t.current, t.waits, t.stopped) };
     let mark = &fam.marks.blocks[(s >> 6) as usize];
     let w = Work { fam: f, block: s >> 6, at: at as u32, bits: bit };
     // Marked check: its sources settled first (pulled), as a read on one
@@ -1203,7 +1215,7 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
         stick(w, bit);
         let t = unsafe { &mut *tls() };
         t.stack.pop();
-        (t.start, t.untracking, t.current, t.waits) = (start, untracking, current, waits);
+        (t.start, t.untracking, t.current, t.waits, t.stopped) = (start, untracking, current, waits, stopped);
         return false;
     }
     let mut r = Run { todo: bit, done: 0, ran: 0, changed: 0, dirty: if dirty { bit } else { 0 }, present: mark[PRESENT], fresh: 0, srcs: core::ptr::null(), known: bit, taken: bit };
@@ -1211,7 +1223,7 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
     {
         let t = unsafe { &mut *tls() };
         t.stack.pop();
-        (t.start, t.untracking, t.current, t.waits) = (start, untracking, current, waits);
+        (t.start, t.untracking, t.current, t.waits, t.stopped) = (start, untracking, current, waits, stopped);
     }
     if r.done != 0 { finish(g, rd, w.fam, w.block, r.done, r.ran, r.changed); }
     ok && r.done != 0
