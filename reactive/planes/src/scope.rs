@@ -805,6 +805,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn bury(&mut self) {
         let g = self.g.get_mut();
         let cells = core::mem::take(&mut g.sc.graveyard);
+        if !cells.is_empty() { g.first = u64::MAX; }
         for &(x, present, reusable) in &cells {
             let fam = &mut g.fams[fam_of(x) as usize];
             // SAFETY: the column lives with the graph; the slot is dead.
@@ -852,6 +853,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &mut self.g.get_mut().fams[f as usize];
             fam.ended = Ended::Emptied;
             fam.generation += 1;
+            self.g.get_mut().first = u64::MAX;
             // A fresh context's goes once its scope's frames have.
             if !B::SCOPED { self.leave_place(f); }
         }

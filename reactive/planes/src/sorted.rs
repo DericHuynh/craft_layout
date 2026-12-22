@@ -183,7 +183,12 @@ impl<K: Ord + Clone> Sorted<K> {
     }
 
 
+    /// Puts `key`, which has no slot, at slot `s`.
+    #[inline(never)]
+    pub(crate) fn add(&mut self, key: K, s: u32) { self.get_or_insert(key, || s); }
+
     /// `key`'s slot, made by `make` if it has none; whether it was made.
+    #[inline(always)]
     pub(crate) fn get_or_insert(&mut self, key: K, make: impl FnOnce() -> u32) -> (u32, bool) {
         if let Some(number) = self.direct {
             let n = number(&key) as usize;

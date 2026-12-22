@@ -133,10 +133,17 @@ pub struct SumA;
 /// a tree by slot (O(log n) a change): the sum then depends on the entries
 /// there, never on those that were. `f32` and `f64` start with the tree,
 /// so their sums do not depend on when a step first rounded either.
-/// Integers' checks are always true, and compile to nothing.
+/// Integers skip all of it.
 pub struct Total<T> { total: T, items: Option<BatchTree<T>>, inexact: bool }
 
 impl<T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Total<T> {
+    /// Whether every step of a `T`'s total can be undone, as its type says
+    /// (known when compiled: such a sum has no tree and tests nothing).
+    #[inline(always)]
+    fn exact() -> bool {
+        macro_rules! any { ($($t:ty),*) => { false $(|| type_key::<T>() == TypeId::of::<$t>())* }; }
+        any!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize)
+    }
     fn fresh() -> Self {
         let float = [TypeId::of::<f32>(), TypeId::of::<f64>()].contains(&type_key::<T>());
         Total { total: T::default(), items: float.then(Default::default), inexact: float }
@@ -153,6 +160,7 @@ impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub
     type Out = T;
     #[inline(always)]
     fn add(&self, _: &Cx<M, B>, acc: &mut Total<T>, s: u32, _: &K, t: &T) {
+        if Total::<T>::exact() { acc.total = acc.total + *t; return; }
         if let Some(items) = &mut acc.items { return items.set(s, Some(*t)); }
         let next = acc.total + *t;
         // Two floats' rounding error is zero exactly when both hold (the
@@ -162,17 +170,18 @@ impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub
     }
     #[inline(always)]
     fn sub(&self, _: &Cx<M, B>, acc: &mut Total<T>, s: u32, _: &K, t: &T) {
+        if Total::<T>::exact() { acc.total = acc.total - *t; return; }
         if let Some(items) = &mut acc.items { return items.set(s, None); }
         let next = acc.total - *t;
         if !(next + *t == acc.total && acc.total - next == *t) { acc.inexact = true; }
         acc.total = next;
     }
     #[inline(always)]
-    fn flush(&self, acc: &mut Total<T>) { if let Some(items) = &mut acc.items { items.finish(&|a: &T, b: &T| *a + *b); } }
+    fn flush(&self, acc: &mut Total<T>) { if !Total::<T>::exact() && let Some(items) = &mut acc.items { items.finish(&|a: &T, b: &T| *a + *b); } }
     #[inline(always)]
-    fn restart(&self, acc: &Total<T>) -> bool { acc.inexact && acc.items.is_none() }
+    fn restart(&self, acc: &Total<T>) -> bool { !Total::<T>::exact() && acc.inexact && acc.items.is_none() }
     #[inline(always)]
-    fn out(&self, acc: &Total<T>) -> T { match &acc.items { Some(items) => items.root().copied().unwrap_or_default(), None => acc.total } }
+    fn out(&self, acc: &Total<T>) -> T { if Total::<T>::exact() { return acc.total; } match &acc.items { Some(items) => items.root().copied().unwrap_or_default(), None => acc.total } }
 }
 
 /// `count`, `any` and `all`: the items `p` holds for (for `all`: fails

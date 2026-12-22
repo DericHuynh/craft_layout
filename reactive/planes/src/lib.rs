@@ -926,16 +926,20 @@ struct Graph<M: Mode, B: Brand> {
     /// The slots being checked, each with the next of its sources to look
     /// at: the pull is a loop, not a recursion.
     checks: Vec<(Id, u32)>,
-    /// The rules running, outermost first, each with how many slots were
-    /// being checked when it started: what a cycle's panic names.
-    frames: Vec<(Id, u32)>,
+    /// The innermost rule running: what a cycle's panic starts from.
+    frame: *const cycle::Frame,
     work: Vec<Id>,
     pending: Vec<u32>,
     depth: u32,
     /// This context's number (`ROOTS`).
     root: u64,
+    /// The same while none of its places has changed hands; then a number
+    /// no handle carries.
+    first: u64,
     /// The next effect's creation number.
     made: u64,
+    /// Effects of the flush running that panicked.
+    failed: Option<Box<Failed>>,
     /// Scratch for a delivery round (see Delivery).
     round: Vec<(u64, Id)>,
     /// Edits sent from other threads (`Cx::writer`), applied at the next
@@ -1049,6 +1053,10 @@ pub trait Brand {
     fn stamp(root: u64, generation: u32) -> Self::Stamp;
     #[doc(hidden)]
     fn check(stamp: Self::Stamp, root: u64);
+    /// Whether a handle is of a place never another's, in a context none
+    /// of whose places have changed hands (`Graph::first`): one compare.
+    #[doc(hidden)]
+    fn first(stamp: Self::Stamp, first: u64) -> bool;
     /// Which of its place's owners a handle names, if it says.
     #[doc(hidden)]
     fn generation(stamp: Self::Stamp) -> Option<u32>;
@@ -1084,6 +1092,8 @@ impl Brand for Dynamic {
     fn check(stamp: u64, root: u64) {
         if (stamp ^ root) << (64 - ROOT_BITS) != 0 { wrong_context() }
     }
+    #[inline(always)]
+    fn first(stamp: u64, first: u64) -> bool { stamp == first }
     #[inline(always)]
     fn generation(stamp: u64) -> Option<u32> { Some((stamp >> ROOT_BITS) as u32) }
     const DROPS: bool = true;
@@ -1162,6 +1172,8 @@ impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
     fn stamp(_: u64, _: u32) {}
     #[inline(always)]
     fn check(_: (), _: u64) {}
+    #[inline(always)]
+    fn first(_: (), _: u64) -> bool { true }
     #[inline(always)]
     fn generation(_: ()) -> Option<u32> { None }
     const DROPS: bool = true;
@@ -1306,6 +1318,8 @@ impl<N: Named> Brand for N {
     #[inline(always)]
     fn check(_: (), _: u64) {}
     #[inline(always)]
+    fn first(_: (), _: u64) -> bool { true }
+    #[inline(always)]
     fn generation(_: ()) -> Option<u32> { None }
     const DROPS: bool = false;
     fn claim() { claim_brand(TypeId::of::<N>(), core::any::type_name::<N>()) }
@@ -1390,7 +1404,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frames: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
@@ -1410,8 +1424,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// is still what it was made for.
     #[inline(always)]
     fn check_at(&self, stamp: B::Stamp, x: Id) {
-        B::check(stamp, self.root_id());
-        self.check_owner(B::generation(stamp), x);
+        if !B::first(stamp, self.gr().first) { self.check_place(stamp, x); }
         // A self-disposing callback can still have a fresh context's handle.
         // Do not let it repopulate a detached family, even while its
         // closure is pinned by the active owner.
@@ -1432,6 +1445,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &g.fams[fam_of(x) as usize];
         if B::generation(stamp).is_some_and(|n| g.generation(x) != n) || fam.ended != Ended::No { return false; }
         slot_of(x) == WHOLE || !fam.marks.get(DEAD, slot_of(x))
+    }
+
+    #[inline(always)]
+    fn check_place(&self, stamp: B::Stamp, x: Id) {
+        B::check(stamp, self.root_id());
+        self.check_owner(B::generation(stamp), x);
     }
 
     #[inline(always)]
@@ -2334,7 +2353,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.running_from = 0;
         g.reads.clear();
         g.checks.clear();
-        g.frames.clear();
         g.untracking = NONE;
         g.kept.clear();
         for fam in g.fams.0.iter_mut() {
@@ -2416,8 +2434,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let kind = if EFFECT { Kind::Effect } else { fam.kind };
         let ops: *const dyn Ops<M, B> = fam.ops;
         let start = g.reads.len();
-        let frame = g.frames.len();
-        g.frames.push((x, g.checks.len() as u32));
+        let frame = cycle::Frame { x, checked: g.checks.len() as u32, outer: g.frame };
+        g.frame = &frame;
+        // Taken off however the run ends, before `frame` goes.
+        let frame = cycle::Running(self, frame.outer);
         let full = if kind == Kind::MapFold {
             // A suspended pull must rebuild its subscriptions on retry.
             let retry = b[GENERAL] & bit != 0;
@@ -2458,9 +2478,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             self.refold(x, start, ops, changed)
         } else { (changed, false) };
         drop(through);
+        drop(frame);
         let g = self.g();
         (g.running, g.running_from) = outer;
-        g.frames.truncate(frame);
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         b[COMPUTING] &= !bit;
@@ -2520,16 +2540,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // host hooks and choice families can all bring work to an empty round.
         let g = self.g.get_mut();
         #[cfg(feature = "std")]
-        if g.inbox.is_some() { return self.flush_rounds(); }
+        if g.inbox.is_some() { return self.flush_rounds(|_| ()); }
         if g.pending.is_empty() && g.whiches.is_empty() && g.round_hook.is_none() && !g.sc.needs_burial() {
             g.round_now = 0;
             return;
         }
-        self.flush_rounds();
+        self.flush_rounds(|_| ());
     }
 
-    fn flush_rounds(&mut self) {
+    /// Delivers round after round until none is pending, `before` run ahead
+    /// of each (`flush_in` computes on its threads there).
+    fn flush_rounds(&mut self, before: impl Fn(&mut Self)) {
         self.g.get_mut().sc.flushing += 1;
+        // A flush in an apply of another: that one's panic is not this one's.
+        let failed = self.g.get_mut().failed.take();
         // A root effect may run during a child build. The apply must
         // register new work with the owner of the effect. Root is the
         // default here, child effects re-enter their scope on delivery.
@@ -2558,12 +2582,36 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 self.rounds_exceeded()
             }
             self.g.get_mut().round_now = rounds;
+            before(self);
             if !self.deliver_round() { break; }
         }
         self.g.get_mut().round_now = 0;
         core::mem::forget(guard);
         if B::SCOPED { self.g.get_mut().sc.building = outer; }
         self.flushed();
+        let failed = core::mem::replace(&mut self.g.get_mut().failed, failed);
+        if let Some(failed) = failed { self.fail(*failed); }
+    }
+
+    /// An effect panicked in the flush just ended: the others have been
+    /// delivered. One whose compute panicked is pending still, for the next
+    /// flush to try again. The flush panics as the first effect did.
+    #[cold]
+    #[inline(never)]
+    fn fail(&mut self, failed: Failed) {
+        let g = self.g.get_mut();
+        for x in failed.pending { Self::pend_again(g, x); }
+        #[cfg(feature = "std")]
+        std::panic::resume_unwind(failed.payload);
+    }
+
+    /// Queues effect `x` for the next round, unless it ended.
+    fn pend_again(g: &mut Graph<M, B>, x: Id) {
+        let (f, s) = (fam_of(x), slot_of(x));
+        let fam = &mut g.fams[f as usize];
+        if fam.kind != Kind::Effect || s as usize >= fam.readers.len() || fam.marks.get(DEAD, s) { return; }
+        fam.marks.pend(s);
+        effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, f);
     }
 
     /// Refresh an effect on the synchronous delivery path. Disposed
@@ -2620,7 +2668,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let word = fam.marks.pending_blocks.pop().unwrap();
                 let bits = Marks::take_pending(&mut fam.marks.blocks[word as usize]);
                 let snapshot = [(bits, id(f, word))];
-                self.visit_snapshot(Delivery::Words(&snapshot), Self::deliver_one);
+                self.deliver_snapshot(Delivery::Words(&snapshot));
                 return;
             }
         }
@@ -2641,13 +2689,46 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
         if !packed { round.sort_by_key(|e| e.0); }
         let delivery = if packed { Delivery::Words(&round) } else { Delivery::Ordered(&round) };
-        self.visit_snapshot(delivery, Self::deliver_one);
+        self.deliver_snapshot(delivery);
         // Reuse small snapshots without retaining a large peak.
         if round.capacity() <= 1024 { self.g.get_mut().round = round; }
     }
 
-    /// Delivery and round-limit cleanup both invoke user rules. If one
-    /// unwinds, restore the whole snapshot, including the unvisited tail.
+    /// Delivers every effect of a round. One that panics stops no other:
+    /// its panic is kept for the flush's end (`fail`).
+    #[cfg(feature = "std")]
+    fn deliver_snapshot(&mut self, delivery: Delivery<'_>) {
+        let mut done = 0u32;
+        loop {
+            let (from, mut at) = (done, 0u32);
+            // One catch for a round, entered again past an effect that
+            // panicked: `done` counts it.
+            let ran = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| delivery.visit(|x| {
+                at += 1;
+                if at <= from { return; }
+                done = at;
+                self.deliver_one(x);
+            })));
+            let Err(payload) = ran else { return };
+            self.reset_frames();
+            let (mut n, mut x) = (0, NONE);
+            delivery.visit(|y| { n += 1; if n == done { x = y; } });
+            let g = self.g.get_mut();
+            let failed = g.failed.get_or_insert_with(|| Box::new(Failed { payload, pending: Vec::new() }));
+            // Its compute panicked: still to run (its apply: it has been
+            // delivered this value).
+            let marks = &g.fams[fam_of(x) as usize].marks;
+            if (slot_of(x) >> 6) < marks.blocks.len() as u32 && (marks.get(DIRTY, slot_of(x)) || marks.get(CHECK, slot_of(x))) && !failed.pending.contains(&x) { failed.pending.push(x); }
+        }
+    }
+
+    /// Delivers every effect of a round. (A panic cannot be caught: those
+    /// not visited wait for the next flush.)
+    #[cfg(not(feature = "std"))]
+    fn deliver_snapshot(&mut self, delivery: Delivery<'_>) { self.visit_snapshot(delivery, Self::deliver_one) }
+
+    /// Round-limit cleanup invokes user rules too. If one unwinds, restore
+    /// the whole snapshot, including the unvisited tail.
     fn visit_snapshot(&mut self, delivery: Delivery<'_>, mut visit: impl FnMut(&mut Self, Id)) {
         let guard = Repend(self, delivery);
         delivery.visit(|x| visit(guard.0, x));
@@ -2765,10 +2846,20 @@ impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
         // SAFETY: made from a live `&mut Cx`, dropped within its borrow.
         let cx = unsafe { &*self.0 };
         cx.reset_frames();
-        let sc = &mut cx.g().sc;
+        let g = cx.g();
+        if let Some(failed) = g.failed.take() { for x in failed.pending { Cx::pend_again(g, x); } }
+        let sc = &mut g.sc;
         if B::SCOPED { sc.building = self.1; }
         sc.flushing -= 1;
     }
+}
+
+/// What effects that panicked leave for the end of their flush: the first
+/// one's panic, and those whose compute panicked, to try again.
+struct Failed {
+    #[cfg(feature = "std")]
+    payload: Box<dyn core::any::Any + Send>,
+    pending: Vec<Id>,
 }
 
 /// A snapshot of this round. Callbacks can enqueue work for the next one.
@@ -3083,9 +3174,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// An entry of collection `f` arrived or went: its members cell (if
     /// any) is raised.
+    #[inline(always)]
     pub(crate) fn members_changed(&self, f: u32) {
         let s = self.gr().fams[f as usize].members;
-        if s == NO_PROXY { return; }
+        if s != NO_PROXY { self.raise_members(s) }
+    }
+
+    #[inline(never)]
+    fn raise_members(&self, s: u32) {
         let g = self.g();
         let p = id(g.whole, s);
         if Self::raise(g, fam_of(p), slot_of(p), true) && g.fams[fam_of(p) as usize].readers[slot_of(p) as usize] != NONE { g.work.push(p); }
@@ -4402,7 +4498,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 s
             }
         };
-        col.index.get_or_insert(key, || s);
+        col.index.add(key, s);
         (s, true)
     }
 

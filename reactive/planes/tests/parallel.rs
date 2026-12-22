@@ -240,3 +240,44 @@ fn map_with_and_scope() {
     let mut at = 0;
     for (k, &n) in sizes.iter().enumerate() { assert!(data[at..at + n].iter().all(|&x| x == k as u32 + 1)); at += n; }
 }
+
+/// `flush_in` is `flush`, its computes on threads: the same limit on
+/// rounds, the same wait past it, the same panics.
+#[test]
+fn flush_in_keeps_flushs_rules() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::{Arc, Mutex};
+    let pool = craft_planes::Pool::new(2);
+    // Effects that keep writing what they read.
+    for defer in [false, true] {
+        let mut cx = craft_planes::Cx::<craft_planes::Shared>::new();
+        let n = cx.input(0u32);
+        cx.effect(move |cx| cx[n], move |cx, v| if v < 5000 { cx[n] = v + 1; });
+        cx.set_round_limit(20);
+        cx.defer_past_round_limit(defer);
+        let panicked = catch_unwind(AssertUnwindSafe(|| cx.flush_in(&pool))).is_err();
+        assert_eq!((panicked, cx[n], cx.take_deferred()), (!defer, 20, defer));
+        if defer { cx.flush_in(&pool); assert_eq!(cx[n], 40); }
+    }
+    // A panic: the others are delivered, the context works on.
+    let mut cx = craft_planes::Cx::<craft_planes::Shared>::new();
+    let n = cx.input(0u32);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    for i in 0..200u32 {
+        let log = log.clone();
+        let d = cx.derive(move |cx| { let v = cx[n]; assert!(!(v == 1 && i % 50 == 7), "cell {i}"); v });
+        cx.effect(move |cx| cx[d], move |_, v| log.lock().unwrap().push((i, v)));
+    }
+    // One no effect reads: `flush` never runs it.
+    cx.derive(move |cx| assert!(cx[n] != 1));
+    cx.flush_in(&pool);
+    log.lock().unwrap().clear();
+    cx[n] = 1;
+    assert!(catch_unwind(AssertUnwindSafe(|| cx.flush_in(&pool))).is_err());
+    assert_eq!(log.lock().unwrap().drain(..).collect::<Vec<_>>(), (0..200).filter(|i| i % 50 != 7).map(|i| (i, 1)).collect::<Vec<_>>());
+    cx[n] = 2;
+    cx.flush_in(&pool);
+    assert_eq!(log.lock().unwrap().drain(..).collect::<Vec<_>>(), (0..200).map(|i| (i, 2)).collect::<Vec<_>>());
+    cx.transaction(|cx| cx[n] = 3);
+    assert_eq!(log.lock().unwrap().len(), 200);
+}

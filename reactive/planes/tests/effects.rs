@@ -272,27 +272,71 @@ fn already_delivered_effects_requeue_when_an_apply_changes_the_source() {
     });
 }
 
+/// One effect's panic is the flush's, once the others have been delivered.
 #[test]
-fn panicking_apply_retries_the_remaining_effects_except_disposed_slots() {
+fn a_panicking_apply_stops_no_other_effect() {
     craft_planes::root(|cx| {
         let input = cx.input(0);
         let value = cx.derive(move |cx| cx[input]);
+        let after = cx.input(0);
         let log = Rc::new(RefCell::new(Vec::new()));
-        let mut handles = Vec::new();
         for i in 0..130 {
             let log = log.clone();
-            handles.push(cx.effect(move |cx| cx[value], move |_, v| {
+            cx.effect(move |cx| cx[value], move |cx, v| {
                 log.borrow_mut().push(i);
-                if i == 62 && v == 1 { panic!("interrupted delivery"); }
-            }));
+                if v == 1 && i == 60 { cx[after] = 1; }
+                if v == 1 && (i == 62 || i == 90) { panic!("effect {i} failed"); }
+            });
         }
+        let late = log.clone();
+        cx.effect(move |cx| cx[after], move |_, v| late.borrow_mut().push(1000 + v));
         cx.flush();
         log.borrow_mut().clear();
         cx[input] = 1;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.flush()));
-        assert!(result.is_err());
-        cx.dispose(handles[65]);
+        // The first one's.
+        assert_eq!(result.unwrap_err().downcast_ref::<String>().unwrap(), "effect 62 failed");
+        // Every other, and the round their writes made.
+        assert!(log.borrow().iter().copied().eq((0..130).chain([1001])));
+        // Delivered, if not to the end: not again.
         cx.flush();
-        assert!(log.borrow().iter().copied().eq((0..130).filter(|&i| i != 65)));
+        assert_eq!(log.borrow().len(), 131);
+        cx.transaction(|cx| cx[input] = 2);
+        assert!(log.borrow()[131..].iter().copied().eq(0..130));
+    });
+}
+
+/// A compute's panic: the effect tries again at the next flush, the others
+/// do not wait for it.
+#[test]
+fn a_panicking_compute_is_tried_again_alone() {
+    craft_planes::root(|cx| {
+        let (input, broken) = (cx.input(0), cx.input(false));
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut handles = Vec::new();
+        for i in 0..5 {
+            let log = log.clone();
+            handles.push(cx.effect(move |cx| { let v = cx[input]; assert!(!(cx[broken] && i % 2 == 1), "effect {i}"); v }, move |_, v| log.borrow_mut().push((i, v))));
+        }
+        cx.flush();
+        log.borrow_mut().clear();
+        let flush = |cx: &mut craft_planes::Cx| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.flush())).is_err();
+        cx[broken] = true;
+        cx[input] = 1;
+        assert!(flush(cx));
+        assert_eq!(*log.borrow(), [(0, 1), (2, 1), (4, 1)]);
+        assert!(flush(cx), "still broken");
+        cx.dispose(handles[3]);
+        cx[broken] = false;
+        assert!(!flush(cx));
+        assert_eq!(*log.borrow(), [(0, 1), (2, 1), (4, 1), (1, 1)]);
+        // Nothing is stuck: a transaction delivers, a scope is dropped.
+        let held = Rc::new(());
+        let h = held.clone();
+        let (s, _) = cx.scope(|cx| { cx.effect(|_| 0, move |_, _| { let _ = &h; }); });
+        cx.dispose(s);
+        assert_eq!(Rc::strong_count(&held), 1);
+        cx.transaction(|cx| cx[input] = 2);
+        assert_eq!(log.borrow().len(), 8);
     });
 }

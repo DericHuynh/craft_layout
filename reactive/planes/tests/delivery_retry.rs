@@ -42,27 +42,19 @@ fn interrupted_delivery_preserves_overlapping_and_unrelated_callback_writes() {
                 .filter(|i| i % 3 != 1)
                 .map(|i| (i, 1))
                 .collect::<Vec<_>>();
+            // The rest of the round saw the callback's write, and the next
+            // round reached those before it.
+            let value = |i: usize| i32::from(i % 3 != 1) + 10 * i32::from(i % 4 != 0);
+            expected.extend((64..n).filter(|i| i % 3 != 1).map(|i| (i, value(i))));
+            expected.extend((0..n).filter(|&i| i % 4 != 0 && (i <= 63 || i % 3 == 1)).map(|i| (i, value(i))));
+            assert_eq!(*log.borrow(), expected);
+            cx.flush();
             assert_eq!(*log.borrow(), expected);
 
-            // Remove previously visited, still pending and callback-only slots.
             let disposed = [0, 1, 64, 65, 127, 129, 193];
             for i in disposed.into_iter().filter(|&i| i < n) {
                 cx.dispose(handles[i]);
             }
-            cx.flush();
-            // Recompute each live observer directly. An already delivered
-            // observer runs again only if the callback changed its value.
-            for i in (0..n).filter(|i| !disposed.contains(i)) {
-                let a = i32::from(i % 3 != 1);
-                let b = 10 * i32::from(i % 4 != 0);
-                let shown = if i <= 63 { a } else { 0 };
-                if a + b != shown {
-                    expected.push((i, a + b));
-                }
-            }
-            assert_eq!(*log.borrow(), expected);
-            cx.flush();
-            assert_eq!(*log.borrow(), expected);
 
             // A later mixed transaction must still reach every live reader.
             log.borrow_mut().clear();

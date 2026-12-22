@@ -588,14 +588,9 @@ impl<B: Brand> Cx<Shared, B> {
         self.reload_at_boundary();
         #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
         self.auto_boundary();
-        self.g.get_mut().sc.flushing += 1;
-        self.receive();
-        for rounds in 0.. {
-            assert!(rounds < 100_000, "effects keep writing what they read");
-            self.settle_with(pool, least, true);
-            if !self.deliver_round() { break; }
-        }
-        self.flushed();
+        // A cell whose rule panics on a thread is left as it was: an effect
+        // reading it panics when it is delivered, as `flush`'s would.
+        self.flush_rounds(|cx| if catch_unwind(AssertUnwindSafe(|| cx.settle_with(pool, least, true))).is_err() { cx.reset_frames(); });
     }
 
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {

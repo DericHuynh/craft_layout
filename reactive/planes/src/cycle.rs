@@ -32,6 +32,18 @@ pub(crate) fn show<K>(key: &K) -> Option<String> {
     None
 }
 
+/// A rule running, on the stack of its run: how many slots were being
+/// checked when it started, and the rule it runs in.
+pub(crate) struct Frame { pub(crate) x: Id, pub(crate) checked: u32, pub(crate) outer: *const Frame }
+
+/// Takes a frame off the graph's list when its run ends or unwinds.
+pub(crate) struct Running<'a, M: Mode, B: Brand>(pub(crate) &'a Cx<M, B>, pub(crate) *const Frame);
+
+impl<M: Mode, B: Brand> Drop for Running<'_, M, B> {
+    #[inline(always)]
+    fn drop(&mut self) { self.0.g().frame = self.1; }
+}
+
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Cell `x` was read while it runs.
     #[cold]
@@ -40,11 +52,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // Each rule running, then the slots being checked on its behalf
         // (each a source of the one before), then the next rule.
         let g = self.gr();
-        let from = g.frames.iter().rposition(|f| f.0 == x).unwrap_or(0);
+        let mut frames = Vec::new();
+        let mut at = g.frame;
+        // SAFETY: a frame is on the list only while its run is on the stack
+        // (`Running`).
+        while let Some(frame) = unsafe { at.as_ref() } {
+            frames.push((frame.x, frame.checked));
+            if frame.x == x { break; }
+            at = frame.outer;
+        }
+        frames.reverse();
         let mut path = Vec::new();
-        for (i, &(run, checked)) in g.frames.iter().enumerate().skip(from) {
+        for (i, &(run, checked)) in frames.iter().enumerate() {
             if path.last() != Some(&run) { path.push(run); }
-            let end = g.frames.get(i + 1).map_or(g.checks.len(), |next| next.1 as usize);
+            let end = frames.get(i + 1).map_or(g.checks.len(), |next| next.1 as usize);
             path.extend(g.checks.get(checked as usize..end).unwrap_or_default().iter().map(|c| c.0));
         }
         if path.len() == 1 || path.last() != Some(&x) { path.push(x); }
