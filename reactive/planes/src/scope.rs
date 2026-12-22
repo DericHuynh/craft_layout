@@ -70,7 +70,10 @@ struct Rec<M: Mode, B: Brand> {
     pins: usize,
     /// Released explicitly, after consumers in the graph and on the stack.
     allocations: Vec<Allocation>,
-    children: Vec<u32>,
+    /// Its children, each with its generation; and how many of those have
+    /// ended apart from it (off the list once they are half of it).
+    children: Vec<(u32, u32)>,
+    left: usize,
     /// Its cells (slots of shared families) and its own families.
     cells: Vec<Id>,
     fams: Vec<u32>,
@@ -118,6 +121,16 @@ impl<M: Mode, B: Brand> Scopes<M, B> {
     #[inline]
     pub(crate) fn needs_burial(&self) -> bool {
         !self.graveyard.is_empty() || !self.graveyard_fams.is_empty() || !self.graveyard_scopes.is_empty() || !self.unused.is_empty() || !self.idle.is_empty()
+    }
+
+    /// Takes the ended ones off scope `i`'s children, once they are half.
+    fn trim_children(&mut self, i: u32) {
+        let rec = &mut self.recs[i as usize];
+        if rec.left * 2 <= rec.children.len() { return; }
+        let mut children = core::mem::take(&mut rec.children);
+        rec.left = 0;
+        children.retain(|&(c, generation)| self.recs[c as usize].generation == generation);
+        self.recs[i as usize].children = children;
     }
 
     pub(crate) fn new() -> Self {
@@ -468,12 +481,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 i
             }
             None => {
-                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), cells: Vec::new(), fams: Vec::new(), cleanups: Vec::new() });
+                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), left: 0, cells: Vec::new(), fams: Vec::new(), cleanups: Vec::new() });
                 sc.recs.len() as u32 - 1
             }
         };
-        if parent != ROOT { sc.recs[parent as usize].children.push(index); }
-        let scope = Scope { index, generation: sc.recs[index as usize].generation, stamp: B::stamp(self.root_id(), 0) };
+        let generation = sc.recs[index as usize].generation;
+        if parent != ROOT { sc.recs[parent as usize].children.push((index, generation)); }
+        let scope = Scope { index, generation, stamp: B::stamp(self.root_id(), 0) };
         (scope, self.in_owner(index, build))
     }
 
@@ -500,8 +514,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if !self.live(scope) { return; }
         let sc = &mut self.g.get_mut().sc;
         let parent = sc.recs[scope.index as usize].parent;
-        if parent != ROOT { sc.recs[parent as usize].children.retain(|&c| c != scope.index); }
+        if parent != ROOT { sc.recs[parent as usize].left += 1; }
         self.end_scope(scope.index);
+        if parent != ROOT { self.g.get_mut().sc.trim_children(parent); }
         if self.g.get_mut().sc.flushing == 0 { self.bury(); }
     }
 
@@ -565,9 +580,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A cleanup can dispose a sibling and reuse its index. Pop the
         // live list so a detached sibling is never visited a second time.
         let mut ran = false;
-        while let Some(c) = self.g.get_mut().sc.recs[i as usize].children.pop() {
-            ran |= self.end_subtree(c);
+        while let Some((c, generation)) = self.g.get_mut().sc.recs[i as usize].children.pop() {
+            if self.g.get_mut().sc.recs[c as usize].generation == generation { ran |= self.end_subtree(c); }
         }
+        self.g.get_mut().sc.recs[i as usize].left = 0;
         let cleanups = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].cleanups);
         // Cleanups run under their own closing owner. They can still use
         // its values but cannot transfer borrowed captures into the caller.
