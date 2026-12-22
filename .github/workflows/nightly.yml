@@ -49,7 +49,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: reactive/planes
-      - run: cargo test --release --locked --no-fail-fast --features oracle,diagnostics --test model --test differential --test async --test parallel --test random_holds --test random_flush_in --test random_models --test random_panics --test random_rows --test random_shapes --test random_writable --test group_by
+      - run: cargo test --release --locked --no-fail-fast --features oracle,diagnostics --test model --test differential --test async --test parallel --test random_holds --test random_flush_in --test random_models --test random_panics --test random_rows --test random_shapes --test random_writable --test random_screens --test random_chains --test random_chain_reads --test random_group_panics --test random_holds_apart --test group_by
         env:
           SEEDS: 20000
 
