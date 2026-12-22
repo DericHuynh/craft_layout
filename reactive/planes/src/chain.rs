@@ -115,22 +115,64 @@ pub trait Agg<M: Mode, B: Brand, K, T> {
     /// Complete any deferred work once after the batch, before reading
     /// the result. Eager accumulators are already current.
     fn flush(&self, _acc: &mut Self::Acc) {}
+    /// Whether what was folded cannot be kept as it was: the sink resets
+    /// the fold and adds every item again. True at most once a sink.
+    fn restart(&self, _acc: &Self::Acc) -> bool { false }
     fn out(&self, acc: &Self::Acc) -> Self::Out;
 }
 
-/// `sum`.
+/// `sum`: a running total while each step can be undone, else a tree of
+/// the items ([`Total`]).
 pub struct SumA;
+
+/// A sum's fold. An item is taken off a running total by subtracting it,
+/// which gives the total back only where adding it lost nothing. A NaN, an
+/// infinity or a rounded float does lose something, and a total that has
+/// lost it stays wrong after the item is gone. So each step is checked, and
+/// from the first inexact one on the items themselves are kept, summed in
+/// a tree by slot (O(log n) a change): the sum then depends on the entries
+/// there, never on those that were. `f32` and `f64` start with the tree,
+/// so their sums do not depend on when a step first rounded either.
+/// Integers' checks are always true, and compile to nothing.
+pub struct Total<T> { total: T, items: Option<BatchTree<T>>, inexact: bool }
+
+impl<T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Total<T> {
+    fn fresh() -> Self {
+        let float = [TypeId::of::<f32>(), TypeId::of::<f64>()].contains(&type_key::<T>());
+        Total { total: T::default(), items: float.then(Default::default), inexact: float }
+    }
+}
+
 impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Agg<M, B, K, T> for SumA {
-    type Acc = T;
-    fn fresh(&mut self) -> Self::Acc { Default::default() }
-    fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
+    type Acc = Total<T>;
+    fn fresh(&mut self) -> Self::Acc { Total::fresh() }
+    fn reset(&self, acc: &mut Self::Acc) {
+        acc.total = T::default();
+        acc.items = acc.inexact.then(Default::default);
+    }
     type Out = T;
     #[inline(always)]
-    fn add(&self, _: &Cx<M, B>, acc: &mut T, _: u32, _: &K, t: &T) { *acc = *acc + *t }
+    fn add(&self, _: &Cx<M, B>, acc: &mut Total<T>, s: u32, _: &K, t: &T) {
+        if let Some(items) = &mut acc.items { return items.set(s, Some(*t)); }
+        let next = acc.total + *t;
+        // Two floats' rounding error is zero exactly when both hold (the
+        // larger one's test decides).
+        if !(next - *t == acc.total && next - acc.total == *t) { acc.inexact = true; }
+        acc.total = next;
+    }
     #[inline(always)]
-    fn sub(&self, _: &Cx<M, B>, acc: &mut T, _: u32, _: &K, t: &T) { *acc = *acc - *t }
+    fn sub(&self, _: &Cx<M, B>, acc: &mut Total<T>, s: u32, _: &K, t: &T) {
+        if let Some(items) = &mut acc.items { return items.set(s, None); }
+        let next = acc.total - *t;
+        if !(next + *t == acc.total && acc.total - next == *t) { acc.inexact = true; }
+        acc.total = next;
+    }
     #[inline(always)]
-    fn out(&self, acc: &T) -> T { *acc }
+    fn flush(&self, acc: &mut Total<T>) { if let Some(items) = &mut acc.items { items.finish(&|a: &T, b: &T| *a + *b); } }
+    #[inline(always)]
+    fn restart(&self, acc: &Total<T>) -> bool { acc.inexact && acc.items.is_none() }
+    #[inline(always)]
+    fn out(&self, acc: &Total<T>) -> T { match &acc.items { Some(items) => items.root().copied().unwrap_or_default(), None => acc.total } }
 }
 
 /// `count`, `any` and `all`: the items `p` holds for (for `all`: fails
@@ -356,7 +398,8 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         } else {
             for &(s, _) in deltas.iter() { noted.remove(s); }
         }
-        if had && !full {
+        let whole = !had || full;
+        if !whole {
             // Each changed entry's difference: what the stages gave before
             // (the cells they read unchanged), and now.
             for (s, before) in deltas.drain(..) {
@@ -376,12 +419,17 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
                 }).is_some();
                 if !added && let Some(write) = writer { write(acc, s, None); }
             }
-        } else {
+        }
+        if whole || self.agg.restart(acc) {
             deltas.clear();
             self.agg.reset(acc);
             let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
-            for (s, v) in col.vals.iter().enumerate() {
-                if present.contains(s as u32) { let key = &col.keys[s]; self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, s as u32, key, t)); }
+            loop {
+                for (s, v) in col.vals.iter().enumerate() {
+                    if present.contains(s as u32) { let key = &col.keys[s]; self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, s as u32, key, t)); }
+                }
+                if !self.agg.restart(acc) { break; }
+                self.agg.reset(acc);
             }
         }
         self.agg.flush(acc);
@@ -469,7 +517,10 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         self.sink(cx, reducers::Sink(reducer))
     }
 
-    /// The sum of the items, kept by differences.
+    /// The sum of the items, kept by differences: O(1) a change while each
+    /// can be undone exactly, as with integers. Floats are summed in a tree
+    /// (O(log n) a change), so a NaN, an infinity or a huge value leaves no
+    /// trace once its entry is gone.
     pub fn sum(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: Copy + Default + PartialEq + Add<Output = S::Out> + Sub<Output = S::Out> + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.sink(cx, SumA) }
 
     /// How many items there are.

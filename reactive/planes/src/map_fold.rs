@@ -99,6 +99,13 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
             self.pending.borrow_mut().finish(w, bits);
         }
         for s in seen..n { apply(s); }
+        // The members are up to date and read: only the fold starts over.
+        while self.agg.restart(acc) {
+            self.agg.reset(acc);
+            for (s, v) in last.iter().enumerate() {
+                if let Some(v) = v { self.agg.add(cx, acc, s as u32, &d.keys[s], v); }
+            }
+        }
         self.agg.flush(acc);
         let out = self.agg.out(acc);
         // SAFETY: the one slot was pushed; it holds a value when `had`.
@@ -168,7 +175,8 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
         self.sink(cx, reducers::Sink(reducer))
     }
 
-    /// The members' values added, kept by differences.
+    /// The members' values added, kept by differences (floats in a tree, as
+    /// [`Chain::sum`](crate::Chain::sum)).
     pub fn sum<B: Brand>(self, cx: &mut Cx<M, B>) -> Derived<Mp::W, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Copy + Default + PartialEq + Add<Output = Mp::W> + Sub<Output = Mp::W> + Shares<M> + Outlives<B> {
         self.sink(cx, SumA)
     }
