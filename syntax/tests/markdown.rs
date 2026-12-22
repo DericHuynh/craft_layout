@@ -128,6 +128,17 @@ fn inline_forms_parse() {
     assert_eq!(text_of("link_destination"), ["https://x.dev", "pic.png"]);
 }
 
+#[test]
+fn reference_links_may_touch() {
+    for (text, shape) in [
+        ("[a][b][c][d] e", "(inline (full_reference_link (link_text) (link_label)) (full_reference_link (link_text) (link_label)))"),
+        ("[a][b][c](d)", "(inline (full_reference_link (link_text) (link_label)) (inline_link (link_text) (link_destination)))"),
+        ("[a][b][c", "(inline (full_reference_link (link_text) (link_label)))"),
+    ] {
+        assert_eq!(Document::parse(markdown_inline::language(), text).tree().to_named_sexp(), shape, "{text}");
+    }
+}
+
 /// Each inline node's (and table cell's) first error under the inline
 /// grammar, as "line N: kind text".
 fn inline_error(tree: &Tree, text: &str) -> Option<String> {

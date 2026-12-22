@@ -40,7 +40,8 @@ pub struct Language {
     pub(crate) lexer: Lexer,
     /// Per terminal: an extra.
     pub(crate) extra: Vec<bool>,
-    /// Per terminal: split into (first, second, the first's length), and
+    /// Per terminal: split into (first, second, the first's length), the
+    /// second [`crate::grammar::ERROR`] to be lexed where it stands, and
     /// whether also where the whole fits ([`Grammar::split_either`]).
     pub(crate) splits: Vec<Option<(Sym, Sym, u32, bool)>>,
     pub(crate) skeleton: Option<SkeletonTokens>,

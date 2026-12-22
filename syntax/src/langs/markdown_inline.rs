@@ -74,6 +74,8 @@ pub fn grammar() -> Grammar {
         .on_demand(&["link_destination", "link_title"])
         // A reference link's `]` before a `(` that starts no address.
         .split("](", "]", "(")
+        // The next link right after a label (`[a][b][c]`).
+        .split("][", "]", "")
         .whitespace(|b| matches!(b, b' ' | b'\t' | b'\r'));
     g
 }

@@ -266,7 +266,8 @@ impl Grammar {
         self
     }
     /// Where `token` is not expected but `first` is, the parser reads it
-    /// as `first` then `second` (`>>` closing two generic lists).
+    /// as `first` then `second` (`>>` closing two generic lists), or, where
+    /// `second` is empty, then as what the lexer finds after `first`.
     pub fn split(&mut self, token: &str, first: &str, second: &str) -> &mut Self {
         self.splits.push((token.to_string(), first.to_string(), second.to_string(), false));
         self
@@ -531,7 +532,7 @@ impl Grammar {
         let mut lits = Vec::new();
         for (_, r) in &self.rules { collect_literals(r, &mut lits); }
         for (_, a, b, _) in &self.splits {
-            for t in [a, b] { if !lits.contains(t) && !self.tokens.iter().any(|n| &n.name == t) { lits.push(t.clone()) } }
+            for t in [a, b] { if !t.is_empty() && !lits.contains(t) && !self.tokens.iter().any(|n| &n.name == t) { lits.push(t.clone()) } }
         }
         let mut literals = Vec::new();
         for t in &lits {
@@ -624,7 +625,7 @@ impl Grammar {
         let lit = |name: &str| -> Result<Sym, GrammarError> {
             low.syms.get(&lit_key(name)).or_else(|| low.syms.get(name)).copied().map(renumber).ok_or_else(|| GrammarError::Undefined(name.to_string()))
         };
-        let splits = self.splits.iter().map(|(t, a, b, either)| Ok((lit(t)?, lit(a)?, lit(b)?, *either))).collect::<Result<Vec<_>, GrammarError>>()?;
+        let splits = self.splits.iter().map(|(t, a, b, either)| Ok((lit(t)?, lit(a)?, if b.is_empty() { ERROR } else { lit(b)? }, *either))).collect::<Result<Vec<_>, GrammarError>>()?;
         let skeleton = match &self.skeleton {
             None => None,
             Some(sk) => {

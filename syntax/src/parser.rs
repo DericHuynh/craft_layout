@@ -247,7 +247,7 @@ impl<'l> Parser<'l> {
                 let first = Token { kind: a, from: la.from, start: la.start, end: la.start + len, peek: la.peek };
                 let (r2, a2, f2, b2) = self.process(arena, &first);
                 if !r2.is_empty() || !a2.is_empty() || !b2.is_empty() {
-                    pending = Some(Token { kind: b, from: first.end, start: first.end, end: la.end, peek: la.peek });
+                    pending = Some(if b == ERROR { self.lang.lexer.lex(src.text(), first.end as usize) } else { Token { kind: b, from: first.end, start: first.end, end: la.end, peek: la.peek } });
                     la = first;
                     split = true;
                     (ready, accepted, failed, below) = (r2, a2, f2, b2);
