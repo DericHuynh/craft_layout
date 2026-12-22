@@ -482,7 +482,8 @@ struct Cursor(AtomicUsize);
 /// A block done: slots settled (`done`: their dirty and check marks to
 /// clear), of which run (`ran`: they hold a value), of which changed with
 /// readers to tell (`tell`; of an effect family, changed: to deliver).
-struct Block { fam: u32, block: u32, done: u64, ran: u64, tell: u64 }
+/// `changed`: all that changed, for the diagnostics.
+struct Block { fam: u32, block: u32, done: u64, ran: u64, tell: u64, #[cfg(feature = "diagnostics")] changed: u64 }
 
 /// A claimed block's run: the slots left (`todo`), and those settled,
 /// run, and changed with readers to tell (`Block`); kept across a stop.
@@ -819,15 +820,10 @@ impl<B: Brand> Cx<Shared, B> {
             }
             // The readers of what changed; effects that changed, to deliver.
             for b in &d.blocks {
+                // Changed with no reader to tell too.
+                #[cfg(feature = "diagnostics")]
+                visit_bits(b.block, b.changed, |s| self.g.get_mut().diagnostics.changed(id(b.fam, s)));
                 if self.gr().fams[b.fam as usize].kind == Kind::Effect {
-                    #[cfg(feature = "diagnostics")]
-                    {
-                        let mut pending = b.tell;
-                        while pending != 0 {
-                            self.g.get_mut().diagnostics.changed(id(b.fam, b.block << 6 | pending.trailing_zeros()));
-                            pending &= pending - 1;
-                        }
-                    }
                     self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize][DELIVER] |= b.tell;
                     continue;
                 }
@@ -1171,8 +1167,14 @@ fn finish<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, fam: u32, block: u3
     let t = unsafe { &mut *tls() };
     let tell = settled(g, round, fam, block, done, changed, &mut t.ready);
     match t.blocks.last_mut() {
-        Some(l) if l.fam == fam && l.block == block => { l.done |= done; l.ran |= ran; l.tell |= tell; }
-        _ => t.blocks.push(Block { fam, block, done, ran, tell }),
+        Some(l) if l.fam == fam && l.block == block => {
+            l.done |= done;
+            l.ran |= ran;
+            l.tell |= tell;
+            #[cfg(feature = "diagnostics")]
+            { l.changed |= changed; }
+        }
+        _ => t.blocks.push(Block { fam, block, done, ran, tell, #[cfg(feature = "diagnostics")] changed }),
     }
 }
 
