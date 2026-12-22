@@ -492,7 +492,10 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if keep { table = table.escape(craft_ui::rx::collection::Escape::Keep); }
             if on_release { table = table.select_on_press_up(); }
             if drag {
-                table = table.on_reorder(move |cx, e| { let next = e.apply(&cx[ranks]); cx[ranks] = next; });
+                // A column's order is no one's to change by a drag, which
+                // would only move the rows in the order it hides.
+                table = table.drag_and_drop(rx::drag::DragAndDrop::new().disabled_when(move |cx| cx[sort].is_some())
+                    .on_reorder(move |cx, e| { let next = e.apply(&cx[ranks]); cx[ranks] = next; }));
             }
             rx::div().h(px(if wrap { 320.0 } else { 220.0 })).w_full().child(table).into()
         }))
@@ -543,7 +546,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[disabled] { code += "\n    .disabled(|_, plan| *plan == ENTERPRISE)"; }
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
         if cx[on_release] { code += "\n    .select_on_press_up()"; }
-        if cx[drag] { code += "\n    .on_reorder(|cx, e| cx[ranks] = e.apply(&cx[ranks]))"; }
+        if cx[drag] { code += "\n    .drag_and_drop(DragAndDrop::new()\n        .on_reorder(|cx, e| cx[ranks] = e.apply(&cx[ranks]))\n        .disabled_when(|cx| cx[sort].is_some()))"; }
         if cx[controls] > 0 {
             code += "\n    .column(|c| c.view_with_row(\"Notes\", |cx, _, row| notes_and_details(cx, row))";
             code += ["", "", ".focus_children(false)", "", ".focus_children(true)", ".focus_children(true).arrows_from_controls()"][cx[controls] as usize];

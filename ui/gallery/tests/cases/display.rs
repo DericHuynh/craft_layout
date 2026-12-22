@@ -1693,6 +1693,24 @@ mod table {
         ]);
     }
 
+    /// What a column orders, a drag does not: the rows would only move in
+    /// the order the sort hides.
+    #[test]
+    fn sorted_rows_do_not_drag() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Reorder", "Drag to reorder"),
+                s("click:@Plan", "Sort by name").check(C::structure("Plan", "sorted ascending")),
+                s("drag:Hobby -> Team @bottom", "Try to drag Hobby below Team"),
+                s("click:@Plan", "The other way"),
+                s("click:@Plan", "And back to the rows' own order"),
+                s("click:Hobby", "At Hobby").check(C::text("#Ids::Value", "On Hobby")),
+                s("key:Down", "Pro is still after it").check(C::text("#Ids::Value", "On Pro")),
+            ],
+            code_says(&[".disabled_when(|cx| cx[sort].is_some())"]),
+        ].concat());
+    }
+
     #[test]
     fn a_table_row_has_a_named_drag_button() {
         play(Story::Table, vec![
