@@ -71,9 +71,10 @@ fn a_panic_in_a_rule_names_the_rules_it_unwound_through() {
     let err = stderr_of("rule");
     assert!(err.contains("the inner rule failed"), "{err}");
     let through: Vec<_> = err.lines().filter(|l| l.starts_with("craft_planes: unwound through")).collect();
-    // The inner rule alone: reading the outer one brings its sources up to
-    // date before it runs, so the panic is not inside the outer rule.
-    assert_eq!(through, ["craft_planes: unwound through the rule made in trace::rule_panics::{{closure}}::{{closure}}"], "{err}");
+    // First as the outer rule's sources are looked at. Then the outer rule
+    // runs, to meet the panic itself (it may catch it).
+    let rule = "craft_planes: unwound through the rule made in trace::rule_panics::{{closure}}::{{closure}}";
+    assert_eq!(through, [rule; 3], "{err}");
 }
 
 #[test]

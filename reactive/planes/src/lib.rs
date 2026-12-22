@@ -2625,6 +2625,44 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn check_in(&self, x: Id) {
         let base = self.g().checks.len();
         self.g().checks.push((x, 0));
+        if !self.tried(|| self.check_from(base)) { self.unchecked(base); }
+    }
+
+    /// Runs `f`, which brings what a rule read last time up to date: whether
+    /// it could. A cell that panics then is for the rule to meet, if it reads
+    /// it still, where it may catch it. (A stop goes on.)
+    #[inline(always)]
+    fn tried(&self, f: impl FnOnce()) -> bool {
+        let reads = self.gr().reads.len();
+        let Err(p) = tasks::catch(f) else { return true };
+        #[cfg(feature = "std")]
+        if trace::is_stop(&p) { trace::rethrow(p) }
+        drop(p);
+        self.g().reads.truncate(reads);
+        false
+    }
+
+    /// A cell panicked as the sources of those checked from `base` on were
+    /// looked at. They are to run, the first of them now: the others as it
+    /// reads them, each of a deep chain once.
+    #[cold]
+    #[inline(never)]
+    fn unchecked(&self, base: usize) {
+        let g = self.g();
+        let x = g.checks[base].0;
+        for (n, _) in g.checks.drain(base..) {
+            let (fam, s) = (&mut g.fams[fam_of(n) as usize], slot_of(n));
+            // (One that ended is dirty and to be checked.)
+            if fam.marks.get(DIRTY, s) { continue; }
+            fam.marks.clear(CHECK, s);
+            fam.marks.set(DIRTY, s);
+            if matches!(fam.kind, Kind::Sum | Kind::MapFold) { fam.marks.set(GENERAL, s); }
+        }
+        self.run(x);
+    }
+
+    #[inline(always)]
+    fn check_from(&self, base: usize) {
         while self.g().checks.len() > base {
             let g = self.g();
             let top = g.checks.len() - 1;
@@ -2787,7 +2825,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             #[cfg(not(feature = "std"))]
             let stops = false;
             // (Nor is one looked at here for a stage that catches cycles.)
-            if !stops && !Self::catches(g, x) && from.kind != Kind::Member { self.refresh(src); continue; }
+            if !stops && !Self::catches(g, x) && from.kind != Kind::Member && self.tried(|| self.refresh(src)) { continue; }
             // SAFETY: the family owns its live column.
             if !unsafe { (*g.fams[f].ops).cell_changed(src) } { self.g().fams[f].marks.set(GENERAL, s); }
         }

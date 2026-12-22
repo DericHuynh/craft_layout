@@ -31,11 +31,15 @@ pub(crate) fn stop(payload: crate::tasks::Caught) -> ! {
     std::panic::resume_unwind(payload)
 }
 
+/// Whether what was caught is a stop, not a panic.
+#[cfg(feature = "std")]
+pub(crate) fn is_stop(payload: &crate::tasks::Caught) -> bool { payload.is::<crate::NotReady>() || payload.is::<crate::cycle::Thrown>() || crate::par::is_conflict(payload) }
+
 /// Unwinds on with what was caught: quietly when it is a stop.
 #[cfg(feature = "std")]
 #[cold]
 pub(crate) fn rethrow(payload: crate::tasks::Caught) -> ! {
-    let stopping = payload.is::<crate::NotReady>() || payload.is::<crate::cycle::Thrown>() || crate::par::is_conflict(&payload);
+    let stopping = is_stop(&payload);
     STOPPING.with(|s| s.set(stopping));
     std::panic::resume_unwind(payload)
 }
