@@ -2495,9 +2495,25 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         while let Some(&f) = self.gr().whiches.get(i) {
             let ops: *const dyn Ops<M, B> = self.gr().fams[f as usize].ops;
             // SAFETY: the family stands (`retire_family` takes it off the list).
-            unsafe { (*ops).settle(self, f) };
+            if tasks::catch(|| unsafe { (*ops).settle(self, f) }).is_err() { self.no_choice(f) }
             i += 1;
         }
+    }
+
+    /// The choice of `which` family `f` panicked (or stopped at an async
+    /// cell): that is for those who read it, not for whoever reads or
+    /// flushes now. Its members are to run again, and meet it.
+    #[cold]
+    fn no_choice(&self, f: u32) {
+        self.reset_frames();
+        for s in 0..self.gr().fams[f as usize].readers.len() as u32 {
+            let g = self.g();
+            let fam = &mut g.fams[f as usize];
+            if fam.marks.get(DEAD, s) || fam.marks.get(DIRTY, s) { continue; }
+            fam.marks.dirty(s);
+            if fam.readers[s as usize] != NONE { g.work.push(id(f, s)); }
+        }
+        self.propagate();
     }
 
     #[inline(never)]
