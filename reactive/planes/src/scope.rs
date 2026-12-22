@@ -964,6 +964,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 // A sum's one slot, a producer's (a family's members and a
                 // collection's entries are made as they are used).
                 let fam = &mut self.g.get_mut().fams[f as usize];
+                // Taken again: `clear` had the whole column to itself.
+                // SAFETY: the column lives with the graph.
+                fam.vals = unsafe { (*ops).vals() };
                 if matches!(kind, Kind::Sum | Kind::MapFold | Kind::Project) { fam.slot(); fam.marks.set(DIRTY, 0); }
             }
             let fam = &mut self.g.get_mut().fams[f as usize];

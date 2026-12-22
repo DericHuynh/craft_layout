@@ -3401,8 +3401,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// value to be stale).
     #[cold]
     fn member_made(&self, f: u32, m: Id) {
-        let g = self.g();
         let p = self.proxy_of(f);
+        let g = self.g();
         let start = g.reads.len();
         let old = Self::sources_of(g, p).to_vec();
         g.reads.extend_from_slice(&old);

@@ -419,6 +419,14 @@ pub use tracking::{track, untrack};
 pub(crate) struct AsyncCol<F, Fut, T> { fam: Cell<u32>, rules: Chunks<F>, futs: Chunks<Option<Fut>>, runs: Chunks<u32>, vals: Chunks<MaybeUninit<T>>, stash: Chunks<Option<T>> }
 
 impl<F, Fut, T> AsyncCol<F, Fut, T> {
+    /// Whether a future is in flight at `at`. Its tag alone is read, by the
+    /// place: a `&` to a future that borrows from itself, polled again
+    /// after, is an alias it may not have.
+    #[inline(always)]
+    fn in_flight(&self, at: (usize, usize)) -> bool {
+        // SAFETY: the slot was pushed.
+        unsafe { matches!(*self.futs.at_in(at), Some(_)) }
+    }
     /// Polls the future at `at` of slot `s` (`had`: it holds an answer);
     /// whether the answer changed. A stop unwinds through it, the future
     /// dropped.
@@ -496,11 +504,12 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: Par
     }
     fn current_run(&self, s: u32, run: u32) -> bool {
         // SAFETY: poll_one verified that the slot is live and in bounds.
-        unsafe { *self.runs.at(s) == run && (*self.futs.at(s)).is_some() }
+        let run_is = unsafe { *self.runs.at(s) } == run;
+        run_is && self.in_flight(locate(s))
     }
     fn poll(&self, cx: &Cx<M, B>, s: u32, run: u32) -> Option<bool> {
         let at = locate(s);
-        if unsafe { *self.runs.at_in(at) } != run || unsafe { (*self.futs.at_in(at)).is_none() } { return None; }
+        if unsafe { *self.runs.at_in(at) } != run || !self.in_flight(at) { return None; }
         let had = cx.gr().fams[self.fam.get() as usize].marks.get(PRESENT, s);
         Some(self.poll_at(cx, s, at, had))
     }
