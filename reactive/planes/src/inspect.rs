@@ -67,7 +67,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let out = f(self);
         core::mem::forget(guard);
         let g = self.g();
-        let ids = g.reads.drain(start..).collect();
+        let mut ids: Vec<Id> = g.reads.drain(start..).collect();
+        // Past a few, each read was noted (`record_in`): as a rule's run.
+        if ids.len() > SMALL {
+            ids.sort_unstable();
+            ids.dedup();
+        }
         (g.running, g.running_from) = (top, 0);
         (out, Trace::new(ids, g.root))
     }
