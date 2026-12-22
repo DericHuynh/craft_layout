@@ -4433,7 +4433,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if C::PRODUCED { self.fetch(project::producer(f)); }
         self.read_members(f);
         let col = self.keyed_ref::<C::K, C::V>(f);
-        self.slots_in_order(f, col).map(|s| &col.keys[s as usize])
+        // (Not `col`: as `entries`.)
+        let keys = &col.keys;
+        self.slots_in_order(f, col).map(move |s| &keys[s as usize])
     }
 }
 
@@ -5457,8 +5459,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline]
     fn entries<'a, K: 'a, V: 'a>(&'a self, f: u32) -> impl Iterator<Item = (u32, &'a K, &'a V)> {
         let col = self.keyed_ref::<K, V>(f);
+        // (These two, not `col`: a loop that asks for a missing key writes to
+        // the rest of it.)
+        let (keys, vals) = (&col.keys, &col.vals);
         // SAFETY: an entry's slot holds a value, and `&Cx` takes none away.
-        self.slots_in_order(f, col).map(|s| (s, &col.keys[s as usize], unsafe { col.vals[s as usize].assume_init_ref() }))
+        self.slots_in_order(f, col).map(move |s| (s, &keys[s as usize], unsafe { vals[s as usize].assume_init_ref() }))
     }
 
     /// The slots of its entries, in that order.

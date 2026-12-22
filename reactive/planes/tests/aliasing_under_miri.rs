@@ -94,3 +94,24 @@ fn a_maps_rule_asks_its_collection_for_missing_keys() {
         assert_eq!(cx.map_iter(mm).map(|(_, v)| *v).sum::<u32>(), 3 * 4950);
     });
 }
+
+/// An iterator passed on once the loop has asked for missing keys: each of
+/// what it borrows is looked at again as it moves.
+#[test]
+fn an_iterator_moved_after_a_missing_key_is_read() {
+    for reused in [false, true] {
+        root(|cx| {
+            let c = cx.keyed::<u32, u32>();
+            for k in 0..100 { cx.insert(c, k, k); }
+            if reused { cx.remove(c, &0); cx.insert(c, 100, 0); }
+            let m = cx.map(c, |_, _, v| *v);
+            let sum = cx.derive(move |cx| {
+                let (mut all, mut keys, mut mapped) = (cx.iter(c), cx.keys(c), cx.map_iter(m));
+                let first = all.next().unwrap().1 + keys.next().unwrap() + mapped.next().unwrap().1;
+                for k in 0..150 { cx.get(c, &(1000 + k)); }
+                first + all.map(|(_, v)| *v).sum::<u32>() + keys.sum::<u32>() + mapped.map(|(_, v)| *v).sum::<u32>()
+            });
+            assert_eq!(cx[sum], if reused { 2 * 4950 + 5050 } else { 3 * 4950 });
+        });
+    }
+}
