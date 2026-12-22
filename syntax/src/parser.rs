@@ -240,7 +240,7 @@ impl<'l> Parser<'l> {
             self.keep_entries = self.lang.splits[la.kind as usize].is_some() || self.may_reread(&la);
             let (mut ready, mut accepted, mut failed, mut below) = self.process(arena, &la);
             if ready.is_empty() && accepted.is_empty() && below.is_empty()
-                && let Some((a, b, len)) = self.lang.splits[la.kind as usize]
+                && let Some((a, b, len, _)) = self.lang.splits[la.kind as usize]
             {
                 // Read the token as two, if its first part fits.
                 self.multi = self.versions.len() > 1;
@@ -270,9 +270,43 @@ impl<'l> Parser<'l> {
                     }
                 }
             }
+            // A second reading of the token, in versions of its own: the
+            // token (a split one's last part), and those ready to shift it.
+            let mut alt: Option<(Token, bool, Vec<(Version, Action)>)> = None;
+            // A token the parser may split that fits whole, and in its parts
+            // as well (`f<A<B>>(c)` is a call, or a shift between two
+            // comparisons): the second reading takes every part at once.
+            if self.keep_entries && !split && !ready.is_empty() && self.lang.splits[la.kind as usize].is_some_and(|s| s.3) {
+                let base = self.versions.clone();
+                let newline = self.la_newline;
+                let mut rest = la;
+                self.multi = true;
+                while let Some((a, b, len, _)) = self.lang.splits[rest.kind as usize] {
+                    let first = Token { kind: a, from: rest.from, start: rest.start, end: rest.start + len, peek: la.peek };
+                    let (r, _, _, below) = self.process(arena, &first);
+                    if self.speculative && !below.is_empty() { return Outcome::Abort; }
+                    let Some((v, _)) = r.first() else { break };
+                    let state = self.entries[v.top as usize].state;
+                    let leaf = self.make_leaf(arena, &first, state, true);
+                    self.versions.clear();
+                    for (v, a) in r {
+                        let Action::Shift(state) = a else { continue };
+                        let top = self.push(Entry { state, extra: false, item: leaf, prev: v.top, end: first.end });
+                        self.versions.push(Version { top, ..v });
+                    }
+                    self.la_newline = false;
+                    rest = Token { kind: b, from: first.end, start: first.end, end: la.end, peek: la.peek };
+                }
+                if rest.start > la.start {
+                    let (r, _, _, below) = self.process(arena, &rest);
+                    if self.speculative && !below.is_empty() { return Outcome::Abort; }
+                    if !r.is_empty() { alt = Some((rest, true, r)); }
+                }
+                self.la_newline = newline;
+                self.versions = base;
+            }
             // A keyword read as the word token: where nothing takes the
             // keyword, or (a contextual keyword) as a second reading.
-            let mut alt: Option<(Token, Vec<(Version, Action)>)> = None;
             if self.keep_entries && let Some(word) = self.lang.word && self.lang.keywords.get(la.kind as usize).is_some_and(|&k| k != 0) {
                 let w = Token { kind: word, ..la };
                 if ready.is_empty() && accepted.is_empty() && below.is_empty() {
@@ -301,7 +335,7 @@ impl<'l> Parser<'l> {
                         self.versions = words;
                         self.multi = true;
                         let (r2, a2, _, b2) = self.process(arena, &w);
-                        if !r2.is_empty() && a2.is_empty() && b2.is_empty() { alt = Some((w, r2)); }
+                        if !r2.is_empty() && a2.is_empty() && b2.is_empty() { alt = Some((w, split, r2)); }
                     }
                     self.versions = base;
                     self.multi = true;
@@ -360,7 +394,7 @@ impl<'l> Parser<'l> {
                 continue;
             }
             // Some versions are ready to shift.
-            let mut alt_ready = match &mut alt { Some((_, r)) => core::mem::take(r), None => Vec::new() };
+            let mut alt_ready = match &mut alt { Some((_, _, r)) => core::mem::take(r), None => Vec::new() };
             self.versions = ready.iter().chain(&alt_ready).map(|(v, _)| *v).collect();
             if !skipped.is_empty() {
                 // Tokens skipped before this one: an error node, as an
@@ -414,7 +448,7 @@ impl<'l> Parser<'l> {
                 let top = self.push(Entry { state, extra, item: leaf, prev: v.top, end: la.end });
                 next.push(Version { top, ..v });
             }
-            if let Some((w, _)) = alt {
+            if let Some((w, split, _)) = alt {
                 // The other reading's leaf, for the versions that took it.
                 let state = alt_ready.iter().find(|(_, a)| matches!(a, Action::Shift(_))).map_or(0, |(v, _)| self.entries[v.top as usize].state);
                 let leaf = self.make_leaf(arena, &w, state, split);

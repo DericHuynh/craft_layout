@@ -40,8 +40,9 @@ pub struct Language {
     pub(crate) lexer: Lexer,
     /// Per terminal: an extra.
     pub(crate) extra: Vec<bool>,
-    /// Per terminal: split into (first, second, the first's length).
-    pub(crate) splits: Vec<Option<(Sym, Sym, u32)>>,
+    /// Per terminal: split into (first, second, the first's length), and
+    /// whether also where the whole fits ([`Grammar::split_either`]).
+    pub(crate) splits: Vec<Option<(Sym, Sym, u32, bool)>>,
     pub(crate) skeleton: Option<SkeletonTokens>,
     /// Per symbol: makes a node (else its children go to the parent).
     pub(crate) visible: Vec<bool>,
@@ -74,9 +75,9 @@ impl Grammar {
         let mut extra = vec![false; t];
         for &e in &low.extras { if (e as usize) < t { extra[e as usize] = true; } }
         let mut splits = vec![None; t];
-        for &(tok, a, b) in &low.splits {
+        for &(tok, a, b, either) in &low.splits {
             let len = low.literals.iter().find(|(s, _)| *s == a).map_or(1, |(_, text)| text.len() as u32);
-            splits[tok as usize] = Some((a, b, len));
+            splits[tok as usize] = Some((a, b, len, either));
         }
         let skeleton = low.skeleton.as_ref().map(|(open, close, d, after)| {
             let mut depth = vec![0i8; t];
@@ -147,7 +148,7 @@ impl Language {
         for sp in &self.splits {
             match sp {
                 None => w.u8(0),
-                Some((a, b, n)) => { w.u8(1); w.u16(*a); w.u16(*b); w.u32(*n); }
+                Some((a, b, n, either)) => { w.u8(1 + *either as u8); w.u16(*a); w.u16(*b); w.u32(*n); }
             }
         }
         match &self.skeleton {
@@ -206,7 +207,7 @@ impl Language {
         for _ in 0..n {
             splits.push(match r.u8()? {
                 0 => None,
-                _ => Some((r.u16()?, r.u16()?, r.u32()?)),
+                f => Some((r.u16()?, r.u16()?, r.u32()?, f == 2)),
             });
         }
         let skeleton = match r.u8()? {
@@ -237,7 +238,7 @@ impl Language {
             && word.is_none_or(|w| (w as usize) < terminals)
             && asi.is_none_or(|a| (a as usize) < nsyms && a as usize >= terminals)
             && asi_closers.len() == terminals
-            && splits.iter().flatten().all(|&(a, b, _)| (a as usize) < terminals && (b as usize) < terminals)
+            && splits.iter().flatten().all(|&(a, b, ..)| (a as usize) < terminals && (b as usize) < terminals)
             && skeleton.as_ref().is_none_or(|sk| sk.depth.len() == terminals && sk.after.len() == terminals)
             && prods.iter().all(|p| (p.lhs as usize) < nsyms && p.lhs as usize >= terminals && p.at as usize + p.len as usize <= steps.len())
             && steps.iter().all(|s| (s.sym as usize) < nsyms && (s.alias as usize) < kinds.len() && (s.field as usize) <= fields.len())

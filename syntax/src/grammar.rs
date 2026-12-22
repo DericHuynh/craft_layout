@@ -161,7 +161,7 @@ pub struct Grammar {
     pub(crate) tokens: Vec<NamedToken>,
     pub(crate) extras: Vec<String>,
     pub(crate) whitespace: fn(u8) -> bool,
-    pub(crate) splits: Vec<(String, String, String)>,
+    pub(crate) splits: Vec<(String, String, String, bool)>,
     pub(crate) skeleton: Option<Skeleton>,
     /// Named tokens shown as anonymous (keywords found by a scanner).
     pub(crate) anonymous: Vec<String>,
@@ -268,7 +268,13 @@ impl Grammar {
     /// Where `token` is not expected but `first` is, the parser reads it
     /// as `first` then `second` (`>>` closing two generic lists).
     pub fn split(&mut self, token: &str, first: &str, second: &str) -> &mut Self {
-        self.splits.push((token.to_string(), first.to_string(), second.to_string()));
+        self.splits.push((token.to_string(), first.to_string(), second.to_string(), false));
+        self
+    }
+    /// As [`Grammar::split`], and read both ways where both fit, the parse
+    /// forking (`f<A<B>>(c)`: a call, or a shift between two comparisons).
+    pub fn split_either(&mut self, token: &str, first: &str, second: &str) -> &mut Self {
+        self.splits.push((token.to_string(), first.to_string(), second.to_string(), true));
         self
     }
     /// The skeleton pass's brackets and region starts (parallel parsing).
@@ -358,7 +364,7 @@ pub(crate) struct Lowered {
     pub asi: Option<(Sym, Vec<Sym>)>,
     pub extras: Vec<Sym>,
     pub whitespace: fn(u8) -> bool,
-    pub splits: Vec<(Sym, Sym, Sym)>,
+    pub splits: Vec<(Sym, Sym, Sym, bool)>,
     pub skeleton: Option<(Vec<Sym>, Vec<Sym>, u32, Vec<Sym>)>,
 }
 
@@ -524,7 +530,7 @@ impl Grammar {
         // the literals only extras, splits or the skeleton name.
         let mut lits = Vec::new();
         for (_, r) in &self.rules { collect_literals(r, &mut lits); }
-        for (_, a, b) in &self.splits {
+        for (_, a, b, _) in &self.splits {
             for t in [a, b] { if !lits.contains(t) && !self.tokens.iter().any(|n| &n.name == t) { lits.push(t.clone()) } }
         }
         let mut literals = Vec::new();
@@ -536,7 +542,7 @@ impl Grammar {
         }
         // Split tokens not used in rules (`>>` may be an operator, or
         // only ever split) are terminals too.
-        for (t, _, _) in &self.splits {
+        for (t, ..) in &self.splits {
             if !syms.contains_key(&lit_key(t)) && !self.tokens.iter().any(|n| &n.name == t) {
                 let sym = kinds.len() as Sym;
                 kinds.push(KindInfo { name: t.clone(), named: false, visible: true });
@@ -618,7 +624,7 @@ impl Grammar {
         let lit = |name: &str| -> Result<Sym, GrammarError> {
             low.syms.get(&lit_key(name)).or_else(|| low.syms.get(name)).copied().map(renumber).ok_or_else(|| GrammarError::Undefined(name.to_string()))
         };
-        let splits = self.splits.iter().map(|(t, a, b)| Ok((lit(t)?, lit(a)?, lit(b)?))).collect::<Result<Vec<_>, GrammarError>>()?;
+        let splits = self.splits.iter().map(|(t, a, b, either)| Ok((lit(t)?, lit(a)?, lit(b)?, *either))).collect::<Result<Vec<_>, GrammarError>>()?;
         let skeleton = match &self.skeleton {
             None => None,
             Some(sk) => {

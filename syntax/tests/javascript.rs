@@ -150,6 +150,16 @@ fn a_line_break_ends_what_may_not_go_on_after_it() {
     ]);
 }
 
+#[test]
+fn a_shift_operator_also_closes_two_type_lists() {
+    check_forms(&typescript::language(), &[
+        ("a.b<A.C<B>>()", "(call_expression function: (member_expression"),
+        ("a.b<A.C<B.D<E>>>()", "(call_expression function: (member_expression"),
+        ("x = a < b.c >> d", "right: (binary_expression left: (identifier) right: (binary_expression"),
+        ("a >>> b.c >> d.e", "(binary_expression left: (binary_expression"),
+    ]);
+}
+
 /// Vendored bundles whose syntax the subset does not cover.
 const JS_EXCEPTIONS: &[&str] = &[];
 
@@ -188,7 +198,7 @@ fn reparses_equal_fresh_parses() {
     }
     let lang = typescript::language();
     for seed in 0..seeds(2) {
-        check_random_edits(&lang, TS, &["<", ">", ":", "type", "|", "?", "\n", ";", "{", "}", "x", "!", "[", "]", "break "], seed, 60);
+        check_random_edits(&lang, TS, &["<", ">", ":", "type", "|", "?", "\n", ";", "{", "}", "x", "!", "[", "]", "break ", "A.B<C.D<E>>(", ">>"], seed, 60);
     }
 }
 

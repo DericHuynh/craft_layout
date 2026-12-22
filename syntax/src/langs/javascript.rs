@@ -111,7 +111,7 @@ pub fn build(d: Dialect) -> Grammar {
         .whitespace(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
         .skeleton(&["{", "(", "["], &["}", ")", "]"], 0, &["}", ";"]);
     if d.types {
-        g.split(">>", ">", ">").split(">>>", ">", ">>").split(">=", ">", "=").split(">>=", ">", ">=");
+        g.split_either(">>", ">", ">").split_either(">>>", ">", ">>").split_either(">=", ">", "=").split_either(">>=", ">", ">=");
     }
     g
 }
