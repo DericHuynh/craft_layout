@@ -4,7 +4,7 @@
 
 #[allow(unused_imports)]
 use super::*;
-use craft_planes::Bindings;
+use craft_planes::host::Bindings;
 use crate::blame::Target;
 
 type Family<T, D> = Bindings<T, At<D>, Brand<'static>>;
@@ -136,8 +136,8 @@ impl Target for StyleAt {
 }
 
 /// A template's row table, and a site of it.
-pub(super) type Table<'b> = craft_planes::RowTable<Brand<'b>>;
-pub(super) type SiteOf<'b, T, D> = craft_planes::Site<T, D, Brand<'b>>;
+pub(super) type Table<'b> = craft_planes::host::RowTable<Brand<'b>>;
+pub(super) type SiteOf<'b, T, D> = craft_planes::host::Site<T, D, Brand<'b>>;
 
 /// A styled element and its site. The rule captures its conditions.
 /// Skip the first delivery when the element already has that style.

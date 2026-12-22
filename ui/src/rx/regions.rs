@@ -475,7 +475,7 @@ impl<'c> core::ops::Index<RowIndex<'c>> for Ctx<'c> {
     }
 }
 
-/// The places of a delta region's rows, in runs (`craft_planes::runs`):
+/// The places of a delta region's rows, in runs (`craft_planes::host::runs`):
 /// each row has a slot, and its place is its base plus its run's shift.
 /// A row placed or taken out moves those after it by their runs. Each
 /// row's index cell reads its run's version (`versions`), bumped when the
@@ -483,7 +483,7 @@ impl<'c> core::ops::Index<RowIndex<'c>> for Ctx<'c> {
 /// nothing, and one that is read is computed again only with its run.
 #[derive(Default)]
 struct RowPlaces {
-    runs: craft_planes::runs::SlotRuns<i64>,
+    runs: craft_planes::host::runs::SlotRuns<i64>,
     base: Vec<i64>,
     free: Vec<u32>,
     slots: u32,

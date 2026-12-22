@@ -4,7 +4,7 @@
 //! and the splice types lists replay. (The pool's `fill`, `map_with` and
 //! `scope` are in `tests/parallel.rs`.)
 
-use craft_planes::{apply_splices, root, Cx, MemberSet, PersistentSet, Splice, SpliceLog};
+use craft_planes::{host::{apply_splices, PersistentSet, Splice, SpliceLog}, root, Cx, MemberSet};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;

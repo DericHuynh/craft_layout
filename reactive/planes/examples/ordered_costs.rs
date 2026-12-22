@@ -1,6 +1,6 @@
 //! Maintenance across a tree capacity boundary, block splits, and removals.
 //! Run with cargo run --release --example ordered_costs
-use craft_planes::{Cx, Ranked};
+use craft_planes::{Cx, host::Ranked};
 use std::{cell::Cell, hint::black_box, rc::Rc, time::Instant};
 
 fn main() {

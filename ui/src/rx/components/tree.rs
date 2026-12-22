@@ -17,7 +17,7 @@ use super::SelectionValue;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 #[allow(unused_imports)]
-use craft_planes::Order as _;
+use craft_planes::host::Order as _;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -1323,7 +1323,7 @@ pub(super) struct Shown<'b, K: 'static> {
     pub(super) shown: crate::rx::Derived<'b, u64>,
 }
 
-impl<'b, K: Ord + Clone + 'static> craft_planes::Order<K, crate::rx::Brand<'b>> for Shown<'b, K> {
+impl<'b, K: Ord + Clone + 'static> craft_planes::host::Order<K, crate::rx::Brand<'b>> for Shown<'b, K> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx[self.shown] }
     fn changed(&self, cx: &Ctx<'b>, _: u64) -> (Option<Vec<K>>, u64) { (None, cx[self.shown]) }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {

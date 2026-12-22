@@ -25,7 +25,7 @@ use crate::rx::Splice;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
-use craft_planes::Ranked;
+use craft_planes::host::Ranked;
 
 /// An item's place among its siblings at each level, from the top.
 type Path = Vec<u32>;

@@ -12,4 +12,4 @@
 //! changed.
 
 /// A set of line (or token) keys.
-pub type LineSet = craft_planes::PersistentSet<u64>;
+pub type LineSet = craft_planes::host::PersistentSet<u64>;

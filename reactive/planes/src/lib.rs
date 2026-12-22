@@ -51,7 +51,8 @@ mod group_by;
 pub use map_fold::MapChain;
 pub use group_by::Groups;
 mod sort_by;
-pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick, Same};
+pub use chain::{Chain, Ordered, Bag, Stage, Same};
+use chain::Agg;
 mod project;
 pub use project::{Collection, Draft, Entry};
 #[cfg(feature = "diagnostics")]
@@ -64,9 +65,8 @@ mod bindings;
 #[cfg(feature = "std")]
 pub use cycle::Cycle;
 pub use idle::{ByKey, CellAt};
-pub use bindings::{Bindings, Binding, Fenced, SharedCompute};
 mod rows;
-pub use rows::{RowTable, Site};
+pub mod host;
 mod app;
 pub use app::{App, Lens, LensPlace, LensPlaceMut, lens};
 mod idle;
@@ -83,11 +83,12 @@ mod stack;
 mod cycle;
 #[cfg(feature = "std")]
 pub use trace::panicking;
-pub use tasks::{NotReady, RequestPhase};
+pub use tasks::NotReady;
 #[cfg(feature = "std")]
 pub use tasks::{track, untrack};
 mod actions;
 mod work;
+#[doc(hidden)]
 pub mod unified;
 pub use work::{Cancellation, CancelGuard, Mutation, staged, try_staged};
 pub use futures_core::Stream;
@@ -99,19 +100,15 @@ mod par;
 #[cfg(feature = "std")]
 mod shared;
 mod measured;
-pub mod runs;
-pub use measured::Measured;
+mod runs;
 mod rank_step;
 mod effect_bits;
 use effect_bits::{CHECK, DEAD, DIRTY, PENDING, visit_bits};
 mod ranked;
-pub use ranked::Ranked;
 mod members;
 pub use members::{Members, MemberSet, KeySet};
 mod pset;
-pub use pset::PersistentSet;
 mod splice;
-pub use splice::{Splice, SpliceLog, Order, apply_splices};
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
 #[cfg(feature = "std")]

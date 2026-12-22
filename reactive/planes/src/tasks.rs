@@ -821,6 +821,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Hold the question's sources, so a previous result can still be
     /// displayed with a live activity indicator while its key stays coherent.
+    #[doc(hidden)]
     pub fn replace_request<T,K,H: Under<B>>(&mut self, value: Input<Option<T>,H>, key: Derived<K,H>) {
         let (v,k) = (value.of(self), key.of(self));
         self.g.get_mut().tasks.replacing.insert(v,k);
@@ -829,6 +830,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Associate a portable, optional resource input with the same hold
     /// and probe machinery as tracked async cells. Ready needs no entry.
+    #[doc(hidden)]
     pub fn request_phase<T, H: Under<B>>(&mut self, value: Input<Option<T>,H>, phase: RequestPhase) {
         let x = value.of(self);
         let t = &mut self.g.get_mut().tasks;

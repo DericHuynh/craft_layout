@@ -165,7 +165,7 @@ pub(crate) struct Flat {
     /// A sticky bit can only cause an extra visit. Unsnapped trees keep
     /// this empty, and changing scale rebuilds the tree.
     ties: Vec<u8>,
-    /// The children of long stacks in runs (`craft_planes::runs`): a
+    /// The children of long stacks in runs (`craft_planes::host::runs`): a
     /// child's corner (`Rects::placed`) and published rectangle add its run's
     /// shift, so a stretch of siblings moves at once.
     /// The runs are the rectangles' (`Rects`): a run's shift is added to
@@ -867,7 +867,7 @@ impl Flat {
             let published = &mut published;
             // Writes slot `c`'s base (its run's shift `by`), its run's stamp
             // moved where it changed.
-            let mut each = |runs: &mut craft_planes::runs::SlotRuns<Two>, c: u32, base: XyRect, by: Two| if rects.put(c, Some(base), by) { runs.touch(c); *published += 1; };
+            let mut each = |runs: &mut craft_planes::host::runs::SlotRuns<Two>, c: u32, base: XyRect, by: Two| if rects.put(c, Some(base), by) { runs.touch(c); *published += 1; };
             let visited = &mut visited;
             let mut visit = |node: FlatNode, r: [Len; 4]| -> WalkStep {
                 *visited += 1;
@@ -947,7 +947,7 @@ impl Flat {
                             // (as for the members of the runs after).
                             // `first` and every sibling after it move by `by`;
                             // false if `first` is in no runs.
-                            let mut shift = |runs: &mut craft_planes::runs::SlotRuns<Two>, first: u32, by: [Len; 2]| -> bool {
+                            let mut shift = |runs: &mut craft_planes::host::runs::SlotRuns<Two>, first: u32, by: [Len; 2]| -> bool {
                                 if by == [0, 0] { return true; }
                                 let mut partial: Vec<u32> = Vec::new();
                                 if !runs.shift_from(first, Two(by), |c, by| { rects.rebase(c, by); partial.push(c); }) { return false; }

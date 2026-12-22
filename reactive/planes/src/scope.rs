@@ -397,10 +397,12 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// lifetime only bounds the scope's (`'p: 's`), and nothing it makes
     /// names it.
     #[inline(always)]
+    #[doc(hidden)]
     pub fn flat(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's>> { self.child() }
 
     /// [`flat`](Self::flat), shared.
     #[inline(always)]
+    #[doc(hidden)]
     pub fn flat_ref(&self) -> &Cx<M, Fresh<'r, 's, 's>> {
         // SAFETY: as `child`: the same type up to lifetimes.
         unsafe { &*(self as *const Self as *const Cx<M, Fresh<'r, 's, 's>>) }
@@ -410,6 +412,7 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// within (`'t: 's`), typed by its brand ([`enter`](Self::enter) from
     /// a handler of an inner scope): what `f` makes is that scope's and
     /// holds only what outlives it. `None` if the scope has ended.
+    #[doc(hidden)]
     pub fn enter_outer<'t, 'q, R>(&mut self, scope: Scope<Fresh<'r, 't, 'q>>, f: impl FnOnce(&mut Cx<M, Fresh<'r, 't, 'q>>) -> R) -> Option<R> where 't: 's {
         // SAFETY: the same type up to lifetimes; the outer brand only lets
         // `f` keep what outlives the outer scope, whose handles hold here.

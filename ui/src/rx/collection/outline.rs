@@ -21,7 +21,7 @@ use crate::rx::{Ctx, Groups, Projection, Selection, Splice};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::ops::Bound;
-use craft_planes::Ranked;
+use craft_planes::host::Ranked;
 
 /// A row of an outline.
 #[derive(Clone, Debug, PartialEq, Eq)]

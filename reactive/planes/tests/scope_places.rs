@@ -3,7 +3,7 @@
 //! the scope made, not what the graph holds. What outlives a scope and
 //! read something of it is told, and never takes the next owner of the
 //! place for the last.
-use craft_planes::{Bindings, Cx, Derived, Family, Input, Keyed, Local, Model, Projection, fresh, root};
+use craft_planes::{host::Bindings, Cx, Derived, Family, Input, Keyed, Local, Model, Projection, fresh, root};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

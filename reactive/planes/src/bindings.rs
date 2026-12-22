@@ -150,6 +150,7 @@ impl<'r, 's, 'p, T, D> SharedCompute<T, D, Fresh<'r, 's, 'p>> {
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A family of bindings delivering `T` to targets `D` through
     /// `deliver(cx, target, value)`.
+    #[doc(hidden)]
     pub fn bindings<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&mut Cx<M, B>, &mut D, &T)) -> Bindings<T, D, B> {
         self.bindings_around(deliver, |_, f| f())
     }
@@ -157,6 +158,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The same, each compute run inside `around(target, compute)`: what
     /// the family's computes share runs there once (a host enters the
     /// contexts a binding was built under, kept in its target).
+    #[doc(hidden)]
     pub fn bindings_around<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&mut Cx<M, B>, &mut D, &T), around: fn(&D, &mut dyn FnMut())) -> Bindings<T, D, B> {
         self.before_write();
         let col: Box<dyn Ops<M, B> + '_> = Box::new(BindCol::<M, B, T, D> { fam: core::cell::Cell::new(0), deliver, around, rules: Chunks::new(), vals: Chunks::new(), shared: core::cell::UnsafeCell::new(Vec::new()) });
@@ -170,6 +172,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// what the host reads in its round hook (a UI's styles and words of
     /// elements just made, which its layout reads).
     /// [`fresh_fenced`](Self::fresh_fenced) says whether any wait.
+    #[doc(hidden)]
     pub fn fence(&mut self, family: impl Fenced<B>) {
         let fam = family.fam(self);
         self.g.get_mut().fams[fam as usize].fenced = true;
@@ -180,6 +183,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// host's round hook holds what would read what they write, such as a
     /// layout before the styles of elements just made. Changes to members
     /// that have delivered do not hold it. O(families pending).
+    #[doc(hidden)]
     pub fn fresh_fenced(&self) -> bool {
         let g = self.gr();
         g.pending.iter().any(|&f| g.fams[f as usize].fresh)
@@ -188,16 +192,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Whether any member waits to deliver in the round about to run: a
     /// host's round hook that would rather do its work once, when the
     /// flush has nothing else left, holds it while this says so.
+    #[doc(hidden)]
     pub fn round_pending(&self) -> bool { !self.gr().pending.is_empty() }
 
     /// The round of the flush running, from 0 (0 outside one): a host's
     /// round hook can tell a flush that keeps going (feedback) from one
     /// settling.
+    #[doc(hidden)]
     pub fn round_number(&self) -> u32 { self.gr().round_now }
 
     /// Binds `target` to `compute` in family `family`: its first value is
     /// delivered when this transaction ends (now, outside one), later ones
     /// when they change. It goes with the scope being built.
+    #[doc(hidden)]
     pub fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Binding<B> {
         let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = Box::new(move |cx| hot::call(|| compute(cx)));
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
@@ -209,6 +216,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A compute bindings of `family` share, given each binding's target
     /// (`bind_shared`): one closure for many members. It lives until
     /// `unshare` and its last binding are both gone.
+    #[doc(hidden)]
     pub fn share<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, compute: impl Fn(&Cx<M, B>, &D) -> T + Holds<M> + Outlives<B>) -> SharedCompute<T, D, B> {
         self.check_at(family.stamp, id(family.fam, WHOLE));
         let compute: Box<dyn Fn(&Cx<M, B>, &D) -> T + '_> = Box::new(move |cx, target| hot::call(|| compute(cx, target)));
@@ -228,6 +236,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A binding of `target` to shared compute `shared` (as `bind`), not
     /// owned by the scope being built: its owner ends it (`cx.dispose`),
     /// as a region does a row's.
+    #[doc(hidden)]
     pub fn bind_shared<T: PartialEq + 'static, D: 'static>(&mut self, shared: SharedCompute<T, D, B>, target: D) -> Binding<B> {
         self.check_at(shared.stamp, id(shared.fam, WHOLE));
         let col = self.bind_col::<T, D>(shared.fam);
@@ -241,6 +250,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Ends shared compute `shared`: no binding may be made of it again,
     /// and it goes with its last binding (now, if it has none).
+    #[doc(hidden)]
     pub fn unshare<T: PartialEq + 'static, D: 'static>(&mut self, shared: SharedCompute<T, D, B>) {
         // Its family ended already, and took it.
         if !self.alive_at(shared.stamp, id(shared.fam, WHOLE)) { return; }
@@ -261,6 +271,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// [`bind`](Self::bind) with a compute already boxed (a builder's):
     /// kept as it is, not boxed again.
+    #[doc(hidden)]
     pub fn bind_boxed<'a, T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: Box<dyn Fn(&Cx<M, B>) -> T + 'a>) -> Binding<B> where Box<dyn Fn(&Cx<M, B>) -> T + 'a>: Outlives<B> {
         // SAFETY: it outlives the brand (`Outlives<B>`), and the binding
         // ends with the scope being built; only the bound changes.

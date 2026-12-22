@@ -57,7 +57,7 @@ reactive graph, generic over the style language (`Grammar`; craft_ui's is
 (an element whose declarations craft_flat does not carry is laid out as a
 plain stack, with a warning). Rectangles are kept from each element's parent corner
 (`craft_scene::Rects`), so a subtree that moves keeps its own; long lists
-keep their rows in runs (`craft_planes::runs::SlotRuns`) that shift
+keep their rows in runs (`craft_planes::host::runs::SlotRuns`) that shift
 together, so inserting or removing a row moves the rows after it at once.
 The store reads the changed rectangles and the shifted runs after each
 pass (`Elements::publish`).

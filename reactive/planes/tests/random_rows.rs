@@ -1,6 +1,7 @@
 //! Rows, sites and bindings, with panics and without.
 //! `SEEDS` runs more of them (`FROM` the first).
 #![allow(clippy::all)]
+use craft_planes::host::{Binding, SharedCompute};
 use craft_planes::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};

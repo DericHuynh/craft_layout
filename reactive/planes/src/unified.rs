@@ -78,6 +78,7 @@ pub struct Unified<'c, B: Brand>(&'c mut Cx<Local, B>);
 
 impl<B: Brand> Cx<Local, B> {
     /// Try the owned transaction API without changing ordinary transaction calls.
+    #[doc(hidden)]
     pub fn unified(&mut self) -> Unified<'_, B> {
         Unified(self)
     }

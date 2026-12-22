@@ -27,7 +27,7 @@ pub struct Edit {
 
 /// A change to a list by place, as a windowed list replays it (craft_planes'
 /// shared shape): the item at a place went out, or an item came in at one.
-pub use craft_planes::Splice;
+pub use craft_planes::host::Splice;
 
 /// What a reparse changed.
 #[derive(Clone, Debug, Default)]

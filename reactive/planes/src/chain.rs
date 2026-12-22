@@ -54,9 +54,11 @@ impl<K, V, B: Brand, M: Mode> Chain<K, V, Same, B, M> {
 pub trait Stage<M: Mode, B: Brand, K, V> {
     /// What it gives for an entry.
     type Out;
+    #[doc(hidden)]
     /// Whether replacing a stored slot must still visit its previous item
     /// for callbacks or dependencies. Only an identity stage can skip it.
     fn visits_previous(&self) -> bool { true }
+    #[doc(hidden)]
     /// Runs it on entry `k`: `then`'s result, or `None` if it leaves the entry
     /// out.
     fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&Self::Out) -> R) -> Option<R>;

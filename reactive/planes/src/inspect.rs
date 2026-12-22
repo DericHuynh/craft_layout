@@ -86,6 +86,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Direct reads so far in the current rule, as diagnostic (family, slot)
     /// coordinates. They are local to this graph, may be reused, and confer no
     /// access to the cells. Does not run a rule or subscribe to anything.
+    #[doc(hidden)]
     pub fn running_sources(&self) -> Vec<(u32, u32)> {
         let g = self.gr();
         // A thread of `settle` keeps its rule's reads elsewhere.
@@ -113,6 +114,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// (the `audit` feature): it runs every clean rule once, untracked, and
     /// changes nothing.
     #[cfg(feature = "audit")]
+    #[doc(hidden)]
     pub fn __audit(&self) -> Vec<Mismatch> {
         let mut out = Vec::new();
         let n = self.gr().fams.len();
@@ -147,6 +149,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// - every clean derived cell is its rule run again (`__audit`: the
     ///   from-scratch value, `consistency.rs`).
     #[cfg(feature = "oracle")]
+    #[doc(hidden)]
     pub fn __oracle(&self) -> Vec<alloc::string::String> {
         let mut bad = Vec::new();
         let g = self.gr();
@@ -179,6 +182,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Live cells by kind.
+    #[doc(hidden)]
     pub fn __census(&self) -> Census {
         let mut c = Census::default();
         for fam in self.gr().fams.0.iter() {
@@ -207,6 +211,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// flush instead of panicking: a host that flushes once a frame (a UI)
     /// keeps a self-feeding effect from hanging it, each frame running it
     /// a bounded number of times.
+    #[doc(hidden)]
     pub fn defer_past_round_limit(&mut self, defer: bool) { self.g.get_mut().round_defer = defer; }
 
     /// `hook` runs before each round of a flush, and before its end (a
@@ -214,10 +219,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// round, so a host can bring derived outside state up to date (a
     /// UI's layout, after the effects that edit its tree) and let the
     /// rules reading it run in the same flush.
+    #[doc(hidden)]
     pub fn on_round(&mut self, hook: fn(&mut Self)) { self.g.get_mut().round_hook = Some(hook); }
 
     /// Whether a flush stopped at the round limit (effects left for the
     /// next) since this was last asked: the host's frame should end there.
+    #[doc(hidden)]
     pub fn take_deferred(&mut self) -> bool { core::mem::take(&mut self.g.get_mut().deferred) }
 
     /// A flush reached its round limit: the effects still pending are

@@ -29,7 +29,7 @@
 
 #[allow(unused_imports)]
 use super::*;
-use craft_planes::Ranked;
+use craft_planes::host::Ranked;
 
 /// A row's item in a collection: the entry itself (the engine's
 /// [`Entry`](craft_planes::Entry)). `cx[entry]` reads it (tracking that
@@ -207,7 +207,7 @@ impl<K: Ord + Clone + 'static, C: Clone + 'static, St: Default> Tally<K, C, St> 
 /// A change to a list's order by place, as a windowed list replays it on
 /// its rows' heights (craft_planes' shared shape).
 #[doc(hidden)]
-pub use craft_planes::Splice;
+pub use craft_planes::host::Splice;
 
 /// `key`'s entry in `sorted` moved from rank `old` to rank `new` (either
 /// none): the splices that does.
@@ -228,7 +228,7 @@ fn place<S: Ord + Clone, K: Ord + Clone>(sorted: &mut Ranked<(S, K)>, key: &K, o
 }
 
 /// The splices of an order's last catch-ups (craft_planes' `SpliceLog`).
-type Log<T> = craft_planes::SpliceLog<T>;
+type Log<T> = craft_planes::host::SpliceLog<T>;
 
 /// A collection's entries in groups ([`Ui::group_by`]): each group's
 /// entries in the source's order, the groups in their own. A group is
@@ -348,20 +348,20 @@ pub trait Shown<'b, K, V> {
 
 /// What a delta region reads of a list kept per changed key: which keys
 /// changed since a count, and where a key now stands. craft_planes'
-/// [`Order`](craft_planes::Order) in this view's context: implement that
+/// [`Order`](craft_planes::host::Order) in this view's context: implement that
 /// one (for `Brand<'b>`); every implementation is one of these.
 #[doc(hidden)]
-pub trait Order<'b, K>: craft_planes::Order<K, Brand<'b>> {}
-impl<'b, K, T: craft_planes::Order<K, Brand<'b>> + ?Sized> Order<'b, K> for T {}
+pub trait Order<'b, K>: craft_planes::host::Order<K, Brand<'b>> {}
+impl<'b, K, T: craft_planes::host::Order<K, Brand<'b>> + ?Sized> Order<'b, K> for T {}
 
-impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> craft_planes::Order<K, Brand<'b>> for &'s Selection<'s, K, V, S> {
+impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> craft_planes::host::Order<K, Brand<'b>> for &'s Selection<'s, K, V, S> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.ranks, u64::MAX).1 }
     fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
         self.catch_up(cx, true);
         cx.changed_since(self.ranks, since)
     }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
-        let i = craft_planes::Order::place(self, cx, key)?;
+        let i = craft_planes::host::Order::place(self, cx, key)?;
         Some(self.sorted(cx, |s| s.nth(i + 1).map(|(_, k)| k.clone())))
     }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { Selection::keys(self, cx) }
@@ -385,7 +385,7 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>
     }
 }
 
-impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> craft_planes::Order<K, Brand<'b>> for Group<'b, K, V, G, R> {
+impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> craft_planes::host::Order<K, Brand<'b>> for Group<'b, K, V, G, R> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.groups.of, u64::MAX).1 }
     fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
         self.groups.read(cx, |_| ());

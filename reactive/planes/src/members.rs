@@ -47,7 +47,7 @@ pub trait MemberSet<K>: PartialEq + Clone {
     /// Calls `f` with each key in exactly one of `self` and `old` (an
     /// earlier version of the set), when the set can find them cheaper
     /// than by walking both lists: whether it did. A persistent set
-    /// ([`PersistentSet`](crate::PersistentSet)) walks only where two
+    /// ([`PersistentSet`](crate::host::PersistentSet)) walks only where two
     /// versions stop sharing nodes. `false` (the default): the members
     /// find the change by `listed` or by asking.
     fn changes_since(&self, _old: &Self, _f: &mut dyn FnMut(&K)) -> bool { false }

@@ -126,7 +126,7 @@ impl<B: Brand> Copy for RowTable<B> {}
 pub struct Site<T, D, B: Brand = Dynamic> { fam: u32, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
 impl<T, D, B: Brand> Clone for Site<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Site<T, D, B> {}
-impl<T, D, B: Brand> crate::Fenced<B> for Site<T, D, B> { fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32 { cx.check_at(self.stamp, id(self.fam, WHOLE)); self.fam } }
+impl<T, D, B: Brand> crate::bindings::Fenced<B> for Site<T, D, B> { fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32 { cx.check_at(self.stamp, id(self.fam, WHOLE)); self.fam } }
 
 impl<'r, 's, 'p> RowTable<Fresh<'r, 's, 'p>> {
     /// This table as one of a scope within its own.
@@ -141,6 +141,7 @@ impl<'r, 's, 'p, T, D> Site<T, D, Fresh<'r, 's, 'p>> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A table of rows, ending with the scope being built (and its sites).
+    #[doc(hidden)]
     pub fn row_table(&mut self) -> RowTable<B> {
         self.before_write();
         let col: Box<dyn Ops<M, B> + '_> = Box::new(FanCol);
@@ -152,6 +153,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// delivered by `deliver(cx, target, value)` when they change (each
     /// time they run, unless `keep`: a delivery that compares for itself
     /// keeps no copy of the value).
+    #[doc(hidden)]
     pub fn site<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(
         &mut self,
         table: RowTable<B>,
@@ -183,6 +185,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// A new row of `table`: its slot, its edge what `reads` reads (the
     /// row's own values: its entry).
+    #[doc(hidden)]
     pub fn add_row(&mut self, table: RowTable<B>, reads: impl FnOnce(&Self)) -> u32 {
         self.check_at(table.stamp, id(table.fam, WHOLE));
         let g = self.g.get_mut();
@@ -206,6 +209,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Places `target` as row `row`'s member of `site`: its first value is
     /// delivered when this transaction ends (now, outside one), later ones
     /// when it changes. It ends with its row.
+    #[doc(hidden)]
     pub fn put_member<T: PartialEq + 'static, D: 'static>(&mut self, site: Site<T, D, B>, row: u32, target: D) {
         self.check_at(site.stamp, id(site.fam, WHOLE));
         self.transaction(|cx| {
@@ -245,6 +249,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// windowed list's row reused for another key). Its edge follows, and
     /// every member of the row runs again, as when its entry changes; its
     /// targets stay.
+    #[doc(hidden)]
     pub fn rekey_row(&mut self, table: RowTable<B>, row: u32, reads: impl FnOnce(&Self)) {
         self.check_at(table.stamp, id(table.fam, WHOLE));
         self.transaction(|cx| {
@@ -261,6 +266,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Ends row `row` of `table`: its members in every site, and its edge.
+    #[doc(hidden)]
     pub fn end_row(&mut self, table: RowTable<B>, row: u32) {
         // A table ended already (its scope's end) took its rows with it.
         if !self.alive_at(table.stamp, id(table.fam, WHOLE)) { return; }

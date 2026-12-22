@@ -2,7 +2,7 @@
 //! scope, so cancellation reaches both the waiter and the producer.
 use super::*;
 use core::{cell::Cell, future::Future};
-use craft_planes::{CancelGuard, RequestPhase};
+use craft_planes::{CancelGuard, host::RequestPhase};
 
 /// Cancellable task or subscription owned by the current scope.
 pub type TaskHandle<'b> = craft_planes::Task<Brand<'b>>;

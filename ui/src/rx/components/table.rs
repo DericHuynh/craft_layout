@@ -21,7 +21,7 @@ use crate::style::Align;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 #[allow(unused_imports)]
-use craft_planes::Order as _;
+use craft_planes::host::Order as _;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -1929,19 +1929,19 @@ impl<'b, K: Ord + Clone + 'static> TableOrder<'b, K> {
     }
 }
 
-impl<'b, K: Ord + Clone + 'static> craft_planes::Order<K, crate::rx::Brand<'b>> for &'b TableOrder<'b, K> {
+impl<'b, K: Ord + Clone + 'static> craft_planes::host::Order<K, crate::rx::Brand<'b>> for &'b TableOrder<'b, K> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { self.sync(cx) }
     fn changed(&self, cx: &Ctx<'b>, _: u64) -> (Option<Vec<K>>, u64) { (None, self.sync(cx)) }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
-        let i = craft_planes::Order::place(self, cx, key)?;
-        Some(craft_planes::Order::keys_at(self, cx, i + 1, i + 2).pop())
+        let i = craft_planes::host::Order::place(self, cx, key)?;
+        Some(craft_planes::host::Order::keys_at(self, cx, i + 1, i + 2).pop())
     }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> {
-        let n = craft_planes::Order::len(self, cx);
-        craft_planes::Order::keys_at(self, cx, 0, n)
+        let n = craft_planes::host::Order::len(self, cx);
+        craft_planes::host::Order::keys_at(self, cx, 0, n)
     }
-    fn is_empty(&self, cx: &Ctx<'b>) -> bool { craft_planes::Order::len(self, cx) == 0 }
-    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) { keys.sort_by_cached_key(|k| craft_planes::Order::place(self, cx, k)); }
+    fn is_empty(&self, cx: &Ctx<'b>) -> bool { craft_planes::host::Order::len(self, cx) == 0 }
+    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) { keys.sort_by_cached_key(|k| craft_planes::host::Order::place(self, cx, k)); }
     fn source_stamp(&self, cx: &Ctx<'b>) -> u64 { self.inner.source_stamp(cx) }
     fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) { self.inner.source_changed(cx, since) }
     fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool { self.inner.in_source(cx, key) }

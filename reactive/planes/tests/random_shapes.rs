@@ -1,6 +1,7 @@
 //! Keyed collections of odd key and value types against a map.
 //! `SEEDS` runs more of them (`FROM` the first).
 #![allow(clippy::all)]
+use craft_planes::host::PersistentSet;
 use craft_planes::*;
 use std::collections::{BTreeMap, BTreeSet};
 struct Rng(u64);

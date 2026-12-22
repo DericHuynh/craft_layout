@@ -1,5 +1,5 @@
 //! Windowed lists, first class: a list keeps the height of every row it
-//! shows in one tree (`craft_planes::Measured`, docs/history/FAMILIES_UI.md
+//! shows in one tree (`craft_planes::host::Measured`, docs/history/FAMILIES_UI.md
 //! §4.3), and mounts only the rows meeting its viewport.
 //!
 //! - **Rows by place, keys from the order.** The tree holds heights by
@@ -55,7 +55,7 @@ use crate::paint::Bounds;
 use crate::style::{Styled, px};
 use alloc::collections::BTreeSet;
 use core::cell::Cell;
-use craft_planes::Measured;
+use craft_planes::host::Measured;
 
 /// A change to at least one row in `BULK` of a plain list builds the
 /// window's tree again from its measured rows (`Measured::rebuild`)
