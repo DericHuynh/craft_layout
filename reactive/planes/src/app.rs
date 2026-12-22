@@ -24,9 +24,9 @@ impl<E> App<E> {
 
     /// Handles an event in a transaction; effects deliver at its end.
     pub fn send(&mut self, event: E) {
-        let mut handler = self.handler.take().expect("`send` is not re-entered");
-        self.cx.transaction(|cx| handler(cx, event));
-        self.handler = Some(handler);
+        let App { handler, cx } = self;
+        let handler = handler.as_mut().expect("there until the app is dropped");
+        cx.transaction(|cx| handler(cx, event));
     }
 
     /// Polls the woken futures ([`Cx::poll_ready`]); how many.

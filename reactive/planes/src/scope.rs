@@ -305,11 +305,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if scope != ROOT && !sc.recs[scope as usize].live { return false; }
         let Some(f) = rec.f.take() else { return false };
         self.in_owner(scope, move |cx| {
+            // Back unless freed meanwhile, one that panics too. (Freed, the
+            // callback drops while its owner is still pinned.)
+            struct Running<'a, M: Mode, B: Brand> { cx: &'a mut Cx<M, B>, f: Option<HandlerFn<M, B>>, index: u32, generation: u32 }
+            impl<M: Mode, B: Brand> Drop for Running<'_, M, B> {
+                fn drop(&mut self) {
+                    let rec = &mut self.cx.g.get_mut().sc.handlers[self.index as usize];
+                    if rec.generation == self.generation { rec.f = self.f.take(); }
+                }
+            }
+            let mut run = Running { cx, f: Some(f), index: h.index, generation: h.generation };
+            let Running { cx, f, .. } = &mut run;
+            let f = f.as_ref().expect("taken as it ends");
             cx.transaction(|cx| f(cx, event as *const E as *const ()));
-            // Back unless freed meanwhile. In that case drop the callback
-            // while its owner is still pinned.
-            let rec = &mut cx.g.get_mut().sc.handlers[h.index as usize];
-            if rec.generation == h.generation { rec.f = Some(f); }
         });
         true
     }
