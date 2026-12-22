@@ -2719,7 +2719,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
         #[cfg(feature = "std")]
         if !EFFECT && g.has_async && !g.tasks.lent.is_empty() && self.stays(x) { return; }
-        if !EFFECT && g.looks != 0 && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].marks.clear(LOOK, s) { g.looks -= 1; self.settle_sink(x); }
+        if !EFFECT && g.looks != 0 && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].marks.clear(LOOK, s) {
+            g.looks -= 1;
+            // One that panics as it is settled: the sink is to look again.
+            let look = LookAgain(self, x);
+            self.settle_sink(x);
+            core::mem::forget(look);
+        }
         let g = self.g();
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
@@ -4709,6 +4715,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 }
 
 // ---------------------------------------------------------------- keyed
+
+/// A sink about to look at what it read: marked to do so again if a panic
+/// ends that early.
+struct LookAgain<'a, M: Mode, B: Brand>(&'a Cx<M, B>, Id);
+impl<M: Mode, B: Brand> Drop for LookAgain<'_, M, B> {
+    #[cold]
+    fn drop(&mut self) {
+        let g = self.0.g();
+        g.looks += g.fams[fam_of(self.1) as usize].marks.set(LOOK, slot_of(self.1)) as u32;
+    }
+}
 
 /// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
 /// ()>` (`Held`'s layout does not depend on its element).
