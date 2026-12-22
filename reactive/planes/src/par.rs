@@ -51,7 +51,31 @@ struct Tls {
     /// The running rule was stopped (`conflict`): if it returns all the
     /// same (it caught the unwinding), what it gives is not its value.
     stopped: bool,
+    /// Which of the round's threads this is.
+    me: usize,
 }
+
+/// A thread that has long waited in `pull`: the slot it waits for, if it
+/// still does, and the slots it is running (blocks' places and bits).
+struct Waits { on: Option<(usize, u64)>, held: Vec<(usize, u64)> }
+
+/// This thread's entry in the round's `waits`, while it waits.
+struct Waiting<'a>(&'a std::sync::Mutex<Waits>);
+
+impl<'a> Waiting<'a> {
+    #[cold]
+    fn new(rd: &'a Round, at: usize, bit: u64) -> Self {
+        let t = unsafe { &*tls() };
+        // (Those pulled may be looking at their sources, not in a run yet.)
+        let held = t.runs.iter().map(|l| (l.at as usize, l.started & !l.done))
+            .chain(t.stack.iter().filter_map(|&x| Some((rd.place(x)?, 1 << (slot_of(x) & 63))))).collect();
+        let mine = &rd.waits[t.me];
+        *mine.lock().unwrap() = Waits { on: Some((at, bit)), held };
+        Waiting(mine)
+    }
+}
+
+impl Drop for Waiting<'_> { fn drop(&mut self) { self.0.lock().unwrap().on = None; } }
 
 /// A block's run in progress on this thread (`drive`), innermost last:
 /// its place; the slots it holds (`taken` for it), of those started; the
@@ -68,7 +92,7 @@ std::thread_local! {
     static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls {
         reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
         blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
-        panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false,
+        panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false, me: 0,
     }) };
 }
 
@@ -982,6 +1006,7 @@ impl<B: Brand> Cx<Shared, B> {
         round.queues.resize_with(threads, || std::sync::Mutex::new(Vec::new()));
         round.lens.clear();
         round.lens.resize_with(threads, || Cursor(AtomicUsize::new(0)));
+        round.waits.resize_with(threads, || std::sync::Mutex::new(Waits { on: None, held: Vec::new() }));
         round.idle.clear();
         round.idle.resize_with(threads, || Cursor(AtomicUsize::new(0)));
         for w in level { round.inlvl[(round.base[w.fam as usize] + w.block) as usize] = w.bits; }
@@ -1345,19 +1370,29 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
     // (Their count starts at u32::MAX; sources settling take from it.)
     if rd.count[at << 6 | (s & 63) as usize].load(Ordering::Relaxed) > u32::MAX / 2 { return false; }
     let mut spins = 0u32;
+    let mut waiting = None;
     loop {
         if rd.fresh[at].load(Ordering::Acquire) & bit != 0 || here(at, bit, false) { return true; }
         if rd.stuck[at].load(Ordering::Acquire) & bit != 0 { return false; }
         if rd.taken[at].fetch_or(bit, Ordering::AcqRel) & bit == 0 { break; }
-        if unsafe { (*tls()).stack.contains(&x) } { return false; }
+        // (A cycle: this thread is running it, further out.)
+        let t = unsafe { &*tls() };
+        if t.stack.contains(&x) || t.runs.iter().any(|l| l.at as usize == at && l.started & !l.done & bit != 0) { return false; }
         // About to wait: nothing of this thread's held back from others
         // (and one of its own runs' slots, not started, is free to take).
         if spins == 0 { publish(rd); spins = 1; continue; }
         spins += 1;
         if spins < 128 { core::hint::spin_loop(); }
         else if spins < 160 { std::thread::yield_now(); }
-        else { std::thread::sleep(core::time::Duration::from_micros(5)); }
+        else {
+            // Threads that met on a cycle wait for each other: one that
+            // finds it out stops, and so the others.
+            if waiting.is_none() { waiting = Some(Waiting::new(rd, at, bit)); }
+            if rd.loops(at, bit) { return false; }
+            std::thread::sleep(core::time::Duration::from_micros(5));
+        }
     }
+    drop(waiting);
     // Run it here: the running rule's state kept, and back after.
     let g = cx.gr();
     let fam = &g.fams[f as usize];
@@ -1436,12 +1471,14 @@ pub(crate) struct Round {
     queues: Vec<std::sync::Mutex<Vec<Id>>>,
     /// Each queue's length, as last left (to skip empty ones unlocked).
     lens: Vec<Cursor>,
+    /// What each thread waits for (`loops`).
+    waits: Vec<std::sync::Mutex<Waits>>,
     /// Each thread's flag: out of work (its queue empty, nothing to claim).
     idle: Vec<Cursor>,
 }
 
 impl Round {
-    fn new() -> Round { Round { base: Vec::new(), inlvl: Vec::new(), fresh: Vec::new(), chg: Vec::new(), count: Vec::new(), taken: Vec::new(), chgd: Vec::new(), stuck: Vec::new(), counted: Vec::new(), queues: Vec::new(), lens: Vec::new(), idle: Vec::new() } }
+    fn new() -> Round { Round { base: Vec::new(), inlvl: Vec::new(), fresh: Vec::new(), chg: Vec::new(), count: Vec::new(), taken: Vec::new(), chgd: Vec::new(), stuck: Vec::new(), counted: Vec::new(), queues: Vec::new(), lens: Vec::new(), waits: Vec::new(), idle: Vec::new() } }
 
     /// Slot `x`'s block's place, if its family and block are in the round's
     /// span.
@@ -1451,6 +1488,25 @@ impl Round {
         if f + 1 >= self.base.len() { return None; }
         let at = self.base[f] + (slot_of(x) >> 6);
         (at < self.base[f + 1]).then_some(at as usize)
+    }
+
+    /// This thread waits for slot `bit` of place `at` (`Waiting`): whether
+    /// the thread running that waits, by others, for a slot this one runs.
+    #[cold]
+    fn loops(&self, at: usize, bit: u64) -> bool {
+        let (me, mut on) = (unsafe { (*tls()).me }, (at, bit));
+        for _ in 0..self.waits.len() {
+            let holder = self.waits.iter().enumerate().find_map(|(k, w)| {
+                let w = w.lock().unwrap();
+                w.on.filter(|_| w.held.iter().any(|h| h.0 == on.0 && h.1 & on.1 != 0)).map(|next| (k, next))
+            });
+            match holder {
+                Some((k, _)) if k == me => return true,
+                Some((_, next)) => on = next,
+                None => return false,
+            }
+        }
+        false
     }
 
     /// Slot `x`'s place, if it is in the round.
@@ -1576,6 +1632,7 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         let t = unsafe { &mut *tls() };
         t.reads.clear();
         t.round = round;
+        t.me = me;
     }
     let runs = cursors.len();
     let mut run = me;
