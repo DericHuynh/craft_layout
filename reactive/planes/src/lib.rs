@@ -2494,7 +2494,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(never)]
     fn fetch_other(&self, x: Id) {
         if self.gr().running == PAR { self.refresh(x); return par::record(x); }
-        if self.held_outside(x) { return; }
+        // Holds that ended by neither a flush nor a poll (a scope's end).
+        if !self.gr().tasks.lent.is_empty() && !self.holds_open() { self.unlend(); }
+        if self.held_outside(x) { self.g().tasks.lent.entry(x).or_insert(false); return; }
         self.outermost(|| self.refresh(x))
     }
 
@@ -2611,6 +2613,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         #[cfg(feature = "std")]
         if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
+        #[cfg(feature = "std")]
+        if !EFFECT && g.has_async && !g.tasks.lent.is_empty() && self.stays(x) { return; }
         if !EFFECT && g.looks != 0 && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].marks.clear(LOOK, s) { g.looks -= 1; self.settle_sink(x); }
         let g = self.g();
         let fam = &mut g.fams[f as usize];
@@ -2786,6 +2790,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // default here, child effects re-enter their scope on delivery.
         let outer = if B::SCOPED { core::mem::replace(&mut self.g.get_mut().sc.building, scope::ROOT) } else { 0 };
         let guard = FlushGuard(self as *const Self, outer);
+        #[cfg(feature = "std")]
+        self.unlend();
         // Mailbox callbacks can unwind too. Enter the guard before them.
         #[cfg(feature = "std")]
         self.receive();

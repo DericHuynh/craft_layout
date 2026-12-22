@@ -219,6 +219,11 @@ pub(crate) struct Tasks {
     /// (no last value of their own, they show the committed state, as
     /// Solid's memos first read in a transition).
     pub(crate) first_runs: u32,
+    /// Cells under an open hold whose last value a read outside rules gave
+    /// out: it stays in place (a borrow of it may), and so what a rule read
+    /// meanwhile finds, until the context is next borrowed mutably to flush
+    /// or poll. Each with whether such a rule did.
+    pub(crate) lent: BTreeMap<Id, bool>,
     /// Effects that drive resources (start their fetches): never held.
     #[cfg_attr(not(feature = "std"), allow(dead_code))]
     pub(crate) drivers: alloc::collections::BTreeSet<Id>,
@@ -242,6 +247,7 @@ impl Tasks {
         self.quiet.remove(&x);
         self.silent.remove(&x);
         self.drivers.remove(&x);
+        self.lent.remove(&x);
         self.waiting_effects.retain(|&y| y != x);
         self.waiting_cells.retain(|&y| y != x);
         self.waiting_rules.retain(|&y| y != x);
@@ -253,9 +259,10 @@ impl Tasks {
         self.waiting_effects.retain(|&y| fam_of(y) != f);
         self.waiting_rules.retain(|&y| fam_of(y) != f);
         self.drivers.retain(|&y| fam_of(y) != f);
+        self.lent.retain(|&y, _| fam_of(y) != f);
         self.probes.retain(|p| fam_of(p.0) != f && fam_of(p.1) != f);
     }
-    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, drivers: Default::default(), loading: 0, probes: Vec::new() } }
+    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, lent: BTreeMap::new(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 
 // Async cells are portable. Only thread-local reads during polls need std.
@@ -944,6 +951,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// question still in flight.
     pub(crate) fn held(&self, x: Id) -> bool { self.under(x, false) }
 
+    /// Whether `x`, about to run, stays as it is (`Tasks::lent`).
+    #[cold]
+    pub(crate) fn stays(&self, x: Id) -> bool {
+        if !self.gr().tasks.lent.contains_key(&x) || !self.held(x) { return false; }
+        self.g().tasks.lent.insert(x, true);
+        true
+    }
+
+    /// No borrow of a lent value is left: the rules that read one are to
+    /// look again.
+    #[inline]
+    pub(crate) fn unlend(&self) {
+        if self.gr().tasks.lent.is_empty() { return; }
+        for (x, read) in core::mem::take(&mut self.g().tasks.lent) { if read { self.changed(x); } }
+    }
+
     /// Whether cell `x` is held (`pending`: pending): what it read, at any
     /// depth, is in [`held_set`](Self::held_set).
     fn under(&self, x: Id, pending: bool) -> bool {
@@ -1080,6 +1103,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Poll at most this many queued entries, including stale wakes. The
     /// host is notified again if the budget expires with work remaining.
     pub fn poll_ready_budget(&mut self, mut budget: usize) -> usize {
+        self.unlend();
         let mut woken = core::mem::take(&mut self.g.get_mut().tasks.wake_batch);
         let mut polled = 0;
         while budget > 0 {

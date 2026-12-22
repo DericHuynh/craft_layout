@@ -588,7 +588,10 @@ impl<B: Brand> Cx<Shared, B> {
     /// settles the pending effects there, and the derived cells they read (an
     /// effect's compute is pure, as a rule), then delivers on this thread, in
     /// creation order, as `flush` does. Nothing is written between the
-    /// computes and the deliveries: the same deliveries as `flush`.
+    /// computes and the deliveries. An effect whose source a delivery of the
+    /// round before its own wrote back may be given the value it has once
+    /// more, where `flush` would pass over it; otherwise the deliveries are
+    /// `flush`'s.
     pub fn flush_in(&mut self, pool: &Pool) { self.flush_with(Some(pool), LEAST) }
 
     /// `settle_on`, levels of `least` slots or more on threads: for tests.
@@ -612,6 +615,7 @@ impl<B: Brand> Cx<Shared, B> {
     }
 
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
+        self.unlend();
         // A parallel flush already polled before its first round. Standalone
         // settling must also install queued patches before workers start.
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
