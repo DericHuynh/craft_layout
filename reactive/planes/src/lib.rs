@@ -548,6 +548,7 @@ use chunk_place::{locate, chunk_len};
 /// a cache line and kept as a raw pointer to its allocation, so a slot's
 /// pointer may be written through while others are borrowed (no reference
 /// to a whole chunk is ever made).
+#[repr(C)]
 struct Chunks<E> { chunks: UnsafeCell<Vec<*mut MaybeUninit<E>>>, len: core::cell::Cell<u32> }
 
 impl<E> Chunks<E> {
@@ -604,6 +605,89 @@ fn new_chunk(layout: core::alloc::Layout) -> *mut u8 {
     let p = unsafe { alloc::alloc::alloc(layout) };
     if p.is_null() { alloc::alloc::handle_alloc_error(layout) }
     p
+}
+
+/// Chunks that own an element in every slot: a collection's keys and values.
+/// None moves as others are added, so a rule's borrows of them, and a loop
+/// over them, hold while it asks for a key that is not there (which gets a
+/// slot). `repr`: as `Chunks`, whose layout does not depend on its element.
+#[repr(transparent)]
+struct Held<E>(Chunks<E>);
+
+impl<E> Held<E> {
+    fn new() -> Self { Held(Chunks::new()) }
+    #[inline(always)]
+    fn len(&self) -> usize { self.0.len.get() as usize }
+    fn push(&mut self, e: E) { self.0.push(e); }
+    /// Slot `s`'s place (pushed): a pointer other borrows of it outlive.
+    #[inline(always)]
+    fn at(&self, s: u32) -> *mut E { self.0.at(s) }
+    #[inline(always)]
+    fn get(&self, i: usize) -> Option<&E> { (i < self.len()).then(|| &self[i]) }
+    /// Those there now, in order.
+    fn iter(&self) -> HeldIter<'_, E> { HeldIter { all: &self.0, chunk: 0, at: core::ptr::null(), here: 0, left: self.len() } }
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut E> {
+        // SAFETY: below the length; each slot once, borrowed from `self`.
+        (0..self.0.len.get()).map(|s| unsafe { &mut *self.0.at(s) })
+    }
+    fn clear(&mut self) {
+        /// Those from `.1` to `.2`: the rest go too when one panics.
+        struct Rest<'a, E>(&'a Chunks<E>, u32, u32);
+        impl<E> Rest<'_, E> {
+            fn go(&mut self) {
+                while self.1 < self.2 {
+                    let s = self.1;
+                    self.1 += 1;
+                    // SAFETY: it was there, and is no longer.
+                    unsafe { core::ptr::drop_in_place(self.0.at(s)) }
+                }
+            }
+        }
+        impl<E> Drop for Rest<'_, E> { fn drop(&mut self) { self.go() } }
+        let n = self.0.len.replace(0);
+        if core::mem::needs_drop::<E>() { Rest(&self.0, 0, n).go(); }
+    }
+}
+impl<E> Default for Held<E> { fn default() -> Self { Held::new() } }
+impl<E> Drop for Held<E> { fn drop(&mut self) { self.clear() } }
+impl<E> core::ops::Index<usize> for Held<E> {
+    type Output = E;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &E {
+        debug_assert!(i < self.len());
+        // SAFETY: a slot of this collection's, pushed; it stays put.
+        unsafe { &*self.0.at(i as u32) }
+    }
+}
+impl<E> core::ops::IndexMut<usize> for Held<E> {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut E {
+        debug_assert!(i < self.len());
+        // SAFETY: as `index`.
+        unsafe { &mut *self.0.at(i as u32) }
+    }
+}
+
+/// `Held::iter`: a chunk at a time.
+struct HeldIter<'a, E> { all: &'a Chunks<E>, chunk: usize, at: *const E, here: usize, left: usize }
+impl<'a, E> Iterator for HeldIter<'a, E> {
+    type Item = &'a E;
+    #[inline]
+    fn next(&mut self) -> Option<&'a E> {
+        if self.left == 0 { return None; }
+        if self.here == 0 {
+            self.at = self.all.at_in((self.chunk, 0));
+            self.here = chunk_len(self.chunk);
+            self.chunk += 1;
+        }
+        // SAFETY: `here` slots of this chunk and `left` in all are ahead.
+        let e = unsafe { &*self.at };
+        self.at = unsafe { self.at.add(1) };
+        self.here -= 1;
+        self.left -= 1;
+        Some(e)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.left, Some(self.left)) }
 }
 
 /// The chunks' memory goes; their elements are their owner's to drop (a
@@ -4463,12 +4547,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 // ---------------------------------------------------------------- keyed
 
 /// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
-/// ()>` (`Vec`'s layout does not depend on its element).
+/// ()>` (`Held`'s layout does not depend on its element).
 #[repr(C)]
 struct KeyedData<K, V> {
     index: Sorted<K>,
-    keys: Vec<K>,
-    vals: Vec<MaybeUninit<V>>,
+    keys: Held<K>,
+    vals: Held<MaybeUninit<V>>,
     /// Slots of keys gone that something still owed when a new key looked
     /// for one, the oldest first; and how many may gather before the
     /// sinks start over instead.
@@ -4476,7 +4560,7 @@ struct KeyedData<K, V> {
     owed_limit: usize,
 }
 impl<K, V> KeyedData<K, V> {
-    fn new(index: Sorted<K>) -> Self { KeyedData { index, keys: Vec::new(), vals: Vec::new(), owed: Vec::new(), owed_limit: OWED } }
+    fn new(index: Sorted<K>) -> Self { KeyedData { index, keys: Held::new(), vals: Held::new(), owed: Vec::new(), owed_limit: OWED } }
 }
 /// What the oracle needs of a collection's keys: `Ord` (every key type
 /// a collection has), nothing in other builds.
@@ -4520,7 +4604,7 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         // SAFETY: on the graph's thread, no rule running over the entry; `s`
         // is one of its slots. (No reference to the value: its fields may be
         // lent, `Cx::fields`.)
-        unsafe { let vals = &(*self.0.get()).vals; debug_assert!((s as usize) < vals.len()); vals.as_ptr().add(s as usize) as *const () }
+        unsafe { let vals = &(*self.0.get()).vals; debug_assert!((s as usize) < vals.len()); vals.at(s) as *const () }
     }
     fn free(&self, s: u32, present: bool) {
         // SAFETY: a value taken out of the graph (`bury`), read by nothing.
@@ -4533,7 +4617,7 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         d.owed.clear();
         let index = d.index.emptied();
         let _gone = (core::mem::replace(&mut d.index, index), core::mem::take(&mut d.keys));
-        for (s, v) in vals.into_iter().enumerate() { if present.contains(s as u32) { unsafe { drop(v.assume_init()) } } }
+        for s in 0..vals.len() as u32 { if present.contains(s) { unsafe { (*vals.at(s)).assume_init_drop() } } }
     }
 }
 
@@ -5199,7 +5283,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
 /// member brought up to date and read. (A named type, its `next` inlined:
 /// as closures, they stopped being inlined into the caller's loop once
 /// `map_iter` took any map handle, 6.6% on `map`.)
-struct MapIter<'a, M: Mode, B: Brand, K, W> { cx: &'a Cx<M, B>, mf: u32, src: u32, keys: &'a Vec<K>, slots: core::ops::Range<u32>, _w: PhantomData<fn() -> W> }
+struct MapIter<'a, M: Mode, B: Brand, K, W> { cx: &'a Cx<M, B>, mf: u32, src: u32, keys: &'a Held<K>, slots: core::ops::Range<u32>, _w: PhantomData<fn() -> W> }
 
 impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
     type Item = (&'a K, &'a W);

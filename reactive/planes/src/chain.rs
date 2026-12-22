@@ -434,7 +434,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         // Over a projection: its producer first (its writes are noted here).
         // (A constant: a plain collection's sinks have no test.)
         if FROM { self.pulling.set(true); produce(cx, self.from); self.pulling.set(false); }
-        let col = cx.keyed_col::<K, V>(self.src);
+        let col = cx.keyed_ref::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
         let acc = unsafe { &mut *self.acc.get() };

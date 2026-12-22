@@ -165,7 +165,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         if self.dead { return false; }
         // Over a projection: its producer first (its writes are noted here).
         if self.from != NONE { self.pulling.set(true); cx.fetch(self.from); self.pulling.set(false); }
-        let col = cx.keyed_col::<K, V>(self.src);
+        let col = cx.keyed_ref::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
         let reads = unsafe { &mut *self.reads.get() };

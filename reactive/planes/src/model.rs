@@ -417,7 +417,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 if slot_of(v) as usize >= fam.readers.len() || !fam.marks.get(PRESENT, slot_of(v)) { panic!("an entry's model read with its key absent") }
                 // SAFETY: present, so in place. (Not through a `&mut` to the
                 // value: fields of it read before may still be borrowed.)
-                unsafe { self.keyed_ref::<(), R>(fam_of(v)).vals.as_ptr().add(slot_of(v) as usize).cast::<R>().cast_mut() }
+                self.keyed_ref::<(), R>(fam_of(v)).vals.at(slot_of(v)).cast::<R>()
             }
             // A writable cell's value (brought up to date by `fields`).
             _ => self.derived_value::<R>(v) as *const R as *mut R,
