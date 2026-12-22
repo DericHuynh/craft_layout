@@ -1,5 +1,5 @@
-//! TOML: the forms of the spec, every TOML file of the worktree and the
-//! external clones, and the incremental and parallel oracles.
+//! TOML: the forms of the spec, every TOML file of the repository and of the
+//! corpus, and the incremental and parallel oracles.
 
 mod common;
 use common::*;
@@ -59,7 +59,7 @@ fn the_spec_forms_parse() {
 #[test]
 fn corpus_parses_without_errors() {
     let files = corpus_files(&["toml"], &[]);
-    assert!(files.len() > 20, "the corpus is missing ({} files)", files.len());
+    assert_corpus(&files, 20);
     let (n, bytes, failed) = parse_corpus(&toml::language(), &files);
     println!("{n} files, {bytes} bytes");
     assert_failures(&failed, &[]);

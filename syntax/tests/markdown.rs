@@ -1,5 +1,5 @@
 //! Markdown, blocks and inlines: the forms the Markdown component reads,
-//! every Markdown file of the worktree and the external clones (each
+//! every Markdown file of the repository and of the corpus (each
 //! inline node parsed with the inline grammar too), and the incremental
 //! and parallel oracles.
 
@@ -157,7 +157,7 @@ fn inline_error(tree: &Tree, text: &str) -> Option<String> {
 #[test]
 fn corpus_parses_without_errors() {
     let files = corpus_files(&["md"], &[]);
-    assert!(files.len() > 100, "the corpus is missing ({} files)", files.len());
+    assert_corpus(&files, 100);
     let t = std::time::Instant::now();
     let (n, bytes, failed) = parse_corpus(&markdown::language(), &files);
     println!("{n} files, {bytes} bytes in {:?}", t.elapsed());

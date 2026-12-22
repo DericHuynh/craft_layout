@@ -51,3 +51,6 @@ ui/wasm-demo/headless/craft_ui_wasm_demo_bg.wasm
 
 # rustc dumps long type names next to the crate
 *.long-type-*.txt
+
+# What syntax/corpus.sh fetches
+/ext/

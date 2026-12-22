@@ -1,0 +1,21 @@
+# What corpus.sh fetches. JavaScript, some of it with TypeScript sources:
+npm lodash 4.18.1 sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==
+npm react-dom 19.3.1 sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==
+npm three 0.188.0 sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==
+npm webpack 5.114.2 sha512-2AQAmMaht1vlg1IVmge7XN4NHKCLjSy4WxrvfmKRODUksGi/OpOJh8uHUzuGCLfk5dDdD5rYNwRIEt3vbXdsOA==
+npm eslint 10.17.0 sha512-R1P81bAAOJ6qFbOHejCVcrTNSYJkXGLeCbl5Uv6nCUmJwZ5VhCMp/69aFerVxFLe2hfD14vudMFsI9JeLmoMgQ==
+npm core-js 3.52.0 sha512-mlIMGqd1XxzbdIJzEYnhj5V/z4ciyZ4V4xsw13z2ZINqviuET66XPGcqsUIWd4pcu7DIc9Ar/p9iwZV6PNDviA==
+npm jquery 4.1.0 sha512-tnN2N83S+xD3yhmdBP4nnJ1XOO0Fl586rG23FA5h/JAe8XN3W9a1zGwDMltBptn+UpcqEKicnO61+jQ0EiF2fw==
+npm express 5.3.0 sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==
+npm yargs 18.2.1 sha512-0jkW1G4tKoGBS83KX29iv8yjnnfWi2mpl/llURSvX+ldzzowcb7yfhGNWtoInymcYjRSqh1n/ZfcuJZoc/fZfQ==
+npm typescript 5.9.3 sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==
+npm rxjs 7.8.2 sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==
+npm zod 4.6.7 sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==
+# TypeScript, TSX and JavaScript with JSX:
+github excalidraw/excalidraw c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c packages excalidraw-app
+github vuejs/core 132459294e814399d3e9e9f8f0fb8cc5bd30a4e2 packages scripts
+github radix-ui/primitives 72b4895e768dd6d54ba7e737413b0e48baad43a3 packages apps
+github mui/material-ui d217bc12804529f21507ff2b24974f59ae123f18 docs/data/material
+github microsoft/TypeScript c63de15a992d37f0d6cec03ac7631872838602cb src
+github microsoft/vscode 1c91914aed890a383db08033967cda600038c34a src/vs/base src/vs/editor
+github angular/angular cf127efb76688ca3491503572f1d92bb8de19eda packages/core packages/compiler

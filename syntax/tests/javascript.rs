@@ -1,7 +1,6 @@
 //! JavaScript and TypeScript: the forms the grammar covers, every `.js`
-//! file of the worktree and the external clones (the exceptions listed),
-//! TypeScript files as a measure, and the incremental and parallel
-//! oracles.
+//! and TypeScript file of the repository and of the corpus `corpus.sh`
+//! fetches, and the incremental and parallel oracles.
 
 mod common;
 use common::*;
@@ -226,7 +225,7 @@ fn typescript_forms_read_as_themselves() {
 #[test]
 fn corpus_parses_without_errors() {
     let files = corpus_files(&["js", "mjs", "cjs"], &[".min.js"]);
-    assert!(files.len() > 100, "the corpus is missing ({} files)", files.len());
+    assert_corpus(&files, 1000);
     let t = std::time::Instant::now();
     let (n, bytes, failed) = parse_corpus(&javascript::language(), &files);
     println!("{n} files, {bytes} bytes in {:?}", t.elapsed());
@@ -236,11 +235,12 @@ fn corpus_parses_without_errors() {
 #[test]
 fn typescript_corpus_parses_without_errors() {
     let files = corpus_files(&["ts", "mts", "cts"], &[".d.ts"]);
-    assert!(files.len() > 100, "the corpus is missing ({} files)", files.len());
+    assert_corpus(&files, 1000);
     let (n, bytes, failed) = parse_corpus(&typescript::language(), &files);
     println!("ts: {n} files, {bytes} bytes");
     assert_failures(&failed, &[]);
     let files = corpus_files(&["tsx"], &[]);
+    assert_corpus(&files, 1000);
     let (n, bytes, failed) = parse_corpus(&tsx::language(), &files);
     println!("tsx: {n} files, {bytes} bytes");
     assert_failures(&failed, &[]);

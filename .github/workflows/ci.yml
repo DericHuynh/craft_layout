@@ -70,9 +70,7 @@ jobs:
         include:
           - dir: flat
           - dir: space
-          # These parse files found beside the repository, which CI has not.
           - dir: syntax
-            args: -- --skip corpus_parses_without_errors
           - dir: diff
           - dir: reactive/check
     steps:
@@ -80,7 +78,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.dir }}
-      - run: cargo test --locked --no-fail-fast ${{ matrix.args }}
+      # The files of others the grammars are tested on.
+      - if: matrix.dir == 'syntax'
+        uses: actions/cache@v4
+        with:
+          path: ext
+          key: corpus-${{ hashFiles('syntax/corpus.txt', 'syntax/corpus.sh') }}
+      - if: matrix.dir == 'syntax'
+        run: syntax/corpus.sh
+      - run: cargo test --locked --no-fail-fast
         working-directory: ${{ matrix.dir }}
 
   ui:

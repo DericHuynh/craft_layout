@@ -101,8 +101,8 @@ pub fn first_error(tree: &craft_syntax::Tree, text: &str) -> Option<String> {
     first.map(|f| f.1)
 }
 
-/// Files under the worktree (`wt`) and the external clones (`ext`, next
-/// to it, if there) whose extension is one of `exts`, skipping paths
+/// Files of the repository, and of others' that `corpus.sh` put in its
+/// `ext` folder, whose extension is one of `exts`, skipping paths
 /// containing any of `skip`.
 pub fn corpus_files(exts: &[&str], skip: &[&str]) -> Vec<std::path::PathBuf> {
     fn walk(dir: &std::path::Path, exts: &[&str], skip: &[&str], out: &mut Vec<std::path::PathBuf>) {
@@ -123,7 +123,6 @@ pub fn corpus_files(exts: &[&str], skip: &[&str]) -> Vec<std::path::PathBuf> {
     let always = ["/target", "/node_modules", "/.git/"];
     let skip: Vec<&str> = skip.iter().copied().chain(always).collect();
     walk(&wt, exts, &skip, &mut out);
-    walk(&wt.join("../ext"), exts, &skip, &mut out);
     out.sort();
     out
 }
@@ -141,6 +140,11 @@ pub fn parse_corpus(lang: &Arc<Language>, files: &[std::path::PathBuf]) -> (usiz
         if let Some(e) = first_error(doc.tree(), &text) { failed.push(format!("{}: {e}", f.display())); }
     }
     (n, bytes, failed)
+}
+
+/// Fails where there are no more than `few` files to read.
+pub fn assert_corpus(files: &[std::path::PathBuf], few: usize) {
+    assert!(files.len() > few, "the corpus is missing ({} files): run syntax/corpus.sh", files.len());
 }
 
 /// Fails unless the failures are exactly those `expected` names (path
