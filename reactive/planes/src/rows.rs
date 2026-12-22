@@ -198,7 +198,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         let start = g.reads.len();
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
-        reads(self);
+        // One that panics: its frames reset.
+        self.outermost(|| reads(self));
         let g = self.g();
         (g.running, g.running_from) = outer;
         self.reconcile(x, start);
@@ -254,7 +255,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let g = cx.g();
             let start = g.reads.len();
             let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
-            reads(cx);
+            cx.outermost(|| reads(cx));
             let g = cx.g();
             (g.running, g.running_from) = outer;
             cx.reconcile(x, start);
