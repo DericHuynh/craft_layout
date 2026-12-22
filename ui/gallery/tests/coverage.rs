@@ -9,7 +9,8 @@
 //!   stage paints, or, for an option that shows only once the component
 //!   is used (a menu item's, an open dialog's, a toast's), a case of the
 //!   story uses it and checks what it does. A control that does neither is
-//!   a broken or an untested option.
+//!   a broken or an untested option. (`tests/controls.rs` turns them on
+//!   every sample, and checks the code shown.)
 //! - **Functionality**: every story has its own runnable cases and the
 //!   component's unit tests (`tests/cases/`).
 //!
