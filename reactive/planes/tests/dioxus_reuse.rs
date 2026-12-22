@@ -97,3 +97,52 @@ fn a_cell_first_read_inside_another_cells_read_wakes_its_reader() {
         assert_eq!(rc.run_in(total), 11);
     });
 }
+
+/// Runs `f`, which may hang, on a thread of its own, in a `VirtualDom`.
+fn ends(f: impl Fn() + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let t = std::thread::spawn(move || { let _done = tx; VirtualDom::new(|| VNode::empty()).in_scope(ScopeId::ROOT, f) });
+    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(std::time::Duration::from_secs(30)) { panic!("it waits for itself") }
+    if let Err(p) = t.join() { std::panic::resume_unwind(p) }
+}
+
+#[test]
+fn a_sync_stores_cell_first_read_inside_another_cells_read_wakes_its_reader() {
+    ends(|| {
+        let store = SyncStore::new();
+        let (rows, cells) = store.write(|cx| { let cells = [cx.input(1u64), cx.input(2)]; (cx.input(cells.to_vec()), cells) });
+        let (rc, woken) = context();
+        let total = || store.read(rows, |rows| rows.iter().map(|&c| store.get(c)).sum::<u64>());
+        assert_eq!(rc.run_in(total), 3);
+        // Another reads one of them, not inside a read, before any write.
+        let (other, other_woken) = context();
+        assert_eq!(other.run_in(|| store.get(cells[1])), 2);
+        store.write(|cx| cx[cells[1]] = 5);
+        assert_eq!((woken.load(Ordering::Relaxed), other_woken.load(Ordering::Relaxed)), (1, 1));
+        assert_eq!(rc.run_in(total), 6);
+        // Written on another thread.
+        std::thread::scope(|s| { s.spawn(|| store.write(|cx| cx[cells[0]] = 5)); });
+        store.write(|cx| cx[cells[1]] = 6);
+        assert_eq!(woken.load(Ordering::Relaxed), 3);
+        assert_eq!(rc.run_in(total), 11);
+    });
+}
+
+#[test]
+fn a_sync_store_used_inside_its_write_says_so() {
+    ends(|| {
+        let store = SyncStore::new();
+        let (a, b) = store.write(|cx| (cx.input(1u64), cx.input(2u64)));
+        let said = |f: &dyn Fn()| *std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err().downcast::<&str>().unwrap();
+        let (rc, woken) = context();
+        rc.run_in(|| {
+            assert!(said(&|| { store.write(|_| store.get(a)); }).contains("inside its own"));
+            assert!(said(&|| store.write(|_| store.write(|_| ()))).contains("inside its own"));
+            assert!(said(&|| store.read(a, |_| store.write(|cx| cx[b] = 3))).contains("inside its own"));
+        });
+        // It goes on: `a`, read above, wakes its reader.
+        store.write(|cx| cx[a] = 4);
+        assert_eq!(woken.load(Ordering::Relaxed), 1);
+        assert_eq!((store.get(a), store.get(b)), (4, 2));
+    });
+}
