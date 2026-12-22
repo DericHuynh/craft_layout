@@ -1049,6 +1049,9 @@ struct Graph<M: Mode, B: Brand> {
     /// brought that up to date) and that it has not read since: the sink
     /// and the cell. Its value missed them (`Cx::run` folds it again).
     missed: Vec<(Id, Id)>,
+    /// How many sinks are marked `LOOK` (or more, some ended since): a run
+    /// asks this, not its own mark.
+    looks: u32,
     /// Members of families read whole, made but not computed yet (a first
     /// run that panicked, or stopped at an async cell): their families'
     /// proxies have still to read them (`Cx::at`).
@@ -1560,7 +1563,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
@@ -2109,6 +2112,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Sink `reader` reads what is on the stack from `start` besides its
     /// sources (one that already is costs a lookup, not a pass over them:
     /// a chain may read a cell of each entry).
+    #[inline(never)]
     pub(crate) fn add_sources(&self, reader: Id, start: usize) {
         let g = self.g();
         if g.reads.len() == start { return; }
@@ -2288,7 +2292,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                         fam.marks.set(GENERAL, reader);
                     }
                 }
-                if !DIRTY && g.fams[family as usize].kind == Kind::Sum { g.fams[family as usize].marks.set(LOOK, reader); }
+                if !DIRTY && g.fams[family as usize].kind == Kind::Sum { g.looks += g.fams[family as usize].marks.set(LOOK, reader) as u32; }
                 let fold = g.fams[family as usize].kind == Kind::MapFold;
                 if fold { Self::mark_map_fold(&g.fams[family as usize], source); }
                 if Self::raise(g, family, reader, DIRTY || fold) && g.fams[family as usize].readers[reader as usize] != NONE {
@@ -2394,7 +2398,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let (family, slot) = (fam_of(w), slot_of(w));
             let fold = g.fams[family as usize].kind == Kind::MapFold;
             if fold { Self::mark_map_fold(&g.fams[family as usize], x); }
-            if g.fams[family as usize].kind == Kind::Sum { g.fams[family as usize].marks.set(LOOK, slot); }
+            if g.fams[family as usize].kind == Kind::Sum { g.looks += g.fams[family as usize].marks.set(LOOK, slot) as u32; }
             if Self::raise(g, family, slot, fold) && g.fams[family as usize].readers[slot as usize] != NONE {
                 g.work.push(w);
             }
@@ -2607,7 +2611,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         #[cfg(feature = "std")]
         if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
-        if !EFFECT && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].marks.clear(LOOK, s) { self.settle_sink(x); }
+        if !EFFECT && g.looks != 0 && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].marks.clear(LOOK, s) { g.looks -= 1; self.settle_sink(x); }
         let g = self.g();
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
@@ -2678,13 +2682,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if kind == Kind::Derived { b[WRITTEN] &= !bit; }
         // Reading a missed cell again can empty the list during the
         // run. In that case its GENERAL mark must still be cleared.
-        if matches!(kind, Kind::Sum | Kind::MapFold) && !retry { b[GENERAL] &= !bit; }
-        if kind == Kind::MapFold && had && !full {
-            self.append_members(x, start);
-        } else if kind == Kind::Sum && had && !full && !whole {
+        let fold = !EFFECT && matches!(kind, Kind::Sum | Kind::MapFold);
+        if fold && !retry { b[GENERAL] &= !bit; }
+        if fold && had && !full && !whole {
             // A sink applying differences reads only the changed entries'
             // cells: what it read before stays read.
-            self.add_sources(x, start);
+            if kind == Kind::MapFold { self.append_members(x, start) } else if self.gr().reads.len() != start { self.add_sources(x, start) }
         } else {
             self.reconcile(x, start);
         }
@@ -4696,14 +4699,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
         let held = had || self.unbury_entry(f, s);
-        let old = core::mem::replace(&mut col.vals[s as usize], MaybeUninit::new(v));
+        let place = &mut col.vals[s as usize];
+        // SAFETY: the slot held a value when `held`. Dropped last: a drop may
+        // panic, and the slot holds the new one.
+        let _old = (core::mem::needs_drop::<V>() && held).then(|| unsafe { place.assume_init_read() });
+        place.write(v);
         self.g.get_mut().fams[f as usize].marks.set(PRESENT, s);
         self.changed(id(f, s));
         if !had { self.members_changed(f); }
         self.after_write();
-        // SAFETY: the slot held a value when `held`. Dropped last: a drop may
-        // panic, and the slot holds the new one.
-        if held { drop(unsafe { old.assume_init() }) }
     }
 
     /// `key`'s value, if it has one (a rule reading a missing key reads a

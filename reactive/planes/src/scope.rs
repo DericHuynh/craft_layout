@@ -822,11 +822,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Whether slot `s` of collection `f` holds a value `bury` is still to
     /// drop (the collection ended in the flush running): now the caller's,
     /// who writes another there.
-    #[inline]
-    pub(crate) fn unbury_entry(&self, f: u32, s: u32) -> bool {
-        self.gr().fams[f as usize].ended == Ended::Retired
-            && self.g().sc.graveyard_fams.iter_mut().find(|b| b.f == f).is_some_and(|b| b.present.remove(s))
-    }
+    #[inline(always)]
+    pub(crate) fn unbury_entry(&self, f: u32, s: u32) -> bool { self.gr().fams[f as usize].ended == Ended::Retired && self.unbury(f, s) }
+    #[cold]
+    fn unbury(&self, f: u32, s: u32) -> bool { self.g().sc.graveyard_fams.iter_mut().find(|b| b.f == f).is_some_and(|b| b.present.remove(s)) }
 
     /// Forgets family `f`'s slots, its column's emptied: nothing names them
     /// after.

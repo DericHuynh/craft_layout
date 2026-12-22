@@ -213,6 +213,15 @@ impl<K: Ord + Clone> Sorted<K> {
         let b = if past { self.blocks.len() - 1 } else { place(&self.fences, &key).min(self.blocks.len() - 1) };
         let last = b + 1 == self.blocks.len();
         let block = &mut self.blocks[b];
+        // Keys made in rising order, the block not full: nothing moves.
+        if past && block.keys.len() < BLOCK {
+            let fence = key.clone();
+            let s = make();
+            block.keys.push(key);
+            block.slots.push(s);
+            let _past = core::mem::replace(&mut self.fences[b], fence);
+            return (s, true);
+        }
         let i = if past { block.keys.len() } else { place(&block.keys, &key) };
         if i < block.keys.len() && block.keys[i] == key { *self.hint.get_mut() = hint(b, i); return (block.slots[i], false); }
         // Past every key, the last block full: a new block (keys made in
