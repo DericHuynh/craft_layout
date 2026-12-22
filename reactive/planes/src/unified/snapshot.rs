@@ -43,9 +43,12 @@ impl<T: PartialEq + 'static, B: Brand, H: Under<B>> Slot<B> for Entry<T, H> {
         &self.value
     }
     fn current(&self, cx: &Cx<Local, B>) -> bool {
-        self.value
-            .try_borrow_mut()
-            .is_ok_and(|v| cx[self.input] == v.original)
+        // (One that ended has changed too.)
+        cx.is_alive(self.input)
+            && self
+                .value
+                .try_borrow_mut()
+                .is_ok_and(|v| cx[self.input] == v.original)
     }
     fn publish(&self, cx: &mut Cx<Local, B>) {
         let next = self.value.borrow_mut().edited.take();
