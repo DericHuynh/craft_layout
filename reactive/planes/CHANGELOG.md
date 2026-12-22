@@ -12,11 +12,21 @@ at 0.x a new minor version may break code. `craft_planes::host` and
   also once its place went to another cell. An input's or an entry's used to
   read the old value, or the next owner's. The same goes for a removed entry's
   field cells. Ask with `cx.is_alive(h)`.
-- **Collections iterate by place.** A new key takes a removed key's place, so
-  after a removal `cx.iter` is no longer in the order keys were added. Use
-  `cx.keys_in_order` or a sorted chain where order matters.
-- **`filter` and `filter_map` after `skip` or `take` panic.** They gave wrong
-  windows. Filter first. (After `rev` they work.)
+- **A key added again comes last.** `cx.iter`, `cx.keys` and `cx.map_iter` go
+  over entries in the order they were added, also after removals. A key
+  removed and added again now comes after the others, not at its old place. A
+  key that a rule looked for before it was there counts from its insertion.
+- **A fold's order is not `iter`'s.** `fold` and `reduce` go by place, and a
+  new key may take the place of one removed. Give them an operation that is
+  the same in any order, as their docs ask; use a sorted chain otherwise.
+- **`filter` and `filter_map` after `skip` or `take` choose among the window's
+  items**, as an `Iterator`'s: `take(3).filter(p)` is those of the first three
+  that `p` holds for. They were applied before the window, and gave the first
+  three that `p` holds for: write `filter(p).take(3)` for that. The closures
+  are called for the entries outside the window too.
+- **An edit sent through a `Writer` that panics no longer drops those sent
+  after it.** All are applied, what they reach is delivered, and the first
+  panic is raised at the end of the `flush` or `receive`.
 - **`take(n).rev()` turns the window around.** It gave the other end of the
   list.
 - **A panicking effect no longer stops the others.** They are delivered, and
@@ -79,6 +89,10 @@ Memory:
 
 Memory safety:
 
+- A value read outside rules under a hold could be dropped while still
+  borrowed, when the hold ended between two reads.
+- A map's rule that asked its own collection for a missing key was undefined
+  behaviour once the collection had about a hundred keys.
 - `h.get()` in a future could read an answer that had landed and was not
   committed, from uninitialized memory.
 - `settle` and `flush_in` raced on rules that read cells still loading.
@@ -119,6 +133,31 @@ Wrong values:
   old value.
 - `is_pending` of a cell not run yet said yes to one that answers at once.
 - A handler that panicked never ran again.
+- Under a hold, a cell over an input and its answer, read outside rules right
+  after the write, showed the new question with the old answer. An effect over
+  the two was given the same value twice when the input went away and back.
+- `loading` and `try_read` over a cell that stopped could keep the fallback
+  once it had its value again, or never show it. `is_pending` and
+  `is_fetching` of a derived cell were not always told of a new question, or
+  of an answer equal to the last.
+- A sum, count or other fold of a chain whose stages read a cell untracked
+  went wrong when an entry changed after that cell had.
+- A `which` or `members` whose choice asks another one sees it move. A write
+  over a `writable` that asks one was lost when the choice had just moved, and
+  `latest`, `is_fetching`, `reload` and `reset` went by the old choice.
+- A `SharedCompute` handle kept past `unshare` named the compute made next in
+  its place.
+- `add_row` left a row behind when `reads` panicked.
+- A component was not woken when an edit sent through a `Writer` changed a cell
+  it first read inside another cell's `read`.
+
+Waiting for ever:
+
+- `SharedCx` and `SyncStore` read inside their own `read`. That works now, and
+  a use that cannot (any inside a `write`, a `write` inside a `read`, either
+  in a rule `settle` runs) panics and says what to do.
+- A `SyncStore` written on one thread while a component read it on another.
+- `settle` with two choices of `which` or `members` that move each other.
 
 Speed:
 

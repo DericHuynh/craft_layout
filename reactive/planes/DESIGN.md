@@ -119,10 +119,16 @@ be reused after disposal.
   folding by differences (an `Agg`: add an item, take one off, show): a
   write notes the entry's first value before, and the sink takes off what
   the stages gave for it and adds what they give now. Ordered sinks keep a
-  `BTreeMap` by (sort key, key). A cell the stages read folds everything
-  again. Monomorphized: `sum` 4.7% fewer instructions than the sum it
+  `BTreeMap` by (sort key, key). A filter after `skip` or `take` is a step of
+  the window: the entries it leaves out stay in the order, each with the
+  number of the filter it failed, so the steps before it count them, and a
+  read leaves them out from that step on. Only an order with such a filter
+  keeps them (`Kept`). A cell the stages read folds everything again, and so
+  does any change once a stage has used `untrack` (what it gave for the value
+  before cannot be worked out again). Monomorphized: `sum` 4.7% fewer instructions than the sum it
   replaced, a mapped sum the same; every other workload unchanged.
-  Checked by `tests/chains.rs`, the model
+  Checked by `tests/chains.rs`, `tests/random_windows.rs` (any mixture of
+  filters, maps and windows against an `Iterator`), the model
   test (a filtered count and a sorted `first`, both reading a cell) and
   the differential test (count, max, a sorted window, `any`, `last`
   against a fresh evaluation). `unordered()` is a bag: its `collect` a
@@ -184,6 +190,16 @@ In a rule, every read is a dependency: a rule's body is a track block.
 - A key missing from a collection, read in a rule, takes a slot of its
   own (no value) that the rule reads: its arrival wakes that rule alone (a
   selection's rows: two run, not all).
+- **Order.** `iter` goes over a collection's entries in the order they were
+  added (`src/arrivals.rs`). While each entry came at the last slot there
+  was, that is the slots' order and nothing is kept. The first entry that
+  takes an older slot (one a removed key left, or one made for a missing key)
+  links and numbers them all, twelve bytes a slot, from then on for good. A
+  write leaves an entry where it is; a key back comes last. Reads never write
+  the links, so a loop holds them while it asks for missing keys. The numbers
+  tell which of two entries came first: a projection's kept keys keep their
+  places, and those a run lets in come by them. Folds go by slot: their trees
+  are over slots.
 - A family or collection read whole (`depend_on`, `iter`) is a cell: its **proxy**, a slot of one `Whole` family, made on the
   first whole read. A family's proxy reads every member (one edge each,
   one more when a member is made); a collection's reads nothing and is
@@ -400,7 +416,9 @@ child disposal and randomized updates against a direct model.
   `Clone + Send + Sync`: any thread `write`s (edits, then flush on that
   thread) or `read`s. Handles are plain ids (`Copy`, `'static`, `Send`,
   `Sync`) and carry their context's number in debug builds, so one used
-  with another context panics instead of reading another's slots.
+  with another context panics instead of reading another's slots. A thread
+  may read inside its own `read`; any other use inside its own `read` or
+  `write`, a rule that `settle` runs on a pool's thread included, panics.
 - **Effects run in creation order**, across families: each effect (and
   watcher) has a creation number; a flush round gathers the pending ones
   and delivers them in that order (one family needs no sort; several, a
@@ -417,7 +435,9 @@ child disposal and randomized updates against a direct model.
   its subscribers dirty. A component reruns only when a cell it read
   changed: a derived value recomputed to the same result reruns nothing.
   `SyncStore` (over `SharedCx`) is the counterpart of `SyncSignal`: a
-  write on any thread wakes its readers. `tests/dioxus.rs` checks both on
+  write on any thread wakes its readers. Its watchers' lock is taken only
+  inside the context's, and readers are marked dirty with their list
+  unlocked. `tests/dioxus.rs` checks both on
   a `VirtualDom`.
 
 ## Settling on several threads
@@ -453,7 +473,8 @@ family member up to date in levels, each level's rules on a thread pool
   pushes a node (one allocation, the edit in place after a header with
   its run function) by compare and swap; `receive` swaps the whole stack
   out and turns it around into the order sent (no node is popped alone:
-  no ABA). An edit that panics drops the rest unrun. One thread: 32 ns
+  no ABA). An edit that panics stops no other: all are applied,
+  and the first panic goes on at the end, as an effect's does. One thread: 32 ns
   per edit, as the mutex; four sending: 54 (mutex 86); eight: 65 (132).
   Miri passes the writer tests; on `settle`, Miri's stacked borrows stop in
   crossbeam-epoch (rayon's deque) before reaching this crate.
@@ -789,7 +810,14 @@ it. A
 first load (no answer yet) is loading, not a hold. While a hold is open,
 an effect over held work (a new question in flight, an answer not
 committed, an input that asked) waits and applies once at commit, and a
-read outside rules of a cell under it shows its last value. That read is
+read outside rules of a cell under it shows its last value. So does one
+right after the write, before any flush: the cell's own run asks, and the
+value it replaces is set aside (`Tasks::last`), put in its slot for the read
+and taken out when the context is next borrowed mutably. Rules find the
+newest, so a question over the cell follows it. A cell edited in place has
+nothing to set aside: the async cells it read last ask first, and it is held
+then. An effect that waits is compared with the value it was delivered last.
+A read outside rules is
 told apart without a test of its own: outside rules in a context with
 async cells, `running` is `OUTA` (not `NONE`), and the read takes the
 branch `settle`'s threads take (a `has_async` test there cost 0.7 to 1.1%
@@ -803,7 +831,8 @@ fallback.
 
 Differences from Solid by design
 - Writes show within their tick (no microtask batching): a read right
-  after a write returns it.
+  after a write returns it. A cell that joins the input with an answer to it
+  is held from that read on.
 - An input is never held: read outside rules, it is its latest write.
   What a host draws comes from cells derived from it, and those are held;
   the input itself is where writes happen, and the code reading it
@@ -820,7 +849,7 @@ Differences from Solid by design
 `cargo test --features oracle` checks the Verus models' invariants on the
 real graph (`Cx::__oracle`): no clean cell over a source not clean,
 readers and sources agree, each collection's key index one-to-one with
-its slots' keys, and every clean derived cell its rule's value run again
+its slots' keys, its order having each entry once, and every clean derived cell its rule's value run again
 (`__audit`). `tests/model.rs` calls it at every step (100,000 seeds, and
 25,000 with `settle`'s threads: all pass), `tests/async.rs` at rest
 (20,000 seeds). A fault planted in `unsubscribe` (a stale reader) fails
@@ -836,15 +865,15 @@ at seed 0. Other builds have none of it.
 - The first read of a chain takes more stack as it needs it with `std` on
   native targets only. On wasm and in `no_std` builds a chain of many
   thousands of cells, first read from its end, can overflow the stack.
-- `SyncStore` read inside its own `read` or `write` deadlocks.
 - No proof covers: when a removed key's place may go to another while cells
   still read its fields, the exact sum of floats, first reads of long chains.
 - An unsigned `sum` near its type's maximum may overflow midway through an
   update in a debug build, though the total would fit.
-- `Cx::receive`: an edit that panics drops those sent after it.
-- Under a hold, with no flush between a write and a read outside rules, the
-  read may show the new question with the old answer. An effect over a plain
-  async cell and its input may be delivered the same value twice when the
-  input goes away and back during the hold (over a `resource` it is not).
+- Under a hold, a cell first computed in it over the input that asked shows
+  the new question with the committed answer (it has no value from before),
+  and what a future asks only after an `await` is not known to the hold.
+- An effect that writes what a `which` or `members` chooses by: a later effect
+  of the same round that asks it may be told the new input with the old
+  answer, and the right one in the next round.
 - The rule of a `which` or `members` that panics runs again at each read
   outside rules until it gives a choice.

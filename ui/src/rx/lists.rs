@@ -332,8 +332,8 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, R: Ord + Clone + 'static>
     fn len(self, cx: &Ctx<'b>) -> usize { Selection::len(self, cx) }
 }
 
-/// What [`for_each_in`](super::for_each_in) shows: a whole collection, in key order, or a
-/// [`Selection`] of it.
+/// What [`for_each_in`](super::for_each_in) shows: a whole collection, in the order its
+/// entries were added, or a [`Selection`] of it.
 pub trait Shown<'b, K, V> {
     #[doc(hidden)]
     fn source(&self) -> Keyed<'b, K, V>;
