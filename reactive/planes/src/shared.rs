@@ -91,6 +91,7 @@ impl SharedCx {
 
 // ---------------------------------------------------------------- writers
 
+use crate::tasks::{Caught, catch, rethrow};
 use crate::{Brand, Mode};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -152,10 +153,13 @@ impl<M: Mode, B: Brand> Inbox<M, B> {
         self.drop_edits();
     }
 
-    /// Drops the edits sent, unrun.
+    /// Drops the edits sent, unrun: all of them, then the first panic of
+    /// one's drop goes on.
     fn drop_edits(&self) {
+        let mut thrown = None;
         // SAFETY: each taken once.
-        for p in self.take() { unsafe { ((*p).take)(p, None) } }
+        for p in self.take() { if let Err(p) = catch(|| unsafe { ((*p).take)(p, None) }) { thrown.get_or_insert(p); } }
+        if let Some(p) = thrown { rethrow(p) }
     }
 
     /// Every edit sent so far, in the order sent (the stack's newest first,
@@ -234,28 +238,40 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Applies the edits other threads sent, in the order sent, in one
     /// transaction (the flush runs the effects they reach); how many. An
-    /// edit that panics takes those sent after it with it: they are dropped
-    /// unrun.
+    /// edit that panics, or stops at an async cell with no answer, stops no
+    /// other: every one is applied (what it wrote before the panic stays),
+    /// their effects are delivered, and the first panic goes on. A flush
+    /// takes the edits the same way.
     pub fn receive(&mut self) -> usize {
-        let Some(inbox) = self.g.get_mut().inbox.clone() else { return 0 };
-        let edits = inbox.take();
-        let n = edits.len();
-        if n == 0 { return 0; }
-        // The edits not run yet, dropped unrun if one panics.
-        struct Rest<M: Mode, B: Brand>(Vec<*mut Head<M, B>>, usize);
-        impl<M: Mode, B: Brand> Drop for Rest<M, B> {
-            // SAFETY: each taken once.
-            fn drop(&mut self) { for &p in &self.0[self.1..] { unsafe { ((*p).take)(p, None) } } }
-        }
-        self.transaction(|cx| {
-            let mut rest = Rest(edits, 0);
-            while rest.1 < rest.0.len() {
-                let p = rest.0[rest.1];
-                rest.1 += 1;
-                // SAFETY: taken once, run once.
-                unsafe { ((*p).take)(p, Some(cx)) }
-            }
-        });
+        let edits = self.sent();
+        if edits.is_empty() { return 0; }
+        let (n, mut thrown) = (edits.len(), None);
+        // (The transaction's own flush may panic too.)
+        let flushed = catch(|| self.transaction(|cx| thrown = cx.apply_sent(edits)));
+        if let Some(p) = thrown.or(flushed.err()) { rethrow(p) }
         n
+    }
+
+    /// The edits sent so far, for `apply_sent`.
+    fn sent(&mut self) -> Vec<*mut Head<M, B>> { self.g.get_mut().inbox.as_ref().map_or(Vec::new(), |inbox| inbox.take()) }
+
+    /// Applies `edits`; the first panic of one.
+    fn apply_sent(&mut self, edits: Vec<*mut Head<M, B>>) -> Option<Caught> {
+        let mut thrown = None;
+        for p in edits {
+            // SAFETY: taken once, run once.
+            if let Err(p) = catch(|| unsafe { ((*p).take)(p, Some(&mut *self)) }) {
+                self.reset_frames();
+                thrown.get_or_insert(p);
+            }
+        }
+        thrown
+    }
+
+    /// `receive` in a flush, which goes on whatever panicked: the first
+    /// panic.
+    pub(crate) fn receive_in_flush(&mut self) -> Option<Caught> {
+        let edits = self.sent();
+        self.without_delivery(|cx| cx.apply_sent(edits))
     }
 }

@@ -139,24 +139,164 @@ fn a_writer_keeps_each_threads_order() {
     });
 }
 
-/// An edit that panics: the edits after it are dropped unrun (nothing
-/// leaks), and the inbox works on.
+/// What `f` panicked with (a `&str`).
+fn panic_of<R>(f: impl FnOnce() -> R) -> &'static str {
+    *std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).err().expect("it panics").downcast::<&str>().unwrap()
+}
+
+/// Edits that panic: those sent after them are applied all the same, what
+/// they reach is delivered, and the first panic goes on.
 #[test]
-fn a_panicking_edit_drops_the_rest() {
+fn a_panicking_edit_stops_no_other() {
     let held = std::sync::Arc::new(());
     craft_planes::root(|cx| {
         let x = cx.input(0u64);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s = seen.clone();
+        cx.effect(move |cx| cx[x], move |_, v| s.borrow_mut().push(v));
+        cx.flush();
         let writer = cx.writer();
-        writer.send(move |cx| cx[x] = 1);
-        writer.send(|_| panic!("an edit"));
-        for _ in 0..3 { let h = held.clone(); writer.send(move |cx| { let _h = &h; cx[x] = 9; }); }
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.receive()));
-        assert!(r.is_err());
-        assert_eq!(std::sync::Arc::strong_count(&held), 1, "the rest were dropped");
-        assert_eq!(cx[x], 1);
+        let send = || {
+            writer.send(move |cx| cx[x] += 1);
+            writer.send(|_| panic!("the first"));
+            for _ in 0..3 { let h = held.clone(); writer.send(move |cx| { let _h = &h; cx[x] += 1; }); }
+            // Midway: in transactions, a scope, an `untrack`.
+            writer.send(move |cx| cx.transaction(|cx| cx.transaction(|cx| { cx[x] += 1; cx.scope(|cx| { cx.untrack(|cx| assert_eq!(cx[x], 0, "the second")); }); })));
+            writer.send(move |cx| cx[x] += 1);
+        };
+        send();
+        assert_eq!(panic_of(|| cx.receive()), "the first");
+        assert_eq!(std::sync::Arc::strong_count(&held), 1);
+        assert_eq!((cx[x], &seen.borrow()[..]), (6, &[0, 6][..]));
+        // A flush takes them the same way: its rounds go on.
+        send();
+        assert_eq!(panic_of(|| cx.flush()), "the first");
+        assert_eq!((cx[x], &seen.borrow()[..]), (12, &[0, 6, 12][..]));
+        // Nothing is left over, and the inbox works on.
+        cx.flush();
+        assert_eq!(cx.receive(), 0);
+        // With nothing sent it is no flush.
+        cx[x] = 13;
+        assert_eq!(cx.receive(), 0);
+        assert_eq!(seen.borrow().len(), 3);
         writer.write(x, 5);
-        cx.receive();
-        assert_eq!(cx[x], 5);
+        assert_eq!(cx.receive(), 1);
+        assert_eq!(&seen.borrow()[..], &[0, 6, 12, 5][..]);
+        assert_eq!(cx.this().is_none(), true);
+    });
+}
+
+/// The edit's panic comes before that of an effect the edits reach, and of
+/// an edit they send.
+#[test]
+fn the_first_of_the_edits_and_effects_panics_goes_on() {
+    craft_planes::root(|cx| {
+        let x = cx.input(0u64);
+        let y = cx.input(0u64);
+        cx.effect(move |cx| cx[x], |_, v| if v % 2 == 1 { panic!("an effect") });
+        let writer = cx.writer();
+        for flush in [true, false] {
+            let again = writer.clone();
+            writer.send(move |_| again.send(move |cx| { cx[y] += 1; panic!("sent by an edit") }));
+            writer.send(|_| panic!("an edit"));
+            writer.send(move |cx| cx[x] += 1);
+            assert_eq!(panic_of(|| if flush { cx.flush() } else { cx[x] += 1; cx.receive(); }), "an edit");
+            // Sent in the flush: for the next. In `receive`: its flush's.
+            if flush { assert_eq!(cx[y], 0); assert_eq!(panic_of(|| cx.flush()), "sent by an edit"); }
+            assert_eq!(cx[y], if flush { 1 } else { 2 });
+            cx.flush();
+        }
+        // An effect's alone, as ever.
+        writer.write(x, 7);
+        assert_eq!(panic_of(|| cx.receive()), "an effect");
+        // In a transaction, and in an effect: the panic goes on from there,
+        // what is written is delivered by the flush around.
+        writer.send(|_| panic!("an edit"));
+        writer.write(y, 40);
+        assert_eq!(panic_of(|| cx.transaction(|cx| { cx.receive(); })), "an edit");
+        assert_eq!(cx[y], 40);
+        let (go, w) = (cx.input(0u64), writer.clone());
+        cx.effect(move |cx| cx[go], move |cx, v| if v == 1 { w.send(|_| panic!("in an effect")); w.write(y, 41); cx.receive(); });
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let s = seen.clone();
+        cx.effect(move |cx| cx[y], move |_, v| s.set(v));
+        cx.flush();
+        assert_eq!(panic_of(|| cx.transaction(|cx| cx[go] = 1)), "in an effect");
+        assert_eq!(seen.get(), 41);
+    });
+}
+
+/// An edit that reads an async cell with no answer stops: no other does.
+#[test]
+fn an_edit_that_stops_stops_no_other() {
+    craft_planes::root(|cx| {
+        let x = cx.input(1u64);
+        let y = cx.input(0u64);
+        let a = cx.derive(move |cx| { let v = cx[x]; async move { if v == 1 { std::future::pending::<()>().await } v } });
+        let over = cx.derive(move |cx| cx[a] + 1);
+        let writer = cx.writer();
+        for flush in [false, true] {
+            writer.send(move |cx| cx[y] = cx[over]);
+            writer.send(move |cx| cx[y] += 10);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if flush { cx.flush() } else { cx.receive(); }));
+            assert!(r.is_err());
+            assert_eq!(cx[y], if flush { 20 } else { 10 });
+        }
+        // It answers those who read it later.
+        cx.set(x, 2);
+        cx.flush();
+        assert_eq!(cx.try_read(|cx| cx[over]), Some(3));
+    });
+}
+
+/// Panics when dropped, but in an unwinding.
+struct Bomb(std::sync::Arc<std::sync::atomic::AtomicU32>);
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if !std::thread::panicking() { panic!("a drop") }
+    }
+}
+
+/// What an edit holds may panic as it is dropped: run, or left as the
+/// context ends. The others are dropped all the same.
+#[test]
+fn an_edit_whose_drop_panics() {
+    let dropped = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let held = std::sync::Arc::new(());
+    let value = held.clone();
+    assert_eq!(panic_of(|| craft_planes::root(|cx| {
+        let x = cx.input(0u64);
+        let kept = cx.input(value);
+        let writer = cx.writer();
+        let send = || for _ in 0..3 { let (b, h) = (Bomb(dropped.clone()), held.clone()); writer.send(move |cx| { let _b = (&b, &h); cx[x] += 1; }); };
+        send();
+        assert_eq!(panic_of(|| cx.receive()), "a drop");
+        assert_eq!((cx[x], dropped.load(std::sync::atomic::Ordering::Relaxed)), (3, 3));
+        let _ = &cx[kept];
+        send();
+    })), "a drop");
+    assert_eq!(dropped.load(std::sync::atomic::Ordering::Relaxed), 6);
+    assert_eq!(std::sync::Arc::strong_count(&held), 1, "the context let go of all it had");
+}
+
+/// Threads send as the edits are taken, some of which panic: each is
+/// applied once.
+#[test]
+fn edits_sent_as_others_panic() {
+    craft_planes::root(|cx| {
+        let n = if cfg!(miri) { 50 } else { 2000u64 };
+        let count = cx.input(0u64);
+        let writer = cx.writer();
+        let threads: Vec<_> = (0..4).map(|_| {
+            let writer = writer.clone();
+            std::thread::spawn(move || for i in 0..n { writer.send(move |cx| { cx[count] += 1; if i % 7 == 0 { std::panic::resume_unwind(Box::new(())) } }); })
+        }).collect();
+        while threads.iter().any(|t| !t.is_finished()) { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.receive())); }
+        for t in threads { t.join().unwrap(); }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.receive()));
+        cx.flush();
+        assert_eq!(cx[count], 4 * n);
     });
 }
 

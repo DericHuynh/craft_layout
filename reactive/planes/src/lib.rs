@@ -1688,9 +1688,10 @@ pub fn root_shared<R>(f: impl FnOnce(&mut Cx<Shared>) -> R) -> R {
 
 impl<M: Mode, B: Brand> Drop for Cx<M, B> {
     fn drop(&mut self) {
-        let thrown = self.end_root();
+        #[cfg_attr(not(feature = "std"), allow(unused_mut))]
+        let mut thrown = self.end_root();
         #[cfg(feature = "std")]
-        if let Some(inbox) = &self.g.get_mut().inbox { inbox.close(); }
+        if let Some(inbox) = &self.g.get_mut().inbox && let Err(p) = tasks::catch(|| inbox.close()) { thrown.get_or_insert(p); }
         for fam in &mut self.g.get_mut().fams.0 {
             let (present, dead) = (fam.marks.plane(PRESENT), fam.marks.plane(DEAD));
             // SAFETY: the graph owns the column; nothing reads it any more.
@@ -2952,9 +2953,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let mut guard = FlushGuard(self as *const Self, outer, failed);
         #[cfg(feature = "std")]
         self.unlend();
-        // Mailbox callbacks can unwind too. Enter the guard before them.
+        // An edit that panicked is as an effect that did: the first panic,
+        // for the flush's end.
         #[cfg(feature = "std")]
-        self.receive();
+        if let Some(payload) = self.receive_in_flush() { self.g.get_mut().failed = Some(Box::new(Failed { payload, pending: Vec::new() })); }
         // Effects deliver in creation order. Writes from an apply queue
         // work for the next round, even on the single-word fast path.
         for rounds in 0.. {
