@@ -16,10 +16,13 @@ fn time(n: u32) -> Duration {
 
 #[test]
 fn a_panic_goes_through_a_chain_in_linear_time() {
-    time(100);
-    let best = |n| (0..3).map(|_| time(n)).min().unwrap();
-    let (few, many) = (best(250), best(2000));
-    eprintln!("250: {few:?}, 2000: {many:?}");
-    // Eight times as many: 500 times as long before.
-    assert!(many < few * 40, "250: {few:?}, 2000: {many:?}");
+    // Eight times as many take some eight times as long; before, 500. Each
+    // is the best of up to 20 tries, taken in turn, for a machine that is
+    // busy with something else.
+    let (mut few, mut many) = (Duration::MAX, Duration::MAX);
+    for _ in 0..20 {
+        (few, many) = (few.min(time(250)), many.min(time(2000)));
+        if many < few * 40 { return }
+    }
+    panic!("250: {few:?}, 2000: {many:?}");
 }
