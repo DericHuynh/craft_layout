@@ -27,11 +27,10 @@ fn the_gallery_renders_on_the_gpu() {
         app.harness().advance(900.0);
         let rgba = gpu.capture(&mut app, width, height, scale);
         save_png(&dir.join(format!("gpu-{name}.png")), width, height, &rgba).unwrap();
-        // The content area's muted ground, as the 2D canvas draws it in
-        // Chromium (245, 245, 245).
-        assert_eq!(pixel(&rgba, 1270, 810), [245, 245, 245, 255], "{name}: the content's ground");
-        // The sidebar is white.
-        assert_eq!(pixel(&rgba, 4, 600), [0xff, 0xff, 0xff, 0xff], "{name}: the sidebar");
+        // The content area's ground and the sidebar's, as the gallery's light
+        // theme has them (`canvas` and `panel`).
+        assert_eq!(pixel(&rgba, 1270, 810), [0xf3, 0xf6, 0xf9, 0xff], "{name}: the content's ground");
+        assert_eq!(pixel(&rgba, 4, 600), [0xfc, 0xfd, 0xff, 0xff], "{name}: the sidebar");
     }
     eprintln!("frames in {}", dir.display());
 }
