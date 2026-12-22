@@ -62,7 +62,10 @@ impl<M: Mode, B: Brand> Drop for Running<'_, M, B> {
         // tells its readers nothing).
         // They stay on the list, the outer rule's from here on: a panic goes
         // through a deep chain without a look at each at every rule of it.
-        if outside(g.running) { g.reads.truncate(self.start); }
+        if outside(g.running) {
+            // Nothing will read what was made for it alone.
+            for x in g.reads.split_off(self.start) { Cx::left_unread(&mut g.fams[fam_of(x) as usize], slot_of(x)); }
+        }
         else if g.reads.len() - g.running_from <= SMALL {
             // As few are each there once (`record_in`).
             let (from, mut i) = (g.running_from, self.start);

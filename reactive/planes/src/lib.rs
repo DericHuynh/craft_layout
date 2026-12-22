@@ -2080,9 +2080,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 }
             }
         }
-        // A missing key's slot, or a transient member, nothing reads now:
-        // free, to reuse.
-        let s = slot_of(target);
+        Self::left_unread(fam, slot_of(target));
+    }
+
+    /// A missing key's slot, or a transient member, that nothing reads now is
+    /// free, to reuse.
+    fn left_unread(fam: &mut Fam<M, B>, s: u32) {
         if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) && fam.marks.set(FREED, s) {
             match &mut fam.idle { Some(idle) => idle.list.push(s), None => fam.free.push(s) }
         }
