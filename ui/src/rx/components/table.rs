@@ -1378,10 +1378,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                     }
                 }
             })
-            .place(crate::rx::At::overlay(move |at| {
-                let edge = crate::style::px(-3.0);
-                (if rtl { at.left(edge) } else { at.right(edge) }).top(crate::style::px(0.0))
-            }));
+            // (Right to left, the layout mirrors it to the left edge.)
+            .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
         let (min, max) = bounds[i];
         if max.is_finite() {
             let handle = cx.node_ref();

@@ -230,6 +230,33 @@ fn pinned_columns_lie_inside_the_tables_border() {
     }
 }
 
+/// The edge a drag moves is the one under the pointer: the column's end,
+/// at its left where the table is laid out right to left.
+#[test]
+fn a_heading_is_dragged_by_its_end() {
+    for rtl in [false, true] {
+        let mut app = Harness::rx(300.0, 200.0, move |cx| {
+            let rows = cx.keyed::<u8, u8>();
+            cx.insert(rows, 1, 1);
+            ["one", "two"]
+                .into_iter()
+                .fold(Table::new(rows).rtl(rtl), |table, id| {
+                    table.column(|c| c.text(t(id), move |_, _| Text::data(id)).width(px(100.0)))
+                })
+                .into()
+        });
+        let end = |app: &Harness| {
+            let one = app.bounds(Role::ColumnHeader.labeled("one"));
+            if rtl { one.x } else { one.right() }
+        };
+        let grip = app.bounds(Role::Separator.named(craft_ui::strings::KitMessage::ResizeHandle));
+        assert!((grip.center().0 - end(&app)).abs() < 20.0, "rtl {rtl}: {grip:?}");
+        let (before, by) = (end(&app), if rtl { -30.0 } else { 30.0 });
+        app.drag_by(Role::Separator.named(craft_ui::strings::KitMessage::ResizeHandle), (by, 0.0));
+        assert_eq!(end(&app), before + by, "rtl {rtl}");
+    }
+}
+
 fn editable() -> Harness {
     Harness::rx(480.0, 440.0, |cx| {
         let rows = cx.keyed::<u8, String>();
