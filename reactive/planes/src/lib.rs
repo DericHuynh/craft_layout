@@ -1090,6 +1090,8 @@ struct Graph<M: Mode, B: Brand> {
     made: u64,
     /// Effects of the flush running that panicked.
     failed: Option<Box<Failed>>,
+    /// The clone an effect was to be given panicked (`Undelivered`).
+    undelivered: bool,
     /// Scratch for a delivery round (see Delivery).
     round: Vec<(u64, Id)>,
     /// Edits sent from other threads (`Cx::writer`), applied at the next
@@ -1565,7 +1567,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, undelivered: false, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
@@ -2964,9 +2966,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let g = self.g.get_mut();
             let failed = g.failed.get_or_insert_with(|| Box::new(Failed { payload, pending: Vec::new() }));
             // Its compute panicked: still to run (its apply: it has been
-            // delivered this value).
-            let marks = &g.fams[fam_of(x) as usize].marks;
-            if (slot_of(x) >> 6) < marks.blocks.len() as u32 && (marks.get(DIRTY, slot_of(x)) || marks.get(CHECK, slot_of(x))) && !failed.pending.contains(&x) { failed.pending.push(x); }
+            // delivered this value; the clone of it: it has not).
+            let marks = &mut g.fams[fam_of(x) as usize].marks;
+            let undelivered = core::mem::take(&mut g.undelivered);
+            if undelivered { marks.set(DELIVER, slot_of(x)); }
+            if (slot_of(x) >> 6) < marks.blocks.len() as u32 && (undelivered || marks.get(DIRTY, slot_of(x)) || marks.get(CHECK, slot_of(x))) && !failed.pending.contains(&x) { failed.pending.push(x); }
         }
     }
 
@@ -4262,6 +4266,10 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> Ef
 
 struct EffectCol<'a, M: Mode, B: Brand, T> { rules: Box<dyn EffectRules<M, B, T> + 'a>, vals: Chunks<MaybeUninit<T>> }
 
+/// Dropped by a panic of the clone an effect was to be given.
+struct Undelivered<'a, M: Mode, B: Brand>(&'a Cx<M, B>);
+impl<M: Mode, B: Brand> Drop for Undelivered<'_, M, B> { fn drop(&mut self) { self.0.g().undelivered = true; } }
+
 impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, T> {
     #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
     fn reloadable(&self) -> bool { true }
@@ -4276,7 +4284,9 @@ impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, 
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
         // SAFETY: a delivered slot holds its value; it does not move.
+        let undelivered = Undelivered(cx);
         let v = unsafe { (*self.vals.at(s)).assume_init_ref().clone() };
+        core::mem::forget(undelivered);
         self.rules.apply(cx, s, v);
     }
     fn release(&mut self, present: &Plane, dead: &Plane) {
