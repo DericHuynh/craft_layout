@@ -171,11 +171,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn __census(&self) -> Census {
         let mut c = Census::default();
         for fam in self.gr().fams.0.iter() {
-            let live = (0..fam.readers.len() as u32).filter(|&s| !fam.marks.get(DEAD, s)).count();
+            // One that ended keeps its place (a sink's its slot) for the next.
+            if fam.ended != Ended::No { continue; }
+            // A place without its entry, or with none of a map's: not one.
+            let there = matches!(fam.kind, Kind::Keyed | Kind::Member);
+            let live = (0..fam.readers.len() as u32).filter(|&s| !fam.marks.get(DEAD, s) && (!there || fam.marks.get(PRESENT, s))).count();
             match fam.kind {
                 Kind::Input | Kind::State | Kind::Keyed => c.inputs += live,
                 Kind::Effect => c.effects += live,
-                Kind::Derived | Kind::Member | Kind::Sum | Kind::MapFold | Kind::Project => if live > 0 { c.derived.push((unsafe { (*fam.ops).site() }, live)) },
+                Kind::Derived | Kind::Member | Kind::Sum | Kind::MapFold | Kind::Project | Kind::Async => if live > 0 { c.derived.push((unsafe { (*fam.ops).site() }, live)) },
                 _ => {}
             }
         }
