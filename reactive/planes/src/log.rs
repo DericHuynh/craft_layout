@@ -108,7 +108,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The keys of collection `c` changed since `since`, and the change
     /// count now (pass it as `since` next time). `None` when the changes
     /// since then are not known (the first call, with `since` 0, or one
-    /// after more removals than are kept): read the whole collection then.
+    /// after more removals than are kept, or of a collection whose scope
+    /// ended): read the whole collection then.
     /// A removed key is listed too (`get` says it is gone). Tracks every
     /// change, as `iter` does, but costs what changed: for code that keeps
     /// its own index of a collection.
@@ -116,6 +117,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }
         self.read_whole(f);
+        // Of a collection that ended nothing is logged: a log made now
+        // would have no owner to end it, and keep the collection's place.
+        if self.gr().fams[f as usize].ended != Ended::No { return (None, 0); }
         let log = self.log_of::<C::K>(f);
         let now = log.count.get();
         if since == 0 || since > now || since < log.from.get() { return (None, now); }
