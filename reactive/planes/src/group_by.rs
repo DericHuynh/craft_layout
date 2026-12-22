@@ -200,14 +200,17 @@ impl<M: Mode, B: Brand, K: Ord + Clone, T: Clone + PartialEq> Agg<M, B, K, T> fo
     fn out(&self, _: &Self::Acc) {}
     fn show(&self, cx: &Cx<M, B>, acc: &mut Self::Acc) {
         let mut keep = Plane::default();
-        let mut write = |k, t| if let Some(s) = cx.out_write(self.out, &k, t) && acc.whole { keep.insert(s); };
+        let mut wrote = |s: Option<u32>| if let Some(s) = s && acc.whole { keep.insert(s); };
         // The entries that come, as they came to the map's collection.
         let mut new = Vec::new();
-        for (k, (s, t)) in core::mem::take(&mut acc.next) {
-            if t.is_some() && cx.entry_slot(self.out, &k).is_none() { new.push((s, (k, t))) } else { write(k, t) }
+        for (k, (from, t)) in core::mem::take(&mut acc.next) {
+            match cx.entry_slot(self.out, &k) {
+                Some(s) => wrote(cx.out_write_slot::<K, T>(self.out, s, t).0),
+                None => new.extend(t.map(|t| (from, (k, t)))),
+            }
         }
         cx.keyed_ref::<K, ()>(self.src).came.sort(&mut new);
-        for (_, (k, t)) in new { write(k, t) }
+        for (_, (k, t)) in new { wrote(cx.out_write(self.out, &k, Some(t))) }
         if acc.whole { cx.out_keep::<K, T>(self.out, &keep); acc.whole = false; }
     }
 }
