@@ -2786,7 +2786,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let stops = g.has_async;
             #[cfg(not(feature = "std"))]
             let stops = false;
-            if !stops && from.kind != Kind::Member { self.refresh(src); continue; }
+            // (Nor is one looked at here for a stage that catches cycles.)
+            if !stops && !Self::catches(g, x) && from.kind != Kind::Member { self.refresh(src); continue; }
             // SAFETY: the family owns its live column.
             if !unsafe { (*g.fams[f].ops).cell_changed(src) } { self.g().fams[f].marks.set(GENERAL, s); }
         }
