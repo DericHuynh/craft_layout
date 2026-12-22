@@ -267,6 +267,85 @@ pub fn binding(src: &str, at: usize, name: &str) -> Option<Binding> {
     None
 }
 
+/// The method (`view` or `view_with_row`) that builds the table cell holding
+/// byte `at`: `.column(|c| c.view(name, |cx, entry| ..))`.
+fn cell_view(s: &[u8], at: usize) -> Option<&'static str> {
+    let mut depth = 0i32;
+    let mut found = None;
+    for i in (0..at.min(s.len())).rev() {
+        match s[i] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' if depth > 0 => depth -= 1,
+            b'(' => {
+                let Some(end) = back(s, i) else { continue };
+                let Some((start, name)) = word_ending(s, end) else { continue };
+                if back(s, start).is_none_or(|p| s[p] != b'.') { continue; }
+                match name {
+                    "view" => found = Some("view"),
+                    "view_with_row" => found = Some("view_with_row"),
+                    "column" if found.is_some() => return found,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A closure kept in a `let` whose context names no scope.
+struct UnscopedHandler {
+    /// Its context parameter, and the type written for it.
+    cx: String,
+    ty: String,
+    /// The cell it uses.
+    handle: String,
+    /// Whether that cell is made in a closure's scope, not a function's.
+    inner: bool,
+}
+
+/// The unscoped handler that uses the cell the error at `p` is about
+/// (`let count = cx.input(0); let add = |cx: &mut Ui| cx[count] += 1;`).
+fn unscoped_handler(p: &Span) -> Option<UnscopedHandler> {
+    let s = p.src.as_bytes();
+    let equals = back(s, p.start).filter(|&i| s[i] == b'=');
+    if let Some((_, handle)) = equals.and_then(|i| word_ending(s, back(s, i)?)) {
+        return handler_using(p.src, handle, p.start, p.end, s.len());
+    }
+    // rustc can put the error on the whole expression whose closure makes
+    // the cell (`view(|cx| ..)`): look for the cell and its handler in it.
+    p.text().match_indices("let ").find_map(|(i, _)| {
+        let at = p.start + i;
+        if at > 0 && is_ident(s[at - 1]) { return None; }
+        let equals = at + s.get(at..p.end)?.iter().position(|&b| b == b'=' || b == b';').filter(|&j| s[at + j] == b'=')?;
+        let (_, handle) = word_ending(s, back(s, equals)?)?;
+        let made = forward(s, equals + 1)?;
+        let end = made + until(s, made, b";").len();
+        let maker = p.src.get(made..end)?.split('.').next().unwrap_or("").trim();
+        if !binding(p.src, made, maker).is_some_and(|b| b.is_context(maker)) { return None; }
+        // A cell made in a function's own scope is not what this is about.
+        handler_using(p.src, handle, made, end, p.end).filter(|h| h.inner)
+    })
+}
+
+/// The first unscoped handler between `end` and `limit` that uses `handle`,
+/// the cell that `src[made..end]` makes.
+fn handler_using(src: &str, handle: &str, made: usize, end: usize, limit: usize) -> Option<UnscopedHandler> {
+    let s = src.as_bytes();
+    let maker = src.get(made..end)?.split('.').next().unwrap_or("").trim();
+    let inner = matches!(binding(src, made, maker), Some(Binding::Closure { .. }));
+    let used = format!("[{handle}");
+    src.get(end..limit)?.match_indices(": &").find_map(|(i, _)| {
+        let colon = end + i;
+        let (start, name) = word_ending(s, back(s, colon)?)?;
+        let (Binding::Closure { callee: None, annotation: Some(ty) }, body_end) = as_closure_param(s, start, start + name.len())? else { return None };
+        let scoped = ty.split_once("<'").is_some_and(|(_, lifetime)| !lifetime.starts_with('_'));
+        let uses = src.get(colon..body_end)?.match_indices(&used).any(|(at, _)| s.get(colon + at + used.len()).is_none_or(|&b| !is_ident(b)));
+        (names_context(&ty) && !scoped && uses)
+            .then(|| UnscopedHandler { cx: name.to_string(), ty, handle: handle.to_string(), inner })
+    })
+}
+
 /// One span of a diagnostic, with the source it points into.
 struct Span<'a> {
     src: &'a str,
@@ -296,8 +375,9 @@ impl Span<'_> {
 /// The craft notes for one rustc diagnostic (`message` of a cargo
 /// `compiler-message`); `load` reads a span's file by its `file_name`.
 pub fn explain(diagnostic: &Value, load: &mut dyn FnMut(&str) -> Option<String>) -> Vec<String> {
-    let Some(code) = diagnostic["code"]["code"].as_str() else { return Vec::new() };
     let message = diagnostic["message"].as_str().unwrap_or("");
+    // rustc gives its region errors no code.
+    let code = diagnostic["code"]["code"].as_str().unwrap_or(message);
     let mut sources: Vec<(String, Option<String>)> = Vec::new();
     let raw: Vec<&Value> = diagnostic["spans"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
     for span in &raw {
@@ -372,6 +452,22 @@ pub fn explain(diagnostic: &Value, load: &mut dyn FnMut(&str) -> Option<String>)
             });
             if handle || scoped {
                 notes.push("craft: a handle from `fresh` cannot outlive its root or child scope. Keep the value instead (`cx[h].clone()`), or create the handle in the outer scope and pass it in".to_string());
+            }
+        }
+        "lifetime may not live long enough" => {
+            if let Some(p) = primary && p.label.ends_with("must outlive `'static`") {
+                let s = p.src.as_bytes();
+                if let Some(handler) = unscoped_handler(p) {
+                    let UnscopedHandler { cx, ty, handle, inner } = handler;
+                    let named = ty.split('<').next().unwrap_or(&ty).trim();
+                    notes.push(if inner {
+                        format!("craft: `|{cx}: {ty}|` in a `let` is a closure for any scope, so it can't use `{handle}`, a cell of the row or branch being built, whose scope has no name here. Move `{handle}` and the closure into a `#[view]` function of their own, where a plain `{named}` names its scope")
+                    } else {
+                        format!("craft: `|{cx}: {ty}|` in a `let` is a closure for any scope, so it can't use the cells of this one. Name the scope they were made in: `fn view<'b>(cx: &mut Ui<'b>) -> View<'b>` and `|{cx}: {named}<'b>|`. Directly in the body of a `#[view]` function a plain `{named}` means that already")
+                    });
+                } else if let Some(view) = cell_view(s, p.start) {
+                    notes.push(format!("craft: a cell built with `{view}` can't use the page's own cells, since its closure takes the row's context and entry apart. Use `cell`, which hands them over together: `c.cell(name, move |TableCell {{ cx, entry, row }}| ..)`"));
+                }
             }
         }
         _ => {}

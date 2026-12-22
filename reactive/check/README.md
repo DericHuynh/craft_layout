@@ -26,6 +26,8 @@ error[E0499]: cannot borrow `*cx` as mutable more than once at a time
 | E0502, overlapping reads and writes | Copy or clone the value before writing |
 | E0596, mutation inside a read-only rule | Write in an effect's apply callback or a handler |
 | E0594, assignment to `cx[derived]` | Write the inputs or use `cx.writable` |
+| Lifetime may not live long enough, a handler kept in a `let` | Name its scope, `\|cx: &mut Ui<'b>\|`, or build the view in a `#[view]` function, where a plain `Ui` directly in the body means that. In a row or branch, move the cell and the handler into a `#[view]` function of their own |
+| Lifetime may not live long enough, a table cell using the page's cells | Build it with `c.cell(name, move \|TableCell { cx, entry, row }\| ..)` instead of `view` |
 | E0521, handle escaping a `fresh` root or child scope | Keep the value or create the handle in the outer scope |
 
 `craft_planes::fresh` gives each root and child scope its own lifetime.

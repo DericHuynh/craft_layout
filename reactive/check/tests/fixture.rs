@@ -19,8 +19,10 @@ fn notes() -> Vec<(String, String, Vec<String>)> {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         if v["reason"] != "compiler-message" || v["target"]["name"].as_str() == Some("craft_ui") { continue; }
         let d = &v["message"];
-        let (Some(code), Some(bin)) = (d["code"]["code"].as_str(), v["target"]["name"].as_str()) else { continue };
-        if d["level"] != "error" { continue; }
+        // A region error has no code: its message stands for one. cargo's
+        // closing "could not compile" has no place in the source.
+        let (Some(code), Some(bin)) = (d["code"]["code"].as_str().or(d["message"].as_str()), v["target"]["name"].as_str()) else { continue };
+        if d["level"] != "error" || d["spans"].as_array().is_none_or(Vec::is_empty) { continue; }
         let craft: Vec<String> = d["children"].as_array().unwrap().iter().filter_map(|c| c["message"].as_str()).filter(|m| m.starts_with("craft: ")).map(String::from).collect();
         if !craft.is_empty() { assert!(d["rendered"].as_str().unwrap().contains(&format!("= help: {}", craft[0])), "rendered carries the note"); }
         found.push((bin.to_string(), code.to_string(), craft));
@@ -33,11 +35,14 @@ fn notes() -> Vec<(String, String, Vec<String>)> {
 fn every_mistake_is_explained_and_nothing_else() {
     let found = notes();
     let expect: &[(&str, &str, &[&str])] = &[
+        ("cell_writes_page", "lifetime may not live long enough", &["craft: a cell built with `view` can't use the page's own cells", "`c.cell(name, move |TableCell { cx, entry, row }| ..)`"]),
         ("handle_escapes_root", "E0521", &["craft: a handle from `fresh` cannot outlive its root or child scope"]),
         ("plain_vec", "E0499", &[]),
         ("plain_vec", "E0596", &[]),
         ("read_while_writing", "E0502", &["craft: `&cx[x]` keeps all of `cx` borrowed"]),
         ("scope_handle_escapes", "E0521", &["craft: a handle from `fresh` cannot outlive its root or child scope"]),
+        ("shared_handler", "lifetime may not live long enough", &["craft: `|cx: &mut Ui|` in a `let` is a closure for any scope", "`|cx: &mut Ui<'b>|`"]),
+        ("shared_handler_in_branch", "lifetime may not live long enough", &["Move `count` and the closure into a `#[view]` function of their own"]),
         ("two_cells", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
         ("two_fields", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two fields", "cx.fields(settings)"]),
         ("ui_handler", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),

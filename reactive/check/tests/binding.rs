@@ -61,3 +61,38 @@ fn newly_recognized_method_names_also_belong_to_std() {
         assert!(!binding(&src, at(&src, "row[0]"), "row").unwrap().is_context("row"));
     }
 }
+
+/// The notes for a region error on the text of `src` from `from` to `to`.
+fn region_notes(src: &str, from: &str, to: &str) -> Vec<String> {
+    let start = at(src, from);
+    let diagnostic = serde_json::json!({ "message": "lifetime may not live long enough", "code": null, "children": [], "spans": [{
+        "file_name": "a.rs", "byte_start": start, "byte_end": start + at(&src[start..], to) + to.len(), "is_primary": true,
+        "label": "returning this value requires that `'b` must outlive `'static`" }] });
+    cargo_craft::explain(&diagnostic, &mut |_| Some(src.to_string()))
+}
+
+#[test]
+fn a_shared_handler_is_found_inside_the_expression_blamed() {
+    let src = "fn f<'b>(_: &mut Ui<'b>) -> View<'b> { view(|cx| { let count = cx.input(0); let add = move |cx: &mut Ui| cx[count] += 1; b(add) }) }";
+    let notes = region_notes(src, "view(", "b(add) })");
+    assert!(notes.len() == 1 && notes[0].contains("Move `count` and the closure into a `#[view]` function"), "{notes:?}");
+}
+
+#[test]
+fn an_expression_without_a_shared_handler_of_its_own_gets_no_note() {
+    for body in [
+        // Its scope is named, or inferred where it is passed.
+        "let count = cx.input(0); let add = move |cx: &mut Ui<'b>| cx[count] += 1; b(add)",
+        "let count = cx.input(0); b(move |cx: &mut Ui| cx[count] += 1)",
+        // It uses another cell, a name that only starts alike, or no craft cell.
+        "let count = cx.input(0); let add = move |cx: &mut Ui| cx[other] += 1; b(add)",
+        "let count = cx.input(0); let add = move |cx: &mut Ui| cx[counter] += 1; b(add)",
+        "let count = items.len(); let add = move |cx: &mut Ui| v[count] += 1; b(add)",
+    ] {
+        let src = format!("fn f<'b>(_: &mut Ui<'b>) -> View<'b> {{ view(|cx| {{ {body} }}) }}");
+        assert_eq!(region_notes(&src, "view(", " })"), Vec::<String>::new(), "{body}");
+    }
+    // A handler past the expression blamed is another matter.
+    let src = "fn f<'b>(cx: &mut Ui<'b>) { view(|cx| { let count = cx.input(0); b() }); let add = move |cx: &mut Ui| cx[count] += 1; }";
+    assert_eq!(region_notes(src, "view(", "b() })"), Vec::<String>::new());
+}
