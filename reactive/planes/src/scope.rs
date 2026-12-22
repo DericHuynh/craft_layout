@@ -770,6 +770,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             for plane in b.iter_mut() { *plane &= !bit; }
             fam.free.push(slot_of(p));
         }
+        self.g().tasks.forget_family(f);
         let fam = &mut self.g().fams[f as usize];
         fam.marks.blocks.clear();
         fam.marks.pending_blocks.clear();

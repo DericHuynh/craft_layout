@@ -247,9 +247,11 @@ impl Tasks {
         self.waiting_rules.retain(|&y| y != x);
         self.probes.retain(|p| p.0 != x && p.1 != x);
     }
-    /// Effect family `f` ends: none of its slots waits.
+    /// Family `f` ends: none of its slots waits or probes (a wake would
+    /// look for marks it no longer has).
     pub(crate) fn forget_family(&mut self, f: u32) {
         self.waiting_effects.retain(|&y| fam_of(y) != f);
+        self.waiting_rules.retain(|&y| fam_of(y) != f);
         self.drivers.retain(|&y| fam_of(y) != f);
         self.probes.retain(|p| fam_of(p.0) != f && fam_of(p.1) != f);
     }
