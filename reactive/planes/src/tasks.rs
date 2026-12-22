@@ -638,6 +638,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if on && !was { g.tasks.loading += 1; } else if !on && was { g.tasks.loading -= 1; g.tasks.released = true; }
         // Its verdict changed: rules that probe it run again.
         if on != was && !g.tasks.probes.is_empty() {
+            g.stirred = g.stirred.wrapping_add(1);
             let rs: Vec<Id> = g.tasks.probes.iter().filter(|p| p.1 == x).map(|p| p.0).collect();
             for r in rs {
                 let g = self.g();

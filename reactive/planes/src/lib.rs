@@ -1080,6 +1080,10 @@ struct Graph<M: Mode, B: Brand> {
     /// brought that up to date) and that it has not read since: the sink
     /// and the cell. Its value missed them (`Cx::run` folds it again).
     missed: Vec<(Id, Id)>,
+    /// How many times a read marked cells stale, other than by a value that
+    /// changed: a member made of a family read whole, an async cell started
+    /// or answered (`resettle`).
+    stirred: u32,
     /// How many sinks are marked `LOOK` (or more, some ended since): a run
     /// asks this, not its own mark.
     looks: u32,
@@ -1596,7 +1600,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, undelivered: false, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), stirred: 0, looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, undelivered: false, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
@@ -2747,6 +2751,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let ops: *const dyn Ops<M, B> = fam.ops;
         if !g.tasks.probes.is_empty() { g.tasks.forget_probes(x); }
         let start = g.reads.len();
+        let stirred = g.stirred;
         let frame = cycle::Frame { x, checked: g.checks.len() as u32, outer: g.frame };
         g.frame = &frame;
         let full = if kind == Kind::MapFold {
@@ -2818,8 +2823,30 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 #[cfg(feature = "diagnostics")]
                 self.g().diagnostics.changed(x);
                 self.g().fams[f as usize].marks.set(DELIVER, s);
-            } else { self.changed(x); }
+            } else {
+                self.changed(x);
+                // (One that only asked whether it is pending has read it stale.)
+                if kind == Kind::Async { let g = self.g(); g.stirred = g.stirred.wrapping_add(1); }
+            }
         }
+        if self.gr().stirred != stirred { self.resettle(x); }
+    }
+
+    /// As rule `x` ran, cells were marked stale by a read (`Graph::stirred`):
+    /// if one it had read before is among them (or reads one), `x` ended clean
+    /// over it. `x` is checked as after a write.
+    #[cold]
+    #[inline(never)]
+    fn resettle(&self, x: Id) {
+        let g = self.g();
+        let stale = |&src: &Id| {
+            let fam = &g.fams[fam_of(src) as usize];
+            let (m, s) = (&fam.marks, slot_of(src));
+            !matches!(fam.kind, Kind::Input | Kind::State | Kind::Keyed | Kind::Async) && m.get(DIRTY, s) != m.get(CHECK, s) && !m.get(COMPUTING, s)
+        };
+        if !Self::sources_of(g, x).iter().any(stale) { return; }
+        g.fams[fam_of(x) as usize].marks.set(CHECK, slot_of(x));
+        self.check_in(x);
     }
 
     /// Sink `x` reads more cells than when it last folded everything: some
@@ -3652,6 +3679,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let old = Self::sources_of(g, p).to_vec();
         g.reads.extend_from_slice(&old);
         g.reads.push(m);
+        g.stirred = g.stirred.wrapping_add(1);
         self.reconcile(p, start);
         self.family_changed(f);
         self.refresh(p);
