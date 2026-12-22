@@ -32,7 +32,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// current one's from `start`), whole-collection reads, the running slot
 /// and the cell it stopped at.
 /// No destructor (`ManuallyDrop`): an access is an address, with no check
-/// that the thread's value is alive (a pool's threads keep theirs).
+/// that the thread's value is alive (`Ends` frees it).
 /// `untracking`: the slot (`current`) an untrack block is cutting the reads
 /// of (`NONE`: none); `kept`: reads of track blocks inside it, put
 /// back after its cut (as `Graph`'s, for the thread).
@@ -46,7 +46,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 struct Tls {
     reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id, round: *const Round,
     blocks: ManuallyDrop<Vec<Block>>, odd: ManuallyDrop<Odd>, odd_reads: ManuallyDrop<Vec<Id>>, ready: ManuallyDrop<Vec<Id>>,
-    panic: Option<Box<dyn core::any::Any + Send>>, fell: Id, stack: ManuallyDrop<Vec<Id>>,
+    panic: ManuallyDrop<Option<Box<dyn core::any::Any + Send>>>, fell: Id, stack: ManuallyDrop<Vec<Id>>,
     runs: ManuallyDrop<Vec<Live>>,
     /// The running rule was stopped (`conflict`): if it returns all the
     /// same (it caught the unwinding), what it gives is not its value.
@@ -97,7 +97,7 @@ impl Tls {
         Tls {
             reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
             blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
-            panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false, me: 0,
+            panic: ManuallyDrop::new(None), fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false, me: 0,
         }
     }
 }
@@ -115,16 +115,35 @@ impl Aside {
 impl Drop for Aside {
     fn drop(&mut self) {
         // SAFETY: taken once, here.
-        let mut inner = unsafe { core::ptr::replace(tls(), ManuallyDrop::take(&mut self.0)) };
-        // (Its lists' destructors do not run by themselves.)
+        let inner = unsafe { core::ptr::replace(tls(), ManuallyDrop::take(&mut self.0)) };
+        inner.free();
+    }
+}
+
+impl Tls {
+    /// Frees its lists: their destructors do not run by themselves.
+    fn free(mut self) {
+        // SAFETY: `self` goes, so each is dropped once.
         unsafe {
-            for v in [&mut inner.reads, &mut inner.kept, &mut inner.odd_reads, &mut inner.ready, &mut inner.stack] { ManuallyDrop::drop(v); }
-            ManuallyDrop::drop(&mut inner.blocks);
-            ManuallyDrop::drop(&mut inner.odd);
-            ManuallyDrop::drop(&mut inner.runs);
+            for v in [&mut self.reads, &mut self.kept, &mut self.odd_reads, &mut self.ready, &mut self.stack] { ManuallyDrop::drop(v); }
+            ManuallyDrop::drop(&mut self.blocks);
+            ManuallyDrop::drop(&mut self.odd);
+            ManuallyDrop::drop(&mut self.runs);
+            ManuallyDrop::drop(&mut self.panic);
         }
     }
 }
+
+/// Frees the thread's state when the thread ends, where it has worked in a
+/// round (`work` makes this).
+struct Ends;
+impl Drop for Ends {
+    // SAFETY: the thread is in no round any more.
+    fn drop(&mut self) { unsafe { core::ptr::replace(tls(), Tls::new()) }.free() }
+}
+std::thread_local! { static ENDS: Ends = const { Ends }; }
+
+const _: () = assert!(!core::mem::needs_drop::<Tls>());
 
 /// The thread's state. No reference to it is held across a call into a
 /// rule (`untracked` reads `untracked` before and after).
@@ -1349,7 +1368,7 @@ fn drive<M: Mode, B: Brand>(cx: &Cx<M, B>, ops: *const dyn Ops<M, B>, w: Work, r
             // runs alone after the commit, and stops there or waits).
             if !p.is::<Conflict>() && !p.is::<crate::NotReady>() {
                 t.reads.truncate(t.start);
-                t.panic = Some(p);
+                *t.panic = Some(p);
                 if t.fell == PAR { t.fell = x; }
                 ok = false;
                 break;
@@ -1671,6 +1690,8 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
     let cx = unsafe { &*cx.0 };
     let g = cx.gr();
     let _aside = (!unsafe { (*tls()).round }.is_null()).then(Aside::new);
+    // (An error: the thread is ending, and what this leaves is lost.)
+    let _ = ENDS.try_with(|_| ());
     round.idle[me].0.store(0, Ordering::SeqCst);
     {
         let t = unsafe { &mut *tls() };
