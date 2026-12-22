@@ -125,7 +125,8 @@ fn memory_follows_what_there_is() {
         cx.flush();
         (cx[total], cx[due], cx[weight], cx.len(cheap), cx[top].len(), cx.len(log));
         cx.flush();
-        heap.push(LIVE.with(|l| l.get()));
+        // (Less this list, which does grow with the run.)
+        heap.push(LIVE.with(|l| l.get()) - (heap.capacity() * size_of::<isize>()) as isize);
     }
     // As much as the most there ever was at once: a peak is reached early,
     // or a little is added now and then as a larger one is. The last half
@@ -133,7 +134,7 @@ fn memory_follows_what_there_is() {
     let max = |h: &[isize]| h.iter().copied().max().unwrap();
     let (first, last) = heap.split_at(heap.len() / 2);
     println!("{steps} steps, {key} keys, {} times emptied: {} bytes at most in the first half, {} in the second", heap.len(), max(first), max(last));
-    assert!(max(last) <= max(first) + max(first) / 8, "it grows: {heap:?}");
+    assert!(max(last) <= max(first) + max(first) / 8, "it grows: {:?}", heap.chunks(heap.len().div_ceil(16)).map(max).collect::<Vec<_>>());
 }
 
 fn pick(rng: &mut StdRng, now: &BTreeMap<u64, Row>) -> Option<u64> {
