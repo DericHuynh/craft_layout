@@ -6,7 +6,7 @@ use craft_planes::*;
 
 #[test]
 fn each_sink_goes_by_the_cell_as_it_is_when_it_runs() {
-    for threads in [0, 3] { let mut cx: Cx<Shared> = Cx::new(); let cx = &mut cx;
+    for threads in if cfg!(feature = "std") { 0..4 } else { 0..1 } { let mut cx: Cx<Shared> = Cx::new(); let cx = &mut cx;
         let rows = cx.keyed::<u32, u32>();
         let x = cx.input(1u32);
         for i in 0..6 { cx.insert(rows, i, i); }
@@ -15,7 +15,11 @@ fn each_sink_goes_by_the_cell_as_it_is_when_it_runs() {
         let count = rows.incremental().filter(move |cx, _, v| *v >= *cx.untracked(x)).count(cx);
         let most = rows.incremental().map(move |cx, _, v| *v * cx.untracked(x)).max(cx);
         let sorted = rows.incremental().sort_by_key(move |cx, _, v| (*v + 3 * cx.untracked(x)) % 7).collect(cx);
-        let all = move |cx: &mut Cx<Shared>| { if threads > 0 { cx.settle_on(threads); } (cx[sum], cx[mapped], cx[count], cx[most].map(|m| m.1), cx[sorted].iter().map(|e| e.0).collect::<Vec<_>>()) };
+        let all = move |cx: &mut Cx<Shared>| {
+            #[cfg(feature = "std")]
+            if threads > 0 { cx.settle_on(threads); }
+            (cx[sum], cx[mapped], cx[count], cx[most].map(|m| m.1), cx[sorted].iter().map(|e| e.0).collect::<Vec<_>>())
+        };
         let want = |v: &[(u32, u32)], x: u32| {
             let kept = || v.iter().filter(move |e| e.1 >= x);
             let mut order = v.to_vec();
