@@ -800,8 +800,8 @@ trait Ops<M: Mode, B: Brand> {
     /// Delivers effect slot `s`'s value.
     fn apply(&self, _cx: &mut Cx<M, B>, _s: u32) {}
     /// A `which` family (`f`): marks the members whose answer the choice
-    /// moved.
-    fn settle(&self, _cx: &Cx<M, B>, _f: u32) {}
+    /// moved; whether anything reads one.
+    fn settle(&self, _cx: &Cx<M, B>, _f: u32) -> bool { false }
     /// A sink: entry `slot` of its source is about to change (`old`: a
     /// pointer to its value before, if it had one).
     fn note(&self, _slot: u32, _old: Option<*const ()>) {}
@@ -2507,30 +2507,55 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.settle_whiches();
     }
 
-    pub(crate) fn settle_whiches(&self) {
-        let mut i = 0;
+    /// Looks at the choices until none moves: one may ask of another's.
+    /// Whether one that something asks of has.
+    pub(crate) fn settle_whiches(&self) -> bool {
+        let (mut i, mut moved) = (0, 0);
         while let Some(&f) = self.gr().whiches.get(i) {
-            let ops: *const dyn Ops<M, B> = self.gr().fams[f as usize].ops;
-            // SAFETY: the family stands (`retire_family` takes it off the list).
-            if tasks::catch(|| unsafe { (*ops).settle(self, f) }).is_err() { self.no_choice(f) }
             i += 1;
+            if self.settle_which(f) { moved = i; }
         }
+        // The choice of one before it may ask of the last that moved.
+        if moved > 1 { self.settle_whiches_again(i - moved + 1) }
+        moved != 0
+    }
+
+    /// Goes round the choices until each has been looked at since the last
+    /// one moved: `still` have. (Each round settles one more for good, but
+    /// where they move each other for ever.)
+    #[cold]
+    #[inline(never)]
+    fn settle_whiches_again(&self, mut still: usize) {
+        let n = self.gr().whiches.len();
+        for i in 0..n * n {
+            if still >= n { break; }
+            still = if self.settle_which(self.gr().whiches[i % n]) { 1 } else { still + 1 };
+        }
+    }
+
+    fn settle_which(&self, f: u32) -> bool {
+        let ops: *const dyn Ops<M, B> = self.gr().fams[f as usize].ops;
+        // SAFETY: the family stands (`retire_family` takes it off the list).
+        tasks::catch(|| unsafe { (*ops).settle(self, f) }).unwrap_or_else(|_| self.no_choice(f))
     }
 
     /// The choice of `which` family `f` panicked (or stopped at an async
     /// cell): that is for those who read it, not for whoever reads or
-    /// flushes now. Its members are to run again, and meet it.
+    /// flushes now. Its members are to run again, and meet it. Whether
+    /// anything read one that was not to yet.
     #[cold]
-    fn no_choice(&self, f: u32) {
+    fn no_choice(&self, f: u32) -> bool {
         self.reset_frames();
+        let mut told = false;
         for s in 0..self.gr().fams[f as usize].readers.len() as u32 {
             let g = self.g();
             let fam = &mut g.fams[f as usize];
             if fam.marks.get(DEAD, s) || fam.marks.get(DIRTY, s) { continue; }
             fam.marks.dirty(s);
-            if fam.readers[s as usize] != NONE { g.work.push(id(f, s)); }
+            if fam.readers[s as usize] != NONE { g.work.push(id(f, s)); told = true; }
         }
         self.propagate();
+        told
     }
 
     #[inline(never)]
@@ -3922,7 +3947,7 @@ trait Work<M: Mode, B: Brand, S, V> {
     /// Drops slot `s`'s part of the task (it is freed, or the family goes).
     fn drop_slot(&self, _s: u32) {}
     /// Family `f`'s settle ([`Ops::settle`]).
-    fn settle(&self, _cx: &Cx<M, B>, _f: u32, _space: &S) {}
+    fn settle(&self, _cx: &Cx<M, B>, _f: u32, _space: &S) -> bool { false }
     /// The rule's type, when the task hides it (`Ops::site`).
     fn site(&self) -> Option<&'static str> { None }
 }
@@ -3939,26 +3964,28 @@ impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> fo
         // SAFETY: the slot was pushed with its key (at `at`).
         cx.derived_value::<K>(self.source) == unsafe { &*space.keys.at_in(at) }
     }
-    fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) {
+    fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) -> bool {
         cx.refresh(self.source);
         let now = cx.derived_value::<K>(self.source);
         // SAFETY: only settle touches `last`, never reentrantly.
         let last = unsafe { &mut *self.last.get() };
-        if *now == *last { return; }
+        if *now == *last { return false; }
         // SAFETY: the index is not borrowed across these lookups.
         let index = unsafe { &*space.index.get() };
         // The user's code (comparisons, a clone) before the choice is noted:
         // it may panic, and the next settle looks again.
         let moved = [index.get(last), index.get(now)];
         let _old = core::mem::replace(last, now.clone());
+        let mut told = false;
         for s in moved.into_iter().flatten() {
             let fam = &mut cx.g().fams[f as usize];
             if fam.marks.get(DEAD, s) { continue; }
             // Dirty, its readers checked through it (as a source that may
             // have changed): they run only if its answer did.
             fam.marks.dirty(s);
-            if fam.readers[s as usize] != NONE { cx.g().work.push(id(f, s)); cx.propagate(); }
+            if fam.readers[s as usize] != NONE { cx.g().work.push(id(f, s)); cx.propagate(); told = true; }
         }
+        told
     }
 }
 
@@ -4078,7 +4105,7 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
     fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     fn site(&self) -> &'static str { self.task.site().unwrap_or_else(site_name::<Self>) }
-    fn settle(&self, cx: &Cx<M, B>, f: u32) { self.task.settle(cx, f, &self.space) }
+    fn settle(&self, cx: &Cx<M, B>, f: u32) -> bool { self.task.settle(cx, f, &self.space) }
     fn describe(&self, cx: &Cx<M, B>, s: u32) -> Option<alloc::string::String> { self.space.describe(cx, s) }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }

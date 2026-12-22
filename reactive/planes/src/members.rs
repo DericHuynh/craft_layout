@@ -125,23 +125,24 @@ impl<M: Mode, B: Brand, K: Ord + Clone, S: MemberSet<K>> Work<M, B, Keys<K>, boo
         // SAFETY: the slot was pushed with its key (at `at`).
         cx.derived_value::<S>(self.source).has(unsafe { &*space.keys.at_in(at) })
     }
-    fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) {
+    fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) -> bool {
         cx.refresh(self.source);
         // Acquire: a run on a thread of `settle` stored it (the threads
         // have joined by now; this orders it without relying on that).
         // A load, not a swap, in the common case: nothing ran.
-        if !self.ran.load(Ordering::Acquire) { return; }
-        self.compare(cx, f, space);
+        if !self.ran.load(Ordering::Acquire) { return false; }
+        let told = self.compare(cx, f, space);
         // Not before: a comparison or a clone of the user's may panic, and
         // the next settle looks again.
         self.ran.store(false, Ordering::Relaxed);
+        told
     }
 }
 
 impl<K: Ord + Clone, S: MemberSet<K>> MembersTask<K, S> {
     /// The set, against the one last settled to: the members whose answer
-    /// moved marked, and the set kept.
-    fn compare<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) {
+    /// moved marked, and the set kept; whether anything reads one.
+    fn compare<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) -> bool {
         let now = cx.derived_value::<S>(self.source);
         // SAFETY: only settle touches `last`, never reentrantly.
         let last = unsafe { &mut *self.last.get() };
@@ -162,20 +163,20 @@ impl<K: Ord + Clone, S: MemberSet<K>> MembersTask<K, S> {
         // keys that moved, whatever the set's size.
         let mut differ = false;
         if now.changes_since(last, &mut |key| { differ = true; if let Some(s) = index.get(key) { raise(s) } }) {
-            if !differ { return; }
+            if !differ { return false; }
             if raised { cx.propagate(); }
             last.clone_from(now);
-            return;
+            return raised;
         }
         match (last.listed(), now.listed()) {
             (Some((a, old)), Some((b, new))) if a + b <= members => {
                 // The walk is the comparison: equal sets differ nowhere.
                 let mut differ = false;
                 symmetric_difference(old, new, |key| { differ = true; if let Some(s) = index.get(key) { raise(s) } });
-                if !differ { return; }
+                if !differ { return false; }
             }
             _ => {
-                if *now == *last { return; }
+                if *now == *last { return false; }
                 // A members index is never dense (`Keys::new`).
                 if let Some(entries) = index.in_order() {
                     for (key, s) in entries { if last.has(key) != now.has(key) { raise(s) } }
@@ -184,6 +185,7 @@ impl<K: Ord + Clone, S: MemberSet<K>> MembersTask<K, S> {
         }
         if raised { cx.propagate(); }
         last.clone_from(now);
+        raised
     }
 }
 

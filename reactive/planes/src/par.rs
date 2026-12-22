@@ -776,10 +776,13 @@ impl<B: Brand> Cx<Shared, B> {
         // the round settle, a rule reading one not settled yet runs it there
         // (`pull`). What stops (a read of another kind of cell, a rule that
         // made a member) is left for the next round.
+        let mut moves = 0;
         loop {
             // A `which` whose choice moved marks its two members first, as
-            // a read from outside rules would.
-            self.settle_whiches();
+            // a read from outside rules would. (More rounds of that than
+            // there are choices: they move each other. Left to reads.)
+            if self.settle_whiches() { moves += 1; }
+            if moves > self.gr().whiches.len() + 1 { break; }
             level.clear();
             let (mut n, _) = self.level(&mut level, what);
             if self.gr().has_async && self.holds_open() { n = self.leave_held(&mut level); }
