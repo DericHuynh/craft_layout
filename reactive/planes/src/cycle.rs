@@ -60,9 +60,15 @@ impl<M: Mode, B: Brand> Drop for Running<'_, M, B> {
         // A rule that catches this has seen that `x` cannot be made: it
         // depends on what `x` read on the way (`x` itself, dirty still,
         // tells its readers nothing).
-        let reads = g.reads.split_off(self.start);
+        // They stay on the list, the outer rule's from here on: a panic goes
+        // through a deep chain without a look at each at every rule of it.
+        if outside(g.running) { g.reads.truncate(self.start); }
+        else if g.reads.len() - g.running_from <= SMALL {
+            // As few are each there once (`record_in`).
+            let (from, mut i) = (g.running_from, self.start);
+            while i < g.reads.len() { if g.reads[from..i].contains(&g.reads[i]) { g.reads.remove(i); } else { i += 1; } }
+        }
         self.cx.abandon(self.frame.checked as usize);
-        for x in reads { self.cx.record_ended(x); }
     }
 }
 
@@ -97,7 +103,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let marks = &g.fams[fam_of(x) as usize].marks;
         let s = slot_of(x);
         if marks.get(DIRTY, s) || marks.get(CHECK, s) || marks.get(COMPUTING, s) { return; }
-        if !g.reads[g.running_from..].contains(&x) { self.g().reads.push(x); }
+        // (Many are sorted out at the run's end, as `record_in`'s.)
+        let reads = &g.reads[g.running_from..];
+        if !(reads.len() <= SMALL && reads.contains(&x)) { self.g().reads.push(x); }
     }
 
     /// Runs `f`, a cycle in what it reads caught: the rules on the loop have
