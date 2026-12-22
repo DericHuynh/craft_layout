@@ -806,7 +806,8 @@ pub type ByKey<K, V, S, B, M> = Ordered<K, V, S, KeyOrder, Same, B, M>;
 /// those of the first three that `p` holds for, `filter(p).take(3)` the
 /// first three that it holds for. One thing differs: a closure is called for
 /// the entries outside the window as well, when they change, and not when the
-/// window moves. What it gives is kept for when they come into it.
+/// window moves. What it gives is kept for when they come into it. So one that
+/// panics for an entry outside the window panics in the read.
 pub struct Ordered<K, V, S, F, T, B: Brand = Dynamic, M: Mode = Local> { chain: Chain<K, V, S, B, M>, f: F, t: T, w: Window }
 
 impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T, B, M> where S: Stage<M, B, K, V>, F: SortKey<M, B, K, S::Out>, T: Stage<M, B, K, S::Out> {
