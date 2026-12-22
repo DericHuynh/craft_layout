@@ -23,6 +23,7 @@ counts are reported because adapters can emit different numbers of frames.
 Use Rust 1.100.1 and the Rune checkout pinned in `build.sh`.
 Run the script from this repository and pass a build directory and that Rune
 checkout. An optional third argument selects the Craft checkout to build.
+Without a Rune checkout, the script builds Craft's adapter alone.
 
 ```sh
 tools/editor-benchmark/build.sh /workspace/editor-build /path/to/rune
