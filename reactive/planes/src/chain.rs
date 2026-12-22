@@ -145,8 +145,9 @@ pub struct SumA;
 /// infinity or a rounded float does lose something, and a total that has
 /// lost it stays wrong after the item is gone. So each step is checked, and
 /// from the first inexact one on the items themselves are kept, summed in
-/// a tree by slot (O(log n) a change): the sum then depends on the entries
-/// there, never on those that were. `f32` and `f64` start with the tree,
+/// a tree by slot (O(log n) a change): the sum is then one of the entries
+/// there, though the order they are added in, and so its last digits, can
+/// depend on the slots they took. `f32` and `f64` start with the tree,
 /// so their sums do not depend on when a step first rounded either.
 /// Integers skip all of it.
 pub struct Total<T> { total: T, items: Option<BatchTree<T>>, inexact: bool }

@@ -216,14 +216,15 @@ root(|cx| {
 The stages are `map`, `filter`, `filter_map` and `inspect`; ordering is
 `sort_by_key`, `sort_by`, `skip`, `take` and `rev`. The results are `sum`,
 `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`,
-`fold`, `reduce`, `product` and `collect`. `group_by` gives one of them for
-each group.
+`fold`, `reduce`, `product` and `collect`. After `group_by`, `sum`, `count`,
+`min`, `max`, `fold`, `reduce` and `collect` give one for each group.
 
 A stage may read other cells. When one of those changes, the chain looks at
 every entry again.
 
 `cx.iter(items)` goes over the entries. Its order is the order of their
-places in memory: the order they were added, until something is removed. Use
+places in memory: a new entry may take the place of one removed, or the one
+kept for a key that a rule looked for before it was there. Use
 `cx.keys_in_order`, or a sorted chain, where order matters.
 
 If each entry's result is expensive or is read by itself, keep it, with
@@ -305,13 +306,13 @@ All of these are the same engine. They differ in what handles may do.
 
 | You want | Use | Handles |
 |---|---|---|
-| The simplest thing, or handles kept anywhere | `root(\|cx\| …)`, or `Cx::new()` to own it | 16 bytes, checked when used |
+| The simplest thing, or handles kept anywhere | `root(\|cx\| …)`, or `let mut cx: Cx = Cx::new()` to own it | 16 bytes, checked when used |
 | Mistakes with scopes to be compile errors, and rules that borrow | `fresh(\|cx\| …)` | 8 bytes, cannot leave their scope |
 | One context for the whole process, small handles | `brand!(App)`, `Cx::<Local, App>::new()` | 8 bytes, tied to the type `App` |
 | To move the graph between threads | `Cx::<Shared>::new()` | rules and values must be `Send` |
 | To read and write from several threads | `SharedCx` | as above, behind a lock |
 
-Start with `root` or `Cx::new()`. Move to `fresh` when you want the compiler to
+Start with `root` or `Cx::new()` (Rust needs the type `Cx` said). Move to `fresh` when you want the compiler to
 check lifetimes:
 
 ```rust,compile_fail

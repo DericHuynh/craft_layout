@@ -15,8 +15,8 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 - **Collections iterate by place.** A new key takes a removed key's place, so
   after a removal `cx.iter` is no longer in the order keys were added. Use
   `cx.keys_in_order` or a sorted chain where order matters.
-- **`filter` and `filter_map` after `skip`, `take` or `rev` panic.** They gave
-  wrong windows. Filter first.
+- **`filter` and `filter_map` after `skip` or `take` panic.** They gave wrong
+  windows. Filter first. (After `rev` they work.)
 - **`take(n).rev()` turns the window around.** It gave the other end of the
   list.
 - **A panicking effect no longer stops the others.** They are delivered, and
@@ -73,7 +73,8 @@ Memory safety:
 Wrong values:
 
 - `sum()` over floats kept rounding errors, and stayed `NaN` or infinite after
-  such an item left. It is now as if summed afresh.
+  such an item left. It is now a sum of the entries there are, though not
+  always added in the same order, so its last digits may differ.
 - Chains whose stages read other cells, and chains cut short by a panic,
   could keep an old item.
 - A field's reader missed a second write of its whole entry in one
