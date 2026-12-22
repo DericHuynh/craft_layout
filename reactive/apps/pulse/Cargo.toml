@@ -1,0 +1,23 @@
+[package]
+name = "craft-pulse"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A log monitor with alerts on craft_planes, without a UI framework"
+publish = false
+
+[workspace]
+
+[lib]
+name = "craft_pulse"
+
+[[bin]]
+name = "pulse"
+path = "src/main.rs"
+
+[dependencies]
+craft_planes = { path = "../../planes", features = ["std"] }
+
+[[test]]
+name = "memory"
+harness = false

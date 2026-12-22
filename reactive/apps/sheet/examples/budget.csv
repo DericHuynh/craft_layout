@@ -1,0 +1,9 @@
+Item,Monthly,Months,Total,Share
+Rent,1450,12,=B2*C2,"=ROUND(D2/D$7*100,1)"
+Food,420,12,=B3*C3,
+Transit,95,11,=B4*C4,
+Travel,900,2,=B5*C5,
+Phone,28,12,=B6*C6,
+Total,=SUM(B2:B6),,=SUM(D2:D6),
+Income,31000,,,
+Left,=B8-D7,,"=IF(B9<0,""over budget"",""ok"")",

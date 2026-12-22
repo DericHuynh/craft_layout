@@ -1,0 +1,12 @@
+[package]
+name = "craft-findings"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Reproduces the findings of reports/2026-12-22-planes-core-review.md"
+publish = false
+
+[workspace]
+
+[dependencies]
+craft_planes = { path = "../../planes", features = ["std"] }

@@ -12,6 +12,7 @@ directory.
 | [`flat/`](flat/) | `craft_flat` | The layout engine: layout stored as topology, per-kind declarations and sparse solved sizes, solved incrementally and over threads. Stacks, wraps, grids, text, shapes and layout transforms ([`GEOMETRY.md`](GEOMETRY.md)). Its declarations as a host states them are `craft_flat::declare`. |
 | [`reactive/planes/`](reactive/planes/) | `craft_planes` | Cells, keyed families, effects, async tasks and incremental collections. See the [engine guide](reactive/planes/README.md). |
 | [`reactive/macros/`](reactive/macros/) | `craft_macros` | Model derives, scoped views, messages and component macros. |
+| [`reactive/apps/`](reactive/apps/README.md) | `sheet`, `pulse` | A spreadsheet and a log monitor on `craft_planes` alone, for the command line. |
 | [`reactive/check/`](reactive/check/) | `cargo-craft` | Cargo diagnostics for Craft projects. |
 | [`space/`](space/) | `craft_space` | An element space: dense slots with generations, a tree's links and depths, and logs of what changed. |
 

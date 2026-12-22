@@ -1,0 +1,19 @@
+[package]
+name = "craft-sheet"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A command-line spreadsheet on craft_planes, without a UI framework"
+publish = false
+
+[workspace]
+
+[lib]
+name = "craft_sheet"
+
+[[bin]]
+name = "sheet"
+path = "src/main.rs"
+
+[dependencies]
+craft_planes = { path = "../../planes", features = ["std"] }
