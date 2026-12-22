@@ -1683,7 +1683,7 @@ pub fn root_shared<R>(f: impl FnOnce(&mut Cx<Shared>) -> R) -> R {
 
 impl<M: Mode, B: Brand> Drop for Cx<M, B> {
     fn drop(&mut self) {
-        self.end_root();
+        let thrown = self.end_root();
         #[cfg(feature = "std")]
         if let Some(inbox) = &self.g.get_mut().inbox { inbox.close(); }
         for fam in &mut self.g.get_mut().fams.0 {
@@ -1691,6 +1691,10 @@ impl<M: Mode, B: Brand> Drop for Cx<M, B> {
             // SAFETY: the graph owns the column; nothing reads it any more.
             unsafe { (*fam.ops).release(&present, &dead); drop(Box::from_raw(fam.ops)); }
         }
+        // (Not over a panic that is ending the context.)
+        #[cfg(feature = "std")]
+        if std::thread::panicking() { return; }
+        if let Some(p) = thrown { tasks::rethrow(p) }
     }
 }
 

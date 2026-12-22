@@ -1075,17 +1075,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The context ends: the root's cleanups run (newest first). Scopes not
-    /// disposed run theirs too.
-    pub(crate) fn end_root(&mut self) {
+    /// disposed run theirs too. One that panics stops no other: the first
+    /// such panic, for the caller to go on with.
+    pub(crate) fn end_root(&mut self) -> Option<crate::tasks::Caught> {
+        let mut thrown = None;
         let roots: Vec<u32> = {
             let sc = &self.g.get_mut().sc;
             (0..sc.recs.len() as u32).filter(|&i| sc.recs[i as usize].live && sc.recs[i as usize].parent == ROOT).collect()
         };
-        for i in roots.into_iter().rev() { self.end_scope(i); }
+        for i in roots.into_iter().rev() { if let Err(p) = crate::tasks::catch(|| self.end_scope(i)) { thrown.get_or_insert(p); } }
         let cleanups = core::mem::take(&mut self.g.get_mut().sc.root_cleanups);
-        for c in cleanups.into_iter().rev() { c(self); }
+        for c in cleanups.into_iter().rev() { if let Err(p) = crate::tasks::catch(|| c(self)) { thrown.get_or_insert(p); } }
         let sc = &mut self.g.get_mut().sc;
         if sc.flushing == 0 { self.bury(); }
+        thrown
     }
 
     /// Whether scope `parent` lives, and where a scope made under it goes.
