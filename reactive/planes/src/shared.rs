@@ -1,38 +1,91 @@
 //! A context any thread may use: a `Cx<Shared>` behind a lock.
 
 use crate::{Cx, Shared};
-use std::sync::{Arc, Mutex, MutexGuard};
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+
+/// A lock its own thread passes again (`std`'s `ReentrantLock` is not
+/// stable yet).
+struct Lock<T> {
+    lock: Mutex<()>,
+    /// The thread that has it (`thread`), or 0.
+    owner: AtomicUsize,
+    value: T,
+}
+
+// SAFETY: `with` alone reaches the value, and lends it to the one thread
+// that has the lock.
+unsafe impl<T: Send> Sync for Lock<T> {}
+// A panic in a rule leaves the graph as consistent as a panic in a
+// single-threaded context does: the lock's poison is not ours.
+impl<T> std::panic::UnwindSafe for Lock<T> {}
+impl<T> std::panic::RefUnwindSafe for Lock<T> {}
+
+/// This thread: an address of its own, never 0.
+fn thread() -> usize {
+    std::thread_local! { static HERE: u8 = const { 0 }; }
+    HERE.with(|here| (here as *const u8).addr())
+}
+
+impl<T> Lock<T> {
+    /// Whether this thread has the lock. (It alone writes its own address,
+    /// and 0 over it as it leaves: it reads its own only while it is in.)
+    fn mine(&self) -> bool { self.owner.load(Relaxed) == thread() }
+
+    /// `f` on the value, once no other thread has it.
+    fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        struct Leave<'a>(&'a AtomicUsize);
+        impl Drop for Leave<'_> { fn drop(&mut self) { self.0.store(0, Relaxed) } }
+        if self.mine() { return f(&self.value); }
+        let _lock = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.owner.store(thread(), Relaxed);
+        // (Dropped before the lock.)
+        let _leave = Leave(&self.owner);
+        f(&self.value)
+    }
+}
 
 /// A context shared by threads (`Clone + Send + Sync`): a [`Cx<Shared>`]
 /// behind a lock, so every value, rule and effect in it is `Send`. A read
 /// takes the lock too: it may refresh. Effects run on the thread whose
 /// `write` delivers them, in creation order.
-#[derive(Clone, Default)]
-pub struct SharedCx(Arc<Mutex<Cx<Shared>>>);
+///
+/// A thread may [`read`](Self::read) inside its own `read`. Anything else
+/// inside its own `read` or `write` (in an effect too: a `write` delivers
+/// it) panics: use the `cx` the closure is given.
+#[derive(Clone)]
+pub struct SharedCx(Arc<Lock<RefCell<Cx<Shared>>>>);
+
+impl Default for SharedCx {
+    fn default() -> Self { Self::new() }
+}
 
 impl SharedCx {
     /// An empty context.
-    pub fn new() -> Self { SharedCx(Arc::new(Mutex::new(Cx::new()))) }
+    pub fn new() -> Self { SharedCx(Arc::new(Lock { lock: Mutex::new(()), owner: AtomicUsize::new(0), value: RefCell::new(Cx::new()) })) }
 
-    fn lock(&self) -> MutexGuard<'_, Cx<Shared>> {
-        // A panic in a rule leaves the graph as consistent as a panic in a
-        // single-threaded context does: the lock's poison is not ours.
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    /// Whether this thread is in a `read` or `write`.
+    pub(crate) fn inside(&self) -> bool { self.0.mine() }
 
     /// Makes or changes cells; the effects their changes reach run after,
     /// on this thread.
+    #[track_caller]
     pub fn write<R>(&self, f: impl FnOnce(&mut Cx<Shared>) -> R) -> R {
-        let mut cx = self.lock();
-        let r = f(&mut cx);
-        cx.flush();
-        r
+        if self.inside() { panic!("a shared context written inside its own `read` or `write`: use the `cx` a `write` or an effect is given, or write after the `read`") }
+        self.0.with(|cx| {
+            let mut cx = cx.borrow_mut();
+            let r = f(&mut cx);
+            cx.flush();
+            r
+        })
     }
 
     /// Reads cells.
+    #[track_caller]
     pub fn read<R>(&self, f: impl FnOnce(&Cx<Shared>) -> R) -> R {
-        let cx = self.lock();
-        f(&cx)
+        if self.inside() && self.0.with(|cx| cx.try_borrow().is_err()) { panic!("a shared context read inside its own `write`: use the `cx` the `write`, or its effect or rule, is given") }
+        self.0.with(|cx| f(&cx.borrow()))
     }
 }
 
