@@ -89,11 +89,41 @@ std::thread_local! {
 }
 
 std::thread_local! {
-    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls {
-        reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
-        blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
-        panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false, me: 0,
-    }) };
+    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls::new()) };
+}
+
+impl Tls {
+    const fn new() -> Tls {
+        Tls {
+            reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
+            blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
+            panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()), stopped: false, me: 0,
+        }
+    }
+}
+
+/// The thread's state put aside while it works in another round below a
+/// rule of the first: the rule settles a context of its own, or waits for
+/// the pool, and the thread takes another context's round. Back when dropped.
+struct Aside(ManuallyDrop<Tls>);
+
+impl Aside {
+    #[cold]
+    fn new() -> Aside { Aside(ManuallyDrop::new(unsafe { core::ptr::replace(tls(), Tls::new()) })) }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        // SAFETY: taken once, here.
+        let mut inner = unsafe { core::ptr::replace(tls(), ManuallyDrop::take(&mut self.0)) };
+        // (Its lists' destructors do not run by themselves.)
+        unsafe {
+            for v in [&mut inner.reads, &mut inner.kept, &mut inner.odd_reads, &mut inner.ready, &mut inner.stack] { ManuallyDrop::drop(v); }
+            ManuallyDrop::drop(&mut inner.blocks);
+            ManuallyDrop::drop(&mut inner.odd);
+            ManuallyDrop::drop(&mut inner.runs);
+        }
+    }
 }
 
 /// The thread's state. No reference to it is held across a call into a
@@ -712,7 +742,9 @@ impl<B: Brand> Cx<Shared, B> {
         let mut round = ROUND.take().unwrap_or_else(Round::new);
         // Tests that name a least level want the threads.
         let mut look = least == LEAST && !ALWAYS.load(Ordering::Relaxed);
-        let mut pool = pool;
+        // In a rule of another context on a thread of its settle: on this
+        // thread (the pool's others may be waiting for that rule).
+        let mut pool = pool.filter(|_| unsafe { (*tls()).round }.is_null());
         // Each round takes every marked slot: slots run as their sources in
         // the round settle, a rule reading one not settled yet runs it there
         // (`pull`). What stops (a read of another kind of cell, a rule that
@@ -1008,7 +1040,7 @@ impl<B: Brand> Cx<Shared, B> {
         round.lens.resize_with(threads, || Cursor(AtomicUsize::new(0)));
         round.waits.resize_with(threads, || std::sync::Mutex::new(Waits { on: None, held: Vec::new() }));
         round.idle.clear();
-        round.idle.resize_with(threads, || Cursor(AtomicUsize::new(0)));
+        round.idle.resize_with(threads, || Cursor(AtomicUsize::new(1)));
         for w in level { round.inlvl[(round.base[w.fam as usize] + w.block) as usize] = w.bits; }
         // Each slot's sources in the round: on the pool's threads for a
         // large round (they only read the graph, and write the counts of
@@ -1473,7 +1505,9 @@ pub(crate) struct Round {
     lens: Vec<Cursor>,
     /// What each thread waits for (`loops`).
     waits: Vec<std::sync::Mutex<Waits>>,
-    /// Each thread's flag: out of work (its queue empty, nothing to claim).
+    /// Each thread's flag: out of work (its queue empty, nothing to claim),
+    /// or not in the round yet. (The others end without one that comes late:
+    /// it may be in another round, below a rule that waits for them.)
     idle: Vec<Cursor>,
 }
 
@@ -1628,6 +1662,8 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
     // SAFETY: the context outlives the threads (`scope`), see `Shares`.
     let cx = unsafe { &*cx.0 };
     let g = cx.gr();
+    let _aside = (!unsafe { (*tls()).round }.is_null()).then(Aside::new);
+    round.idle[me].0.store(0, Ordering::SeqCst);
     {
         let t = unsafe { &mut *tls() };
         t.reads.clear();
