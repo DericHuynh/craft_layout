@@ -33,26 +33,11 @@ struct SiteCol<M: Mode, B: Brand, T, D> {
     targets: Chunks<MaybeUninit<D>>,
     keep: bool,
     vals: Chunks<MaybeUninit<T>>,
-    stash: core::cell::UnsafeCell<Stash<T>>,
+    /// By slot, unless `keep`: the value a delivery is to take. (A slot
+    /// each: `flush_in`'s threads compute several at once.)
+    stash: Chunks<Option<T>>,
     /// The slots holding a target.
     held: core::cell::UnsafeCell<Plane>,
-}
-
-/// Values computed, waiting for their deliveries, by slot. Mostly one at a
-/// time (a member's delivery follows its run); a whole round's where
-/// effects it left pending go first.
-struct Stash<T> { one: Option<(u32, T)>, more: alloc::collections::BTreeMap<u32, T> }
-
-impl<T> Stash<T> {
-    fn new() -> Self { Stash { one: None, more: Default::default() } }
-    /// Slot `s`'s latest value (one before it, not delivered, is stale).
-    fn put(&mut self, s: u32, v: T) {
-        let _stale = if self.one.as_ref().is_none_or(|e| e.0 == s) && !self.more.contains_key(&s) { self.one.replace((s, v)).map(|e| e.1) } else { self.more.insert(s, v) };
-    }
-    fn take(&mut self, s: u32) -> Option<T> {
-        if self.one.as_ref().is_some_and(|e| e.0 == s) { return self.one.take().map(|e| e.1); }
-        self.more.remove(&s)
-    }
 }
 
 impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
@@ -76,8 +61,9 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
             }
         }
         if self.keep { return keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had); }
-        // SAFETY: on the graph's thread, no delivery under way.
-        unsafe { (*self.stash.get()).put(s, v) };
+        // SAFETY: a placed slot's own place, which only its run writes.
+        // (One before it, not delivered, is stale.)
+        drop(unsafe { (*self.stash.at_in(at)).replace(v) });
         true
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
@@ -89,7 +75,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
             return (self.deliver)(cx, target, v);
         }
         // SAFETY: taken out before the delivery, which may run others.
-        let Some(v) = (unsafe { (*self.stash.get()).take(s) }) else { return };
+        let Some(v) = (unsafe { (*self.stash.at(s)).take() }) else { return };
         (self.deliver)(cx, target, &v);
     }
     fn release(&mut self, present: &Plane, _: &Plane) { self.drop_all(present) }
@@ -97,6 +83,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
         self.drop_all(present);
         self.targets.empty();
         self.vals.empty();
+        self.stash.empty();
     }
     fn free(&self, s: u32, present: bool) {
         // SAFETY: a placed slot holds its target; under `&mut Cx` (bury).
@@ -104,7 +91,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
             if !(*self.held.get()).remove(s) { return; }
             (*self.targets.at(s)).assume_init_drop();
             if self.keep && present { (*self.vals.at(s)).assume_init_drop() }
-            drop((*self.stash.get()).take(s));
+            if !self.keep { drop((*self.stash.at(s)).take()) }
         }
     }
 }
@@ -120,11 +107,11 @@ impl<M: Mode, B: Brand, T, D> SiteCol<M, B, T, D> {
                 // SAFETY: a held slot's target is in place.
                 unsafe {
                     (*self.targets.at(s)).assume_init_drop();
-                    if self.keep && present.contains(s) { (*self.vals.at(s)).assume_init_drop() }
+                    if !self.keep { drop((*self.stash.at(s)).take()) }
+                    else if present.contains(s) { (*self.vals.at(s)).assume_init_drop() }
                 }
             }
         }
-        *self.stash.get_mut() = Stash::new();
     }
 }
 
@@ -182,7 +169,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let deliver = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_>, Box<dyn Fn(&mut Cx<M, B>, &mut D, &T)>>(deliver) };
         let col: Box<dyn Ops<M, B> + '_> = Box::new(SiteCol::<M, B, T, D> {
             fam: core::cell::Cell::new(0), table: table.fam, compute, deliver, targets: Chunks::new(), keep, vals: Chunks::new(),
-            stash: core::cell::UnsafeCell::new(Stash::new()), held: core::cell::UnsafeCell::new(Plane::default()),
+            stash: Chunks::new(), held: core::cell::UnsafeCell::new(Plane::default()),
         });
         let fam = self.new_fam(Kind::Effect, col);
         let g = self.g.get_mut();
@@ -233,7 +220,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // late, as the family's others, so the flush counts them so).
             while fam.readers.len() as u32 <= row {
                 let s = col.targets.push(MaybeUninit::uninit());
-                if col.keep { col.vals.push(MaybeUninit::uninit()); }
+                if col.keep { col.vals.push(MaybeUninit::uninit()); } else { col.stash.push(None); }
                 fam.slot();
                 fam.made.push(LATE);
                 fam.marks.set(DEAD, s);
