@@ -772,6 +772,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if g.fams[f as usize].idle.take().is_some() { g.sc.idle.retain(|&w| w != f); }
         }
         g.missed.retain(|&(sink, x)| fam_of(sink) != f && fam_of(x) != f);
+        g.unseen.retain(|&x| fam_of(x) != f);
         let kind = g.fams[f as usize].kind;
         let marks = &g.fams[f as usize].marks;
         let (present, dead) = (marks.plane(PRESENT), marks.plane(DEAD));

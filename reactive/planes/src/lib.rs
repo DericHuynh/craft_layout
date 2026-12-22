@@ -934,6 +934,10 @@ struct Graph<M: Mode, B: Brand> {
     /// brought that up to date) and that it has not read since: the sink
     /// and the cell. Its value missed them (`Cx::run` folds it again).
     missed: Vec<(Id, Id)>,
+    /// Members of families read whole, made but not computed yet (a first
+    /// run that panicked, or stopped at an async cell): their families'
+    /// proxies have still to read them (`Cx::at`).
+    unseen: Vec<Id>,
     /// A rule's sources before its run, while they are compared.
     scratch: Vec<Id>,
     /// The rule (its id: unique among the runs under way, a rule running
@@ -1436,7 +1440,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
@@ -3299,6 +3303,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         p
     }
 
+    /// Member `m` of family `f`, read whole, was made: computed, then seen
+    /// by the family's proxy. One whose run does not finish is remembered:
+    /// the read that computes it shows it.
+    #[cold]
+    fn see_member(&self, f: u32, m: Id) {
+        if !self.gr().unseen.contains(&m) { self.g().unseen.push(m); }
+        self.refresh(m);
+        self.g().unseen.retain(|&x| x != m);
+        self.member_made(f, m);
+    }
+
     /// Member `m` of family `f` was made (and computed): its proxy reads it
     /// too, and runs now (the membership changed), so its readers are raised
     /// to dirty: one being checked (past the proxy, a source that was
@@ -4263,7 +4278,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let col = fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>;
             let index = unsafe { &mut *(*col).space.index.get() };
             match index.get(key) {
-                Some(s) => (s, false),
+                Some(s) => (s, fam.proxy != NO_PROXY && self.gr().unseen.contains(&id(f, s))),
                 None => {
                     // A transient family's members nothing reads, or a
                     // family's forgotten ones (`forget`): reused.
@@ -4288,7 +4303,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
         };
         let x = id(f, s);
-        if made { self.refresh(x); self.member_made(f, x); }
+        if made { self.see_member(f, x) }
         self.fetch(x);
         self.derived_value(x)
     }
