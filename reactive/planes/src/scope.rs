@@ -59,6 +59,17 @@ impl Drop for RootAllocations {
     }
 }
 
+/// What becomes of a dead cell's slot when it is buried.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    /// Another cell's to take.
+    Free,
+    /// Its scope's list still names it.
+    Kept,
+    /// Free, the cell buried before.
+    Left,
+}
+
 /// A scope's record.
 struct Rec<M: Mode, B: Brand> {
     parent: u32,
@@ -74,8 +85,11 @@ struct Rec<M: Mode, B: Brand> {
     /// ended apart from it (off the list once they are half of it).
     children: Vec<(u32, u32)>,
     left: usize,
-    /// Its cells (slots of shared families) and its own families.
+    /// Its cells (slots of shared families) and its own families; and how
+    /// many of the cells were disposed before it (dead, their slots held by
+    /// the list; off it, once they are half of it).
     cells: Vec<Id>,
+    stopped: usize,
     fams: Vec<u32>,
     cleanups: Vec<Cleanup<M, B>>,
 }
@@ -95,7 +109,7 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     ending: u32,
     /// Disposed cells (with whether they held a value) and families (with
     /// their present slots), dropped when no flush runs.
-    graveyard: Vec<(Id, bool, bool)>,
+    graveyard: Vec<(Id, bool, Slot)>,
     graveyard_fams: Vec<Buried>,
     /// Emptied families whose last user has ended since: to look at again.
     unused: Vec<u32>,
@@ -484,7 +498,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 i
             }
             None => {
-                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), left: 0, cells: Vec::new(), fams: Vec::new(), cleanups: Vec::new() });
+                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), left: 0, cells: Vec::new(), stopped: 0, fams: Vec::new(), cleanups: Vec::new() });
                 sc.recs.len() as u32 - 1
             }
         };
@@ -533,8 +547,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if fam.made.0.get(s as usize) != Some(&e.made) || fam.marks.get(DEAD, s) { return; }
         // Off its scope's list (a scope that ended has retired it already).
         let sc = &mut g.sc;
-        if e.scope != ROOT && let Some(rec) = sc.recs.get_mut(e.scope as usize) && rec.live && rec.generation == e.generation { rec.cells.retain(|&x| x != e.id); }
-        self.retire(e.id);
+        if e.scope != ROOT && let Some(rec) = sc.recs.get_mut(e.scope as usize) && rec.live && rec.generation == e.generation {
+            // (Those before it are buried once nothing waits to be.)
+            if rec.stopped * 2 > rec.cells.len() && sc.graveyard.is_empty() {
+                rec.stopped = 0;
+                rec.cells.retain(|&x| {
+                    let fam = &mut g.fams[fam_of(x) as usize];
+                    let dead = fam.ended == Ended::No && fam.marks.get(DEAD, slot_of(x));
+                    if dead { fam.vacate_slot(slot_of(x)); }
+                    !dead
+                });
+                g.first = u64::MAX;
+            }
+            rec.stopped += 1;
+            let mut left = Vec::new();
+            self.retire_slot(e.id, Slot::Kept, &mut left);
+            self.drop_dead(&mut left);
+        } else { self.retire(e.id); }
         if self.g.get_mut().sc.flushing == 0 { self.bury(); }
     }
 
@@ -612,6 +641,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let sc = &mut self.g.get_mut().sc;
         let rec = &mut sc.recs[i as usize];
         let (mut cells, mut fams) = (core::mem::take(&mut rec.cells), core::mem::take(&mut rec.fams));
+        let stopped = core::mem::take(&mut rec.stopped) != 0;
         // A self-disposing callback can still have its own handles on
         // the stack, even after a nested transaction has flushed. Keep
         // these ids off the free lists until the last such frame exits.
@@ -622,10 +652,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // One of a family that ended meanwhile (a binding, its family's
         // scope ended by a cleanup above) went with it.
         cells.retain(|&x| g.fams[fam_of(x) as usize].ended == Ended::No);
+        // Those disposed before it: their slots alone are left (with the
+        // list, while it is pinned).
+        let dead = |g: &Graph<M, B>, x: Id| stopped && g.fams[fam_of(x) as usize].marks.get(DEAD, slot_of(x));
+        if stopped && !pinned {
+            cells.retain(|&x| { let dead = dead(g, x); if dead { g.sc.graveyard.push((x, false, Slot::Left)); } !dead });
+        }
         for &x in &cells { if (slot_of(x) as usize) < g.fams[fam_of(x) as usize].sources.len() { Self::cut(&mut g.fams, x); } }
         for &f in &fams { Self::cut_family(g, f); }
         let mut left = Vec::new();
-        for &x in &cells { self.retire_slot(x, !pinned, &mut left); }
+        for &x in &cells { if !dead(self.gr(), x) { self.retire_slot(x, if pinned { Slot::Kept } else { Slot::Free }, &mut left); } }
         self.drop_dead(&mut left);
         // The latest first: a sum before the collection it is over. (A
         // collection's log and hook, made by its use, end with it and
@@ -649,7 +685,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// go at the next `bury`.
     fn retire(&mut self, x: Id) {
         let mut left = Vec::new();
-        self.retire_slot(x, true, &mut left);
+        self.retire_slot(x, Slot::Free, &mut left);
         self.drop_dead(&mut left);
     }
 
@@ -663,7 +699,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// `retire`, but for the source lists of `x`'s readers, which join
     /// `left` (`drop_dead`).
-    fn retire_slot(&mut self, x: Id, reusable: bool, left: &mut Vec<Id>) {
+    fn retire_slot(&mut self, x: Id, slot: Slot, left: &mut Vec<Id>) {
         let g = self.g.get_mut();
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
         g.code_sites.remove(x);
@@ -697,7 +733,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             b[DIRTY] |= bit;
             b[CHECK] |= bit;
         }
-        self.g.get_mut().sc.graveyard.push((x, present, reusable));
+        self.g.get_mut().sc.graveyard.push((x, present, slot));
     }
 
     /// Nothing reads slot `x` any more. Its readers join `left`, to take it
@@ -914,14 +950,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if g.sc.ending != 0 { return; }
         let cells = core::mem::take(&mut g.sc.graveyard);
         if !cells.is_empty() { g.first = u64::MAX; }
-        for &(x, present, reusable) in &cells {
+        for &(x, present, slot) in &cells {
             let fam = &mut g.fams[fam_of(x) as usize];
             // SAFETY: the column lives with the graph; the slot is dead.
-            unsafe { (*fam.ops).free(slot_of(x), present) };
+            if slot != Slot::Left { unsafe { (*fam.ops).free(slot_of(x), present) }; }
             #[cfg(feature = "std")]
             if !g.catchers.is_empty() { g.catchers.remove(&x); }
             // A site family's slots are its row table's to place.
-            if reusable && !fam.placed { fam.vacate_slot(slot_of(x)); }
+            if slot != Slot::Kept && !fam.placed { fam.vacate_slot(slot_of(x)); }
         }
         g.sc.graveyard = cells;
         g.sc.graveyard.clear();
