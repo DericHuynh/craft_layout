@@ -4627,8 +4627,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             };
             fam.marks.clear(FREED, s);
             if !fam.marks.get(GHOST, s) || fam.marks.get(PRESENT, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
-            if self.slot_owed(f, s) { fam.marks.set(FREED, s); col.owed.push(s); continue; }
-            fam.marks.clear(GHOST, s);
+            // (It reads the graph: `fam` is borrowed anew after.)
+            if self.slot_owed(f, s) { self.g().fams[f as usize].marks.set(FREED, s); col.owed.push(s); continue; }
+            self.g().fams[f as usize].marks.clear(GHOST, s);
             return Some(s);
         }
     }
