@@ -8,9 +8,9 @@ Inherent methods shared across implementations are listed once by name.
 
 ## `craft_planes`
 
-struct (64) · trait (31) · function (14) · enum (9) · constant (1) · type_alias (1) · macro (1)
+struct (62) · trait (31) · function (15) · enum (8) · type_alias (1) · constant (1) · macro (1)
 
-121 items at 121 paths. Of these, 0 have multiple paths outside the prelude.
+119 items at 119 paths. Of these, 0 have multiple paths outside the prelude.
 
 ### `craft_planes`
 
@@ -20,11 +20,8 @@ struct (64) · trait (31) · function (14) · enum (9) · constant (1) · type_a
 - **enum** `Later` — implements Value
 - **enum** `Local` — implements Mode
 - **enum** `Now`
-- **enum** `RequestPhase` — variants Initial, Replacing, Deferred, Refreshing, Ready
 - **enum** `Shared` — implements Mode
-- **enum** `Splice` — variants Out, In · methods (2) at, map
 - **function** `__fresh_root` — ()
-- **function** `apply_splices` — (list, ops)
 - **function** `fresh` — (f)
 - **function** `fresh_shared` — (f)
 - **function** `lens` — (place, get, get_mut)
@@ -38,69 +35,64 @@ struct (64) · trait (31) · function (14) · enum (9) · constant (1) · type_a
 - **macro** `brand`
 - **struct** `Action`
 - **struct** `App` — methods (4) cx, new, poll, send · implements Drop
-- **struct** `Async` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, LensPlace, LensPlaceMut
+- **struct** `Async` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, LensPlace, LensPlaceMut, Lives
 - **struct** `Bag` — methods (11) all, any, collect, count, filter, filter_map, inspect, map, max, min, sum
-- **struct** `Bindings` — methods (3) bind, unbind, within · implements Fenced
 - **struct** `CancelGuard` — methods (3) finish, new, token · implements Drop
 - **struct** `Cancellation` — methods (2) is_cancelled, on_cancel
+- **struct** `CellAt` — implements Handle
 - **struct** `Census` — fields inputs, effects, derived
-- **struct** `Chain` — methods (25) all, any, collect, count, filter, filter_map, first, fold, fold_with, inspect, last, map, max, min, nth, position_of, product, reduce, rev, skip, sort_by, sort_by_key, sum, take, unordered
+- **struct** `Chain` — methods (26) all, any, collect, count, filter, filter_map, first, fold, fold_with, group_by, inspect, last, map, max, min, nth, position_of, product, reduce, rev, skip, sort_by, sort_by_key, sum, take, unordered
 - **struct** `Child` — implements Dispose, Parent
-- **struct** `Cx` — methods (128) __census, action, add_row, affects, alloc, at, at_root, atomic, atomic_with, bind, bind_boxed, bind_shared, bindings, bindings_around, call, cancel, cancel_action, catch, cells, cells_of, changed_since, defer_past_round_limit, depend_on, dependencies, derive, derive_in_place, dispose, effect, end_row, enter, enter_outer, family, fence, fields, flat, flat_ref, flush, flush_in, forget, fresh_fenced, get, get_mut, handler, has_handler, has_ready_tasks, input, insert, is_fetching, is_live, is_loading, is_observed, is_pending, iter, join_action, keyed, keyed_dense, keys, keys_in_order, latest, leave_action, len, loading, map, map_get, map_iter, members, members_of, model, new, on_change, on_cleanup, on_round, on_sent, on_wake, optimistic, poll_ready, poll_ready_budget, project, project_dense, put_member, receive, recursive_family, rekey_row, reload, remove, replace, replace_request, request_phase, reset, resource, retain, round_number, round_pending, row_table, running_sources, scope, scope_in, set, set_optimistic, set_round_limit, settle, settle_in, settle_on, share, site, state, subscribe, take, take_deferred, task, this, touch, trace, track, tracked, transaction, try_read, unheld, unified, unshare, untrack, untracked, update, update_keys, when_ready, which, writable, writer · implements Drop, Index, IndexMut
-- **struct** `Derived` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, LensPlace, LensPlaceMut
+- **struct** `Cx` — methods (107) action, affects, alloc, at, at_root, atomic, atomic_with, call, cancel, cancel_action, catch, catch_cycle, cell_of, cells, cells_of, changed_since, depend_on, dependencies, derive, derive_in_place, dispose, effect, enter, family, fields, flush, flush_in, forget, forget_unread, forget_when_unread, get, get_mut, handler, has_handler, has_ready_tasks, input, insert, is_alive, is_fetching, is_live, is_loading, is_observed, is_pending, iter, join_action, keyed, keyed_dense, keys, keys_in_order, latest, leave_action, len, live_scope, loading, map, map_get, map_iter, members, members_of, model, new, on_change, on_cleanup, on_sent, on_wake, optimistic, poll_ready, poll_ready_budget, project, project_dense, receive, recursive_family, reload, remove, replace, reset, resource, retain, scope, scope_in, set, set_optimistic, set_round_limit, settle, settle_for, settle_in, settle_on, state, subscribe, take, task, this, touch, trace, track, tracked, transaction, try_read, unheld, untrack, untracked, update, update_keys, when_ready, which, writable, writer · implements Drop, Index, IndexMut
+- **struct** `Cycle` — implements Display, Error
+- **struct** `Derived` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, LensPlace, LensPlaceMut, Lives
 - **struct** `Draft` — methods (8) changed, clear, get, insert, iter, reconcile, remove, set
 - **struct** `Effect` — implements Dispose
 - **struct** `Entry` — methods (6) collection, get, get_mut, key, new, restamped · implements Index, IndexMut, LensPlace, LensPlaceMut
-- **struct** `Family` — methods (1) within · implements Depend, MapSource
-- **struct** `Field` — methods (2) raw_eq, within · implements Depend, Handle, Index, IndexMut, LensPlace, LensPlaceMut, Settable
+- **struct** `Family` — methods (1) within · implements ByKey, Depend, Lives, MapSource
+- **struct** `Field` — methods (2) raw_eq, within · implements Depend, Handle, Index, IndexMut, LensPlace, LensPlaceMut, Lives, Settable
 - **struct** `Fresh` — implements Brand, Under
+- **struct** `Groups` — methods (7) collect, count, fold, max, min, reduce, sum
 - **struct** `Handler` — methods (2) unscoped, within
-- **struct** `Input` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, IndexMut, LensPlace, LensPlaceMut, Settable
+- **struct** `Input` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, IndexMut, LensPlace, LensPlaceMut, Lives, Settable
 - **struct** `Joined`
-- **struct** `Keyed` — methods (3) entry, incremental, within · implements Collection, Depend, MapSource
+- **struct** `Keyed` — methods (3) entry, incremental, within · implements ByKey, Collection, Depend, Lives, MapSource
 - **struct** `Lens` — methods (1) parts · implements Index, IndexMut
-- **struct** `Map` — methods (2) incremental, within · implements Depend, MapOf, MapSource
-- **struct** `MapChain` — methods (8) count, fold, fold_with, max, min, product, reduce, sum
-- **struct** `Measured` — methods (30) clear, estimate, first_ending_after, first_starting_at, forget, height_at, index_of, insert, insert_estimated, is_empty, key_at, len, mean, measured, measured_len, measured_rows, meeting, new, pieces, rebuild, remove, reset, set, set_estimate, set_measured, set_measured_batch, splice, top_at, top_of, total
+- **struct** `Map` — methods (2) incremental, within · implements ByKey, Depend, Lives, MapOf, MapSource
+- **struct** `MapChain` — methods (19) collect, count, filter, filter_map, fold, fold_with, group_by, inspect, map, max, min, product, reduce, rev, skip, sort_by, sort_by_key, sum, take
 - **struct** `Members` — methods (3) count, get, is
 - **struct** `Mismatch` — fields site, family, slot
 - **struct** `Mut` — implements Deref, DerefMut
 - **struct** `Mutation` — methods (4) cancellation, set, update, write
 - **struct** `NotReady`
-- **struct** `Optimistic` — methods (1) within · implements Handle, Index, LensPlace, LensPlaceMut
+- **struct** `Optimistic` — methods (1) within · implements Handle, Index, LensPlace, LensPlaceMut, Lives
 - **struct** `Ordered` — methods (12) collect, filter, filter_map, first, inspect, last, map, nth, position_of, rev, skip, take
 - **struct** `Part` — methods (4) capacity, is_empty, len, push · implements Drop
-- **struct** `PersistentSet` — methods (10) contains, difference_with, insert, is_empty, iter, len, new, ptr_eq, remove, set · implements FromIterator, MemberSet
 - **struct** `Pool` — methods (14) each_distinct, each_distinct_checked, each_sorted, fill, from_rayon, machine, map, map_with, new, of, run, scope, threads, worker
-- **struct** `ProjectedMap` — methods (2) incremental, within · implements Depend, MapOf, MapSource
-- **struct** `Projection` — methods (2) incremental, within · implements Collection, Depend, MapSource
-- **struct** `Ranked` — methods (12) contains, from_sorted, insert, is_empty, iter, iter_from, len, new, nth, rank_before, rank_of, remove · implements FromIterator
-- **struct** `Resource` — methods (2) cell, within · implements Handle, Index, LensPlace, LensPlaceMut
-- **struct** `RowTable` — methods (1) within
+- **struct** `ProjectedMap` — methods (2) incremental, within · implements ByKey, Depend, Lives, MapOf, MapSource
+- **struct** `Projection` — methods (2) incremental, within · implements ByKey, Collection, Depend, Lives, MapSource
+- **struct** `Resource` — methods (2) cell, within · implements Handle, Index, LensPlace, LensPlaceMut, Lives
 - **struct** `Same` — implements Stage
 - **struct** `Scope` — implements Dispose, Parent
-- **struct** `SharedCompute` — methods (1) within
 - **struct** `SharedCx` — methods (3) new, read, write
-- **struct** `Site` — methods (1) within · implements Fenced
 - **struct** `Spawner` — methods (1) spawn
-- **struct** `SpliceLog` — methods (7) begin, end, extend, new, push, since, to
-- **struct** `State` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, LensPlace, LensPlaceMut, Settable
+- **struct** `State` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, LensPlace, LensPlaceMut, Lives, Settable
 - **struct** `Task`
 - **struct** `Trace` — methods (3) is_empty, len, reads
 - **struct** `Which` — methods (2) get, is
-- **struct** `Writable` — methods (1) within · implements Depend, Handle, Index, IndexMut, Lendable, LensPlace, LensPlaceMut, Settable
+- **struct** `Writable` — methods (1) within · implements Depend, Handle, Index, IndexMut, Lendable, LensPlace, LensPlaceMut, Lives, Settable
 - **struct** `Writer` — methods (2) send, write
-- **trait** `Agg` — items (9) Acc, Out, fresh, reset, add, sub, slot_writer, flush, out
 - **trait** `Brand`
+- **trait** `ByKey` — items (1) Key
 - **trait** `Collection` — items (3) K, V, PRODUCED
 - **trait** `Depend`
 - **trait** `Dispose`
-- **trait** `Fenced`
 - **trait** `Handle`
 - **trait** `Holds`
 - **trait** `Lendable` — items (1) Model
 - **trait** `LensPlace` — items (1) Value
 - **trait** `LensPlaceMut`
+- **trait** `Lives`
 - **trait** `MapOf` — items (3) K, W, PRODUCED
 - **trait** `MapSource` — items (3) K, V, Out
 - **trait** `MemberSet` — items (3) has, listed, changes_since
@@ -108,17 +100,39 @@ struct (64) · trait (31) · function (14) · enum (9) · constant (1) · type_a
 - **trait** `Model` — items (3) NODES, Cells, Mut
 - **trait** `ModelCells` — items (2) Root, Model
 - **trait** `Named`
-- **trait** `Order` — items (13) stamp, changed, next, keys, is_empty, sort, source_stamp, source_changed, in_source, len, keys_at, place, splices
 - **trait** `Outlives`
 - **trait** `Parent`
 - **trait** `Persistent`
-- **trait** `Pick` — items (2) Out, pick
 - **trait** `Settable` — items (1) Value
 - **trait** `Shares`
-- **trait** `Stage` — items (3) Out, visits_previous, apply
+- **trait** `Stage` — items (1) Out
 - **trait** `Under`
 - **trait** `Value` — items (2) Out, Cell
+
+### `craft_planes::host`
+
+- **enum** `RequestPhase` — variants Initial, Replacing, Deferred, Refreshing, Ready
+- **enum** `Splice` — variants Out, In · methods (2) at, map
+- **function** `apply_splices` — (list, ops)
+- **struct** `Bindings` — methods (3) bind, unbind, within · implements Fenced
+- **struct** `Measured` — methods (30) clear, estimate, first_ending_after, first_starting_at, forget, height_at, index_of, insert, insert_estimated, is_empty, key_at, len, mean, measured, measured_len, measured_rows, meeting, new, pieces, rebuild, remove, reset, set, set_estimate, set_measured, set_measured_batch, splice, top_at, top_of, total
+- **struct** `PersistentSet` — methods (10) contains, difference_with, insert, is_empty, iter, len, new, ptr_eq, remove, set · implements FromIterator, MemberSet
+- **struct** `Ranked` — methods (12) contains, from_sorted, insert, is_empty, iter, iter_from, len, new, nth, rank_before, rank_of, remove · implements FromIterator
+- **struct** `RowTable` — methods (1) within
+- **struct** `SharedCompute` — methods (1) within
+- **struct** `Site` — methods (1) within · implements Fenced
+- **struct** `SpliceLog` — methods (7) begin, end, extend, new, push, since, to
+- **trait** `Fenced`
+- **trait** `Order` — items (13) stamp, changed, next, keys, is_empty, sort, source_stamp, source_changed, in_source, len, keys_at, place, splices
 - **type_alias** `Binding`
+
+### `craft_planes::host::runs`
+
+- **struct** `SlotRuns` — methods (17) build, count, fold, has, insert, insert_before, is_empty, members_from, next_of, parent_of, parents, remove, run_of, runs_of, shift_from, shift_of, touch
+
+### `craft_planes::hot`
+
+- **function** `call` — (f)
 
 ### `craft_planes::reducers`
 
@@ -132,19 +146,6 @@ struct (64) · trait (31) · function (14) · enum (9) · constant (1) · type_a
 - **trait** `Reducer` — items (5) Item, State, start, push, fanout
 - **trait** `Retract` — items (2) remove, maintain
 
-### `craft_planes::runs`
-
-- **struct** `SlotRuns` — methods (17) build, count, fold, has, insert, insert_before, is_empty, members_from, next_of, parent_of, parents, remove, run_of, runs_of, shift_from, shift_of, touch
-
-### `craft_planes::unified`
-
-- **enum** `SnapshotError` — variants Conflict, Aborted
-- **struct** `Draft` — methods (5) borrow, cancellation, get, set, update
-- **struct** `Receipt` — fields action · methods (2) is_pending, take
-- **struct** `Snapshot` — methods (2) and, transaction
-- **struct** `Tx` — methods (7) borrow, cancellation, get, read, set, update, write
-- **struct** `Unified` — methods (5) schedule, snapshot, sync, transaction, try_transaction
-
 ### Re-exported from other crates into `craft_planes`
 
 - `craft_planes::Model` = `craft_macros::Model`
@@ -152,9 +153,9 @@ struct (64) · trait (31) · function (14) · enum (9) · constant (1) · type_a
 
 ## `craft_ui`
 
-struct (466) · function (387) · enum (218) · trait (98) · constant (38) · type_alias (36) · macro (7) · static (1)
+struct (467) · function (388) · enum (218) · trait (99) · constant (38) · type_alias (36) · macro (7) · static (1)
 
-1251 items at 1582 paths. Of these, 44 have multiple paths outside the prelude.
+1254 items at 1586 paths. Of these, 44 have multiple paths outside the prelude.
 
 ### `craft_ui`
 
@@ -185,7 +186,7 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 - **enum** `Untyped` — variants Text, Unknown
 - **function** `to_json` — (nodes)
 - **struct** `A11yNode` — fields id, parent, role, name, description, bounds, focusable, skip_tab, focused, checked, mixed, selected, expanded, disabled, invalid, read_only, required, multiline, value, value_step, value_text, orientation, level, pos_in_set, size_of_set, is_active_descendant, active_descendant, clickable, focus_declined, has_popup, controls, labelled_by, also_labelled_by, own_label, live_assertive, described_by, also_described_by, details, autocomplete, editable_text, password, rtl, href, live, scroll, structure, busy, multiselectable, current, current_kind, role_description · methods (2) key, label_message
-- **struct** `Declared` — fields orientation, multiselectable, top_layer, level, value_step, set_position, focus_declined, has_popup, autocomplete, editable_text, password, lends, structure, labelled_by, label_source_keeps_own, live_assertive, blocks_submit, named_by_anchor, named_by_controller, current_kind, closes_on_scroll, menu_dismissal, menu_release_item, roving_radios
+- **struct** `Declared` — fields orientation, multiselectable, top_layer, level, value_step, set_position, focus_declined, has_popup, autocomplete, editable_text, password, lends, structure, labelled_by, label_source_keeps_own, live_assertive, blocks_submit, submits, pages, named_by_anchor, named_by_controller, current_kind, closes_on_scroll, menu_dismissal, menu_release_item, roving_radios
 - **struct** `MessageKey`
 - **struct** `Retained` — methods (3) new, reset, update
 - **struct** `Semantic` — fields id, role, label, states, children · methods (2) find, walk *(also `craft_ui::prelude::Semantic`)*
@@ -772,6 +773,7 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 - **function** `id_scope` — (key, view) *(also `craft_ui::prelude::id_scope`)*
 - **function** `label` — (words) *(also `craft_ui::prelude::label`)*
 - **function** `listen` — () *(also `craft_ui::prelude::listen`)*
+- **function** `live_view` — (build) *(also `craft_ui::prelude::live_view`)*
 - **function** `look` — (options) *(also `craft_ui::prelude::look`)*
 - **function** `loop_time` — (cx)
 - **function** `mount` — (at, app)
@@ -833,7 +835,7 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 - **struct** `Row` — fields cx, item, index, presence *(also `craft_ui::prelude::Row`)*
 - **struct** `RowIndex` — implements From, Index
 - **struct** `ScrollHandle` — methods (1) within · implements ScrollControl *(also `craft_ui::prelude::ScrollHandle`)*
-- **struct** `Selection` — methods (4) is_empty, keys, len, range · implements Order, Query, Shown *(also `craft_ui::prelude::Selection`)*
+- **struct** `Selection` — methods (6) contains_key, get, is_empty, keys, len, range · implements Order, Query, Shown *(also `craft_ui::prelude::Selection`)*
 - **struct** `Shared` — methods (7) get, insert, is_empty, len, new, remove, update
 - **struct** `Show` — methods (5) otherwise, otherwise_element, presence, then, then_element · implements Component, Styled
 - **struct** `Slice` — methods (1) keys · implements Shown *(also `craft_ui::prelude::Slice`)*
@@ -1058,7 +1060,7 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 - **struct** `ColorWheel` — methods (1) new · implements CapabilityTarget, Changes, Component, Control, Disable, Focusable, Labeled, Styled
 - **struct** `Column` — methods (13) align, arrows_from_controls, flex, focus_children, key, row_header, sort_by, sort_by_key, sortable, span_columns, width, width_range, wrap
 - **struct** `ColumnLayout` — methods (11) decode, encode, ids, move_to, new, pin, pinned, resize, set_visible, visible, width
-- **struct** `Columns` — methods (5) editable, field, text, view, view_with_row
+- **struct** `Columns` — methods (6) cell, editable, field, text, view, view_with_row
 - **struct** `Combobox` — methods (26) accessibility_label, allows_empty, caption, disabled_items, filter, items, items_with, keep_unmatched_text, label_by, label_with, labeled, load, loading, new, on_create, on_item_action, open, placeholder, read_only, required, search, sections, selection, text, unmatched, virtualized · implements CapabilityTarget, Changes, Collection, Component, Control, Disable, Focusable, Searchable, Selectable, Sizes, Styled
 - **struct** `Command` — methods (9) action, checked, disabled, icon, keywords, new, of, shortcut, subtitle
 - **struct** `CommandPalette` — methods (5) action, commands, group, new, placeholder · implements Accessible, Changes, Component, Control, Labeled, Styled
@@ -1153,6 +1155,7 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 - **struct** `Switch` — methods (7) accessibility_label, accessibility_label_with, invalid, label_with, new, read_only, required · implements CapabilityTarget, Changes, Component, Control, Described, Disable, Focusable, Labeled, Pressable, Sizes, Styled
 - **struct** `TabBar` — methods (18) activation, disabled_tab, icon_tab, link_tab, named_panel, new, no_wrap, panel, pill, prefix, segmented, suffix, tab, tab_id, tab_tooltip, vertical, with_variant, wrap · implements CapabilityTarget, Changes, Component, Control, Disable, HasLeading, HasTrailing, Sizes, Styled
 - **struct** `Table` — methods (43) actions_only, behavior, body, checked, checked_one, column, column_layout, disabled, disabled_behavior, disallow_empty, drag_and_drop, empty, escape, focus_mode, footer, loading, mac_keys, new, no_typeahead, on_activate, on_drag_end, on_insert, on_item_drop, on_load_more, on_move, on_reorder, on_root_drop, on_row_click, on_width_change, page_size, row_href, row_label, rtl, search, search_by, search_text, select_on_long_press, select_on_press_up, selected, selection, sort, tab_keys, tree · implements CapabilityTarget, Collection, Component, Control, DragPreview, Focusable, Labeled, Scrollable, Searchable, Selectable, SelectionControl, Styled
+- **struct** `TableCell` — fields cx, entry, row
 - **struct** `TableRows` — methods (2) label, new · implements Styled
 - **struct** `TableTree` — methods (4) default_expanded, expanded, new, on_expanded_change
 - **struct** `Tag` — methods (10) danger, info, new, outline, primary, rounded_full, success, warning, with_size, with_variant · implements Accessible, Component, Styled
@@ -1393,13 +1396,14 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 ### `craft_ui::testing`
 
 - **enum** `Appearance` — variants Light, Dark
-- **enum** `Contract` — variants Accessible, Focusable, Pressable, Disabled, Selectable, Scrollable, Resizable
+- **enum** `Contract` — variants Accessible, Focusable, Pressable, Disabled, Selectable, Scrollable, Resizable, Submittable
 - **enum** `Device` — variants Phone, Tablet, Desktop · methods (1) size
 - **struct** `BindingUpdate` — fields element, property, runs, sources
-- **struct** `Control` — methods (5) click, expect_focused, expect_state, focus, press
+- **struct** `Control` — methods (8) click, expect_focused, expect_state, expect_text, expect_value, focus, press, type_text
 - **struct** `SidebarProbe` — methods (3) expect_collapsed, expect_width, resize_to
-- **struct** `TestApp` — fields device, appearance, locale · methods (17) advance, button, check, control, expect_accessible, expect_no_overflow, expect_no_text_overlap, expect_valid_frames, get, harness, mount, new, sidebar, sidebar_named, trace_updates, watch, web *(also `craft_ui::prelude::TestApp`)*
+- **struct** `TestApp` — fields device, appearance, locale · methods (27) advance, button, check, checkbox, combobox, control, expect_accessible, expect_message, expect_no_message, expect_no_overflow, expect_no_sideways_overflow, expect_no_text_overlap, expect_submits, expect_valid_frames, get, harness, mount, new, radio, scroll_to_message, searchbox, sidebar, sidebar_named, text_input, trace_updates, watch, web *(also `craft_ui::prelude::TestApp`)*
 - **struct** `UpdateTrace` — fields mounted, unmounted, work, changed, unchanged, recomputed
+- **trait** `ControlName` — items (1) with_role
 
 ### `craft_ui::text`
 
@@ -1687,6 +1691,7 @@ struct (466) · function (387) · enum (218) · trait (98) · constant (38) · t
 - `craft_ui::exhaustive::ToastTransitionStatusRef` = `crate::components::toast_transition_status_views::Ref`
 - `craft_ui::exhaustive::Transform` = `crate::style::transform_views::Owned`
 - `craft_ui::exhaustive::TransformRef` = `crate::style::transform_views::Ref`
+- `craft_ui::hot` = `craft_planes::hot`
 - `craft_ui::intl::CalendarAlgorithm` = `icu_datetime::preferences::CalendarAlgorithm`
 - `craft_ui::keymap::Action` = `craft_macros::Action`
 - `craft_ui::messages` = `craft_macros::messages`
