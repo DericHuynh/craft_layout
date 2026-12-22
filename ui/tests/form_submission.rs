@@ -44,6 +44,8 @@ form!(affixed_number_in_a_field, v: Option<f64>, Field::labelled(Msg::Amount).co
 form!(affixed_number_alone, v: Option<f64>, NumberInput::new(v).number_affixes("$", "").label(Msg::Amount).required());
 form!(percent_alone, v: Option<f64>, NumberInput::new(v).percentage().label(Msg::Amount).required());
 form!(number_alone, v: Option<f64>, NumberInput::new(v).label(Msg::Amount).required());
+form!(number_with_its_own_error, v: Option<f64>, NumberInput::new(v).label(Msg::Amount)
+    .error(move |cx| cx[v].is_none().then(|| Msg::Wrong.into())));
 form!(select, v: Option<&'static str>, Select::new(v).items(["Ana", "Ben"]).accessibility_label(Msg::Payer).required());
 form!(combobox, v: Option<&'static str>, Combobox::new(v).items(["Ana", "Ben"]).accessibility_label(Msg::Payer).required());
 form!(date, v: Option<Date>, DateField::new(v).label(Msg::Due).required());

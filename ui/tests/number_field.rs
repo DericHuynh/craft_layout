@@ -5,7 +5,7 @@ use craft_ui::input::Host;
 use craft_ui::intl::{Language, Quantity, number_in};
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::rx::components::{Button, NumberInput};
+use craft_ui::rx::components::{Button, Field, Fieldset, Form, NumberInput};
 use craft_ui::script::{Check, Script, Step};
 
 #[test]
@@ -369,4 +369,117 @@ fn a_pasted_currency_is_formatted_announced_and_committed() {
             .check(Check::text("@Amount", "$1,024.00")).check(Check::announced("$1,024.00")),
     ])).unwrap();
     assert_eq!(&*changes.borrow(), &[1024.0]);
+}
+
+/// What `app` says of `words`: how often it shows them, and how often the
+/// change just made read them aloud.
+fn said(app: &mut Harness, words: &str) -> (usize, usize) {
+    let shown = app.texts().iter().filter(|t| t.as_str() == words).count();
+    (shown, app.announcements().iter().filter(|t| t.as_str() == words).count())
+}
+
+const WRONG: &str = "Must be even";
+
+fn odd(value: Option<f64>) -> Option<Text> { value.is_some_and(|v| v % 2.0 != 0.0).then(|| Text::untranslated(WRONG)) }
+
+#[test]
+fn an_error_shows_under_the_field_while_there_is_one() {
+    // Plain, a stepper's row, and one that has errors of its own.
+    for kind in 0..3 {
+        let mut app = Harness::rx(340.0, 220.0, move |cx| {
+            let value = cx.input(Some(2.0));
+            let field = NumberInput::new(value).label(Text::untranslated("Amount")).fraction_digits(0).error(move |cx| odd(cx[value]));
+            let field = match kind { 0 => field, 1 => field.stepper(0.0, 10.0, 1.0), _ => field.stepper(0.0, 10.0, 1.0).validate_step().required() };
+            column().child(field).child(Button::new(Text::untranslated("Next"))).into()
+        });
+        let role = if kind == 0 { Role::TextInput } else { Role::SpinButton };
+        let field = role.labeled("Amount");
+        let read = |app: &Harness| app.accessibility().into_iter().find(|n| n.role == role).unwrap();
+        let next = app.bounds("@Next");
+        app.announcements();
+        assert_eq!((said(&mut app, WRONG), read(&app).invalid), ((0, 0), false), "{kind}");
+        app.focus(field).press_with(Key::Char('a'), Modifiers { control: true, ..Default::default() }).type_text("3");
+        assert_eq!((said(&mut app, WRONG), read(&app).invalid), ((1, 1), true), "{kind}");
+        assert_eq!(read(&app).description, WRONG, "{kind}");
+        assert!(app.bounds(WRONG).y >= app.bounds(field).bottom(), "{kind}");
+        assert!(app.bounds("@Next").y > next.y, "{kind}: it takes room");
+        app.press(Key::Backspace).type_text("4");
+        assert_eq!((said(&mut app, WRONG), read(&app).invalid), ((0, 0), false), "{kind}");
+        assert_eq!(app.bounds("@Next"), next, "{kind}");
+    }
+}
+
+#[test]
+fn one_message_shows_when_the_range_is_wrong_too() {
+    let mut app = Harness::rx(340.0, 220.0, move |cx| {
+        let value = cx.input(Some(2.0));
+        NumberInput::new(value).label(Text::untranslated("Amount")).fraction_digits(0)
+            .stepper(0.0, 10.0, 1.0).validate_step().error(move |cx| odd(cx[value])).into()
+    });
+    let field = Role::SpinButton.labeled("Amount");
+    let range = String::from(craft_ui::strings::KitMessage::NumberRangeError.english());
+    for (typed, own, ranged) in [("13", 1, 0), ("12", 0, 1), ("4", 0, 0)] {
+        app.focus(field).press_with(Key::Char('a'), Modifiers { control: true, ..Default::default() }).type_text(typed).press(Key::Tab);
+        assert_eq!((said(&mut app, WRONG).0, said(&mut app, &range).0), (own, ranged), "{typed}");
+        let node = app.accessibility().into_iter().find(|n| n.role == Role::SpinButton).unwrap();
+        assert_eq!(node.description, if own == 1 { WRONG } else if ranged == 1 { &range } else { "" }, "{typed}");
+    }
+}
+
+/// What the `Field` or `Fieldset` around it says already, it does not say
+/// again; another message shows beside theirs.
+#[test]
+fn a_message_its_field_shows_is_not_shown_twice() {
+    for around in 0..4 {
+        for same in [true, false] {
+            let outer = if same { WRONG } else { "Not this one" };
+            let mut app = Harness::rx(340.0, 300.0, move |cx| {
+                let value = cx.input(Some(2.0));
+                let theirs = move |value| odd(value).map(|_| Text::untranslated(outer));
+                let field = NumberInput::new(value).label(Text::untranslated("Amount")).fraction_digits(0).error(move |cx| odd(cx[value]));
+                let label = Text::untranslated("Around");
+                match around {
+                    0 => Field::labelled(label).control(field).error(move |cx| theirs(cx[value])).into(),
+                    1 => Field::control(label, field).error(move |cx| theirs(cx[value])).into(),
+                    2 => Fieldset::new(label).child(field).error(move |cx| theirs(cx[value])).into(),
+                    _ => Fieldset::new(label).child(Field::labelled(Text::untranslated("Amount")).control(field)).error(move |cx| theirs(cx[value])).into(),
+                }
+            });
+            app.announcements();
+            app.focus(Role::TextInput.labeled(if around == 0 { "Around" } else { "Amount" }));
+            app.press(Key::End).press(Key::Backspace).type_text("3");
+            assert!(app.accessibility().into_iter().find(|n| n.role == Role::TextInput).unwrap().invalid);
+            assert_eq!(said(&mut app, WRONG), (1, 1), "around {around}, same {same}");
+            assert_eq!(app.texts().iter().filter(|t| *t == outer).count(), 1, "around {around}, same {same}");
+        }
+    }
+}
+
+/// In a native form it waits, as the field's own errors do: for the submit
+/// it holds back, or for the field to be left.
+#[test]
+fn a_native_form_shows_the_error_from_its_submit_or_as_the_field_is_left() {
+    for leave in [false, true] {
+        let saved = std::rc::Rc::new(std::cell::Cell::new(0));
+        let report = saved.clone();
+        let mut app = Harness::rx(340.0, 220.0, move |cx| {
+            let value = cx.input(Some(3.0));
+            Form::new()
+                .child(NumberInput::new(value).label(Text::untranslated("Amount")).fraction_digits(0).error(move |cx| odd(cx[value])))
+                .child(Button::new(Text::untranslated("Save")).submit())
+                .on_submit(move |_| report.set(report.get() + 1)).into()
+        });
+        let field = Role::TextInput.labeled("Amount");
+        app.announcements();
+        assert_eq!(said(&mut app, WRONG), (0, 0));
+        app.focus(field);
+        assert_eq!(said(&mut app, WRONG), (0, 0));
+        app.press(if leave { Key::Tab } else { Key::Enter });
+        assert_eq!(said(&mut app, WRONG), (1, 1), "leave {leave}");
+        app.click("@Save");
+        assert_eq!(saved.get(), 0, "leave {leave}: held back");
+        assert!(app.accessibility().iter().any(|n| n.role == Role::TextInput && n.focused && n.invalid));
+        app.press(Key::End).press(Key::Backspace).type_text("4").click("@Save");
+        assert_eq!((saved.get(), said(&mut app, WRONG)), (1, (0, 0)), "leave {leave}");
+    }
 }

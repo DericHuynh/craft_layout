@@ -94,6 +94,23 @@ impl<'b> Field<'b> {
 
 accessible!(Field, metadata);
 
+/// The error a [`Field`] or [`Fieldset`] shows under what it holds: a
+/// control in it with that error too leaves it to be said there.
+#[derive(Clone, Copy)]
+struct ErrorAbove(Derived<'static, Option<crate::rx::Text>>);
+
+impl ErrorAbove {
+    fn new<'b>(error: Derived<'b, Option<crate::rx::Text>>) -> Self {
+        // SAFETY: read only by what is built below the field, which its
+        // scope outlives.
+        ErrorAbove(unsafe { crate::rx::erase(error) })
+    }
+    fn says<'b>(self, cx: &Ctx<'b>, message: &crate::rx::Text) -> bool {
+        let error: Derived<'b, Option<crate::rx::Text>> = crate::rx::In::within(self.0);
+        cx[error].as_ref() == Some(message)
+    }
+}
+
 impl<'b> crate::rx::Component<'b> for Field<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let Field { metadata, label: text, control, description, error, required, beside, id, style } = self;
@@ -115,6 +132,7 @@ impl<'b> crate::rx::Component<'b> for Field<'b> {
             let links = matches!(control, FieldControl::Target(_));
             let hint_ref = (links && description.is_some()).then(|| cx.node_ref());
             let error_ref = (links && error.is_some()).then(|| cx.node_ref());
+            let above = error.map(ErrorAbove::new);
             let control: View<'b> = match control {
                 FieldControl::Target(build) => build(crate::rx::capabilities::FieldLinks {
                     control: slot, label: text.clone(), description: hint_ref, error_text: error_ref,
@@ -145,6 +163,7 @@ impl<'b> crate::rx::Component<'b> for Field<'b> {
                     group.into()
                 }
             };
+            let control = match above { Some(above) => crate::rx::provide(above, control), None => control };
             // The label is read once, through the control: decoration here.
             let mut caption = Label::new(text.clone()).for_control(slot);
             if required { caption = caption.required(); }
@@ -252,6 +271,7 @@ impl<'b> crate::rx::Component<'b> for Fieldset<'b> {
                 // boxes' native validation).
                 let child = match error { Some(e) => crate::env::provide_rule(crate::env::Invalid, move |cx| cx[e].is_some(), move |_| child), None => child };
                 let child = match validation { Some(v) => crate::env::provide(crate::env::Validation, v, move |_| child), None => child };
+                let child = match error { Some(e) => crate::rx::provide(ErrorAbove::new(e), child), None => child };
                 root = root.child(child);
             }
             if let Some(error) = error {
@@ -1696,7 +1716,12 @@ impl<'b> NumberInput<'b> {
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
     /// Keep the field focusable but prevent text edits and stepping.
     pub fn read_only_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
-    /// Reactive validation error, exposed as invalid state and description.
+    /// What is wrong with its value while `f` says something: shown under
+    /// the field in the danger color, announced, and the field read as
+    /// invalid, in place of the field's own error. In a native form it shows
+    /// once the field was left or the form submitted, as the field's own
+    /// does, and holds the submit back. A message that the [`Field`] or
+    /// [`Fieldset`] around shows is not shown again.
     pub fn error(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.error = Some(Box::new(f)); self }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
@@ -1850,6 +1875,7 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
             cx.effect(saves_in(form), move |cx, _| if cx[touched] { cx[touched] = false; });
             let validate = validate_step && stepper.is_some();
             let checks_value = required || validate;
+            let has_errors = checks_value || error.is_some();
             let range_error = move |cx: &Ctx<'b>| checks_value && !off.holds(cx) && !read_only.holds(cx)
                 && (cx[touched] || (form.is_some() && shows_validation(cx)))
                 && match get(cx) {
@@ -1859,6 +1885,11 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                         value < min || value > max || (count - libm::round(count)).abs() > 1e-8
                     }),
                 };
+            let own_error = move |cx: &Ctx<'b>| error.as_ref().filter(|_| cx[touched] || shows_validation(cx)).and_then(|f| f(cx));
+            let wrong = move |cx: &Ctx<'b>| range_error(cx) || own_error(cx).is_some();
+            let above = crate::rx::context::<ErrorAbove>().map(|above| *above);
+            let error_text = move |cx: &Ctx<'b>| own_error(cx).or_else(|| range_error(cx).then(|| crate::strings::KitMessage::NumberRangeError.into()))
+                .filter(|message| !above.is_some_and(|above| above.says(cx, message)));
             let error_ref = checks_value.then(|| cx.node_ref());
             let commit_draft = move |cx: &mut Ui<'b>, by: f64| {
                 if off.holds(cx) || read_only.holds(cx) { return; }
@@ -1909,8 +1940,8 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
             });
             let mut input = crate::rx::text_input::TextInput::new(draft).input_kind(crate::editing::InputKind::Number)
                 .focus_state(focused).placeholder(placeholder).disabled(move |cx| off.holds(cx)).read_only_with(move |cx| read_only.holds(cx))
-                .invalid(move |cx| range_error(cx) || error.as_ref().is_some_and(|f| f(cx).is_some()))
-                .error_text(move |cx| error.as_ref().and_then(|f| f(cx)))
+                .invalid(wrong)
+                .error_text(error_text)
                 .accept(move |text| {
                     let (decimal, group) = field_number_marks();
                     let text = NumberPresentation::digits(presentation, text, percentage);
@@ -1946,10 +1977,8 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                     if let Some(form) = form { form.submit(cx); }
                 });
             }
-            if let Some(error_ref) = error_ref {
-                input = input.described_by_ref(error_ref);
-                if native { input = input.blocking_submit(); }
-            }
+            if let Some(error_ref) = error_ref { input = input.described_by_ref(error_ref); }
+            if native && has_errors { input = input.blocking_submit(); }
             if let Some((min, max, step)) = stepper {
                 input = input.leave_up_down().leave_home_end().spin_button(step as f32,
                     move |cx| get(cx).map(|v| [v.clamp(min, max) as f32, min as f32, max as f32]),
@@ -1985,10 +2014,10 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                 }
                 else {
                     if staged { commit_draft(cx, 0.0); }
-                    if checks_value { cx[touched] = true; }
+                    if has_errors { cx[touched] = true; }
                 }
             });
-            let mut root = div().state(State::Invalid, range_error);
+            let mut root = div().state(State::Invalid, wrong);
             if let Some(step) = slider_step {
                 root = root.on(crate::rx::KeyDown, move |cx, event| {
                     use crate::events::Key;
@@ -2069,10 +2098,7 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                     .child(div().live_assertive().overflow_hidden().w(crate::style::px(0.0)).h(crate::style::px(0.0))
                         .child(crate::rx::text(move |cx| crate::rx::Text::data(cx[spoken].clone()))));
             } else { root = root.child(input); }
-            if let Some(error_ref) = error_ref {
-                let error = move |cx: &Ctx<'b>| range_error(cx).then(|| crate::strings::KitMessage::NumberRangeError.into());
-                root = root.child(super::error_row(cx, error, Some(error_ref)));
-            }
+            if has_errors { root = root.child(super::error_row(cx, error_text, error_ref)); }
             root.id = id;
             root
         };
