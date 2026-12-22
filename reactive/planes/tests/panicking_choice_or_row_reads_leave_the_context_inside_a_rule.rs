@@ -1,9 +1,11 @@
 //! The rule choosing a `which`'s key (or a `members`' set) panics when read
 //! from outside every rule: the context stays "inside" that rule. Its
 //! choice is never computed again, and later reads are taken for its own.
-use craft_planes::root;
+use craft_planes::{Cx, root};
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 
 #[test]
 fn a_which_whose_choice_panicked_once() {
@@ -80,5 +82,52 @@ fn a_row_whose_reads_panicked() {
         assert_eq!(cx[twice], 4);
         cx[n] = 3;
         assert_eq!(cx[twice], 6);
+    });
+}
+
+/// Rows whose reads panic, over and over, take no more places than one does:
+/// a row not made is not left behind. (In a flush too, and at a stop.)
+#[test]
+fn rows_whose_reads_panicked_leave_no_place_taken() {
+    root(|cx| {
+        let n = cx.input(7u32);
+        let d = cx.derive(move |cx| { assert!(cx[n] != 7, "not yet"); cx[n] });
+        let table = cx.row_table();
+        let told = Rc::new(Cell::new(0));
+        let t = told.clone();
+        let site = cx.site(table, true, move |cx, _, k: &u32| cx[d] + k, move |_, _, v| t.set(t.get() + v));
+        let row = cx.add_row(table, |cx| { let _ = cx[n]; });
+        let slots = cx.__slots();
+        let fail = move |cx: &mut Cx| assert!(catch_unwind(AssertUnwindSafe(|| cx.add_row(table, |cx| { let _ = cx[n]; let _ = cx[d]; }))).is_err());
+        for _ in 0..100 { fail(cx); }
+        assert_eq!((cx.__slots().0 - slots.0, cx.__slots().1 - slots.1), (1, 1), "slots made, and free");
+        cx.transaction(|cx| for _ in 0..100 { fail(cx); });
+        let go = cx.input(0u32);
+        let e = cx.effect(move |cx| cx[go], move |cx, _| { for _ in 0..100 { fail(cx); } });
+        cx.flush();
+        cx.dispose(e);
+        let after = cx.__slots();
+        for _ in 0..100 { fail(cx); }
+        assert_eq!(cx.__slots(), after);
+        #[cfg(feature = "oracle")]
+        assert!(cx.__oracle().is_empty(), "{:?}", cx.__oracle());
+        // The place works for the next row; a row whose reads panicked as it
+        // changed key is the row it was.
+        cx[n] = 1;
+        let next = cx.add_row(table, |cx| { let _ = cx[d]; });
+        cx.put_member(site, next, 10);
+        cx.put_member(site, row, 100);
+        assert_eq!(told.replace(0), 11 + 101);
+        cx[n] = 7;
+        for _ in 0..3 { assert!(catch_unwind(AssertUnwindSafe(|| cx.rekey_row(table, next, |cx| { let _ = cx[d]; }))).is_err()); }
+        assert_eq!(told.get(), 0);
+        cx[n] = 2;
+        cx.flush();
+        assert_eq!(told.replace(0), 12 + 102);
+        cx.rekey_row(table, next, |_| {});
+        cx.end_row(table, row);
+        cx.end_row(table, next);
+        #[cfg(feature = "oracle")]
+        assert!(cx.__oracle().is_empty(), "{:?}", cx.__oracle());
     });
 }

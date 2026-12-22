@@ -198,8 +198,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         let start = g.reads.len();
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
-        // One that panics: its frames reset.
-        self.outermost(|| reads(self));
+        // One that panics: its frames reset, and the row, which no one has
+        // to end, ends.
+        if let Err(p) = crate::tasks::catch(|| self.outermost(|| reads(self))) {
+            self.end_row(table, s);
+            crate::tasks::rethrow(p)
+        }
         let g = self.g();
         (g.running, g.running_from) = outer;
         self.reconcile(x, start);
