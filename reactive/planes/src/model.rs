@@ -402,6 +402,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             self.note_whole(vf, slot_of(value), Some(old));
             if let Some(x) = taken { self.g().fams[vf as usize].notify.push(x); }
         }
+        #[cfg(feature = "audit")]
+        if af == NO_AF { self.g().fams[vf as usize].marks.set(WRITTEN, slot_of(value)); }
         self.changed(value);
         if af == NO_AF { return; }
         let fam = &self.gr().fams[af as usize];
