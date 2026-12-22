@@ -480,8 +480,17 @@ pub fn marked_text<M: Message>(message: &M) -> String {
 /// The text of a message shown in the identity locale (`⟦…⟧`), as its key.
 pub fn identity_key(text: &str) -> Option<&str> {
     let key = text.strip_prefix('⟦')?.strip_suffix('⟧')?;
-    // One key, not several run together (`⟦A⟧ ⟦B⟧`).
-    (!key.contains(['⟦', '⟧'])).then_some(key)
+    // One key, not several run together (`⟦A⟧ ⟦B⟧`); its arguments may be
+    // the texts of messages (`⟦Name("⟦Red⟧")⟧`).
+    let mut depth = 0usize;
+    for c in key.chars() {
+        match c {
+            '⟦' => depth += 1,
+            '⟧' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(key)
 }
 
 /// `english` accented and padded about 40% longer, in brackets.

@@ -274,6 +274,12 @@ fn the_identity_locale_shows_keys_scripts_decode() {
     let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
     assert!(decoded.contains(&KitMessage::Ok) && decoded.contains(&KitMessage::Cancel), "{decoded:?}");
     assert_eq!(strings::identity_key("⟦KitMessage::Page(3)⟧").and_then(KitMessage::decode), Some(KitMessage::Page(3)));
+    // A key may hold others, in its arguments; two side by side are no key.
+    use craft_ui::rx::components::{ColorNameMessage, color_name};
+    let name = color_name(craft_ui::style::rgb(0xff0000));
+    let key = strings::identity_key(&name).and_then(ColorNameMessage::decode);
+    assert_eq!(key, Some(ColorNameMessage::Name(String::new(), "⟦ColorNameMessage::Vibrant⟧".into(), "⟦ColorNameMessage::Red⟧".into())), "{name}");
+    assert_eq!(strings::identity_key("⟦KitMessage::Ok⟧ ⟦KitMessage::Cancel⟧"), None);
     env::set(env::Locale, Locale::Translated);
 }
 
