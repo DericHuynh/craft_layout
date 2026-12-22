@@ -22,6 +22,15 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 - **A panicking effect no longer stops the others.** They are delivered, and
   the first panic is raised at the end of the flush. A panicking cleanup
   likewise: its scope ends first.
+- **A scope whose build panics ends**, cleanups and all. Its effects went on
+  before, with no handle to end them by.
+- **A rule whose source panics runs**, and meets the panic where it reads the
+  source. One with a `catch_unwind` round the read now catches it every time,
+  not in its first run only.
+- **`cells_of` a key without an entry** gives cells that are refused once
+  another key takes the place, unless something reads them.
+- **Handles are equal when they name the same cell**, not when they had the
+  same place.
 - **A disposed scope drops its inputs' values at once**, not when their
   places are used again.
 - **`cx.changed_since` answers `None`** (start afresh) after many removals, as
@@ -58,6 +67,10 @@ Memory:
 - A collection kept a place for every key it ever had, and iterated over them.
 - A `Writer` that outlived its context kept every edit sent to it.
 - Cancelled actions left a record each while a reload was in flight.
+- Each finished task and action left its cleanup in the scope that started it.
+- A chain stayed subscribed to every cell its entries ever named, and kept
+  their families' members.
+- A context one of whose cleanups panicked released nothing.
 
 Memory safety:
 
@@ -69,6 +82,9 @@ Memory safety:
 - Values dropped twice, or read after a drop, when a destructor, a `clone`, a
   comparison or a rule panicked midway.
 - A key whose `Ord` lies or panics could break the index of a collection.
+- `cx.depend_on` took a field of another context, and read out of bounds.
+- A rule run by `settle_in` or `flush_in` that settled a context of its own
+  read out of bounds.
 
 Wrong values:
 
@@ -85,6 +101,17 @@ Wrong values:
 - Actions: an optimistic write stayed for ever if its reloaded resource was
   disposed or its fetch panicked. `cx.reset` could bump an unrelated input.
 - A panic in a `clone` or a comparison lost that change for good.
+- An `on_change` whose cell went before the next flush watched the cell that
+  took its place.
+- Under a hold, `settle_in` and `flush_in` showed the new question with the
+  old answer. A cell, effect or answer could wait for a fetch it no longer had
+  to do with, for ever if that never ended.
+- A `which` or `members` whose rule panicked made every read of other cells,
+  and every flush, panic.
+- A rule that made a family's member or started an async cell could stay at an
+  old value.
+- `is_pending` of a cell not run yet said yes to one that answers at once.
+- A handler that panicked never ran again.
 
 Speed:
 
@@ -96,6 +123,9 @@ Speed:
   thread there.
 - Quadratic: ending many effects, children or cells one by one. Cubic: many
   resources landing one by one.
+- Quadratic: a panic through a deep chain of rules.
+- `settle` and `flush_in` waited for ever on a loop in the data, and a stale
+  chain of many thousands of cells overflowed a thread's stack.
 - A write to a collection cost every cell its chain's stages read.
 
 Diagnostics:

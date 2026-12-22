@@ -824,3 +824,9 @@ at seed 0. Other builds have none of it.
 - An unsigned `sum` near its type's maximum may overflow midway through an
   update in a debug build, though the total would fit.
 - `Cx::receive`: an edit that panics drops those sent after it.
+- Under a hold, with no flush between a write and a read outside rules, the
+  read may show the new question with the old answer. An effect over a plain
+  async cell and its input may be delivered the same value twice when the
+  input goes away and back during the hold (over a `resource` it is not).
+- The rule of a `which` or `members` that panics runs again at each read
+  outside rules until it gives a choice.
