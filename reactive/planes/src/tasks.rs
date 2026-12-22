@@ -622,6 +622,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn unwound(&self, x: Id, outer: (Id, usize), start: usize, had: bool, p: Box<dyn core::any::Any + Send>) -> ! {
         let g = self.g();
         (g.running, g.running_from) = outer;
+        // Its frame, and any a panic left above it.
+        if let Some(at) = g.frames.iter().rposition(|f| f.0 == x) { g.frames.truncate(at); }
         let fam = &mut g.fams[fam_of(x) as usize];
         let marks = &mut fam.marks;
         if p.is::<NotReady>() { marks.set(suspended(fam.kind), slot_of(x)); }

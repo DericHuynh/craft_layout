@@ -72,6 +72,7 @@ pub use craft_macros::Model;
 pub use alloc::vec::Vec as __Vec;
 mod tasks;
 mod trace;
+mod cycle;
 #[cfg(feature = "std")]
 pub use trace::panicking;
 pub use tasks::{NotReady, RequestPhase};
@@ -700,6 +701,8 @@ trait Ops<M: Mode, B: Brand> {
     fn clear(&mut self, present: &Plane) { self.release(present, &Plane::default()) }
     /// Where its values are, for the reads by type (`Fam::vals`).
     fn vals(&self) -> *const ();
+    /// Slot `s`'s key, where it can be shown (a cycle's panic).
+    fn describe(&self, _cx: &Cx<M, B>, _s: u32) -> Option<alloc::string::String> { None }
     /// The column's type: which code made it (`__census`, `__audit`).
     fn site(&self) -> &'static str { site_name::<Self>() }
 }
@@ -858,6 +861,9 @@ struct Graph<M: Mode, B: Brand> {
     /// The slots being checked, each with the next of its sources to look
     /// at: the pull is a loop, not a recursion.
     checks: Vec<(Id, u32)>,
+    /// The rules running, outermost first, each with how many slots were
+    /// being checked when it started: what a cycle's panic names.
+    frames: Vec<(Id, u32)>,
     work: Vec<Id>,
     pending: Vec<u32>,
     depth: u32,
@@ -1290,7 +1296,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frames: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -2142,6 +2148,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.running_from = 0;
         g.reads.clear();
         g.checks.clear();
+        g.frames.clear();
         g.untracking = NONE;
         g.kept.clear();
         for fam in g.fams.0.iter_mut() {
@@ -2209,7 +2216,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
-        if b[COMPUTING] & bit != 0 { panic!("cycle: a rule reads its own value"); }
+        if b[COMPUTING] & bit != 0 { self.cycle(x) }
         // Dirty while computing: a rule reading its own slot comes back here
         // (and stops), never to a value not yet made.
         b[CHECK] &= !bit;
@@ -2223,6 +2230,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let kind = if EFFECT { Kind::Effect } else { fam.kind };
         let ops: *const dyn Ops<M, B> = fam.ops;
         let start = g.reads.len();
+        let frame = g.frames.len();
+        g.frames.push((x, g.checks.len() as u32));
         let full = if kind == Kind::MapFold {
             // A suspended pull must rebuild its subscriptions on retry.
             let retry = b[GENERAL] & bit != 0;
@@ -2265,6 +2274,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         drop(through);
         let g = self.g();
         (g.running, g.running_from) = outer;
+        g.frames.truncate(frame);
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         b[COMPUTING] &= !bit;
@@ -3131,6 +3141,8 @@ trait Space {
     fn drop_slot(&self, _s: u32) {}
     /// Empties it (the family disposed whole).
     fn empty(&mut self) {}
+    /// Slot `s`'s key, where it can be shown (a cycle's panic).
+    fn describe<M: Mode, B: Brand>(&self, _cx: &Cx<M, B>, _s: u32) -> Option<alloc::string::String> { None }
     /// Slot `s` has something to compute from (a map's entry is there).
     #[inline(always)]
     fn present<M: Mode, B: Brand>(&self, _cx: &Cx<M, B>, _s: u32) -> bool { true }
@@ -3149,6 +3161,8 @@ impl<K> Keys<K> {
 impl<K> Space for Keys<K> {
     const KEYED: bool = true;
     fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.keys.at(s)) } }
+    // SAFETY: a slot asked of was pushed with its key.
+    fn describe<M: Mode, B: Brand>(&self, _: &Cx<M, B>, s: u32) -> Option<alloc::string::String> { cycle::show(unsafe { &*self.keys.at(s) }) }
     fn empty(&mut self) {
         self.keys.empty();
         *self.index.get_mut() = Sorted::new();
@@ -3165,6 +3179,7 @@ impl<K> Space for Keys<K> {
 struct Over<K, V, const P: bool = false> { src: u32, fam: u32, _kv: PhantomData<fn() -> (K, V)> }
 impl<K, V, const P: bool> Space for Over<K, V, P> {
     const KEYED: bool = false;
+    fn describe<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> Option<alloc::string::String> { cycle::show(cx.keyed_ref::<K, ()>(self.src).keys.get(s as usize)?) }
     #[inline(always)]
     fn present<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> bool {
         if P { cx.fetch(project::producer(self.src)) }
@@ -3262,6 +3277,19 @@ impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> 
         // SAFETY: the slot was pushed with its key (at `at`).
         hot::call(|| (self.0)(cx, unsafe { &*space.keys.at_in(at) }))
     }
+    fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
+}
+
+/// The same, given the family's own handle too (`recursive_family`).
+struct PerKeyOf<F, H> { rule: F, this: core::cell::Cell<Option<H>> }
+impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKeyOf<F, Family<K, V, B>> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
+        let this = self.this.get().expect("set as the family is made");
+        // SAFETY: the slot was pushed with its key (at `at`).
+        hot::call(|| (self.rule)(cx, this, unsafe { &*space.keys.at_in(at) }))
+    }
+    fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
 
 /// One closure, given the source entry's key and value.
@@ -3273,6 +3301,7 @@ impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> W
         // SAFETY: entry `s` is present (`Over::present`, asked first).
         hot::call(|| (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() }))
     }
+    fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
 
 /// A map over a map: member `s` reads the source map's member `s` (an
@@ -3286,6 +3315,7 @@ impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool>
         let d = cx.keyed_ref::<K, ()>(space.src);
         hot::call(|| (self.f)(cx, &d.keys[s as usize], cx.derived_value::<W0>(x)))
     }
+    fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
 
 impl<S: Space, V, T> DerivedCol<S, V, T> {
@@ -3319,6 +3349,7 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     fn site(&self) -> &'static str { self.task.site().unwrap_or_else(site_name::<Self>) }
     fn settle(&self, cx: &Cx<M, B>, f: u32) { self.task.settle(cx, f, &self.space) }
+    fn describe(&self, cx: &Cx<M, B>, s: u32) -> Option<alloc::string::String> { self.space.describe(cx, s) }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }
     #[inline]
@@ -3829,15 +3860,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A family whose rule may read other keys of the same family (it is
     /// handed its own handle), for attributes defined over a structure (a
     /// node's depth from its parent's, a folder's size from its
-    /// children's). A key that reaches itself is a cycle and panics.
+    /// children's). A key that reaches itself is a cycle and panics, naming
+    /// the keys on the way (numbers, characters and strings; other keys by
+    /// their slots).
     pub fn recursive_family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, rule: F) -> Family<K, V, B> {
         self.before_write();
-        // The family's number is the next one: the rule captures its handle.
-        let g = self.g.get_mut();
-        let this = Family::<K, V, B>::at(id(g.fams.len() as u32, WHOLE), g.root);
-        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<_>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(move |cx: &Cx<M, B>, k: &K| rule(cx, this, k)) });
+        type Col<K, V, F, B> = DerivedCol<Keys<K>, V, PerKeyOf<F, Family<K, V, B>>>;
+        let col = Box::new(Col::<K, V, F, B> { space: Keys::new(), vals: Chunks::new(), task: PerKeyOf { rule, this: core::cell::Cell::new(None) } });
         let fam = self.new_fam(Kind::Member, col);
-        debug_assert_eq!(id(fam, WHOLE), this.id);
+        let g = self.g.get_mut();
+        let this = Family::<K, V, B>::at(id(fam, WHOLE), g.root);
+        // SAFETY: just made, a `Col<K, V, F, B>`.
+        unsafe { (*(g.fams[fam as usize].ops as *const Col<K, V, F, B>)).task.this.set(Some(this)) };
         this
     }
 
