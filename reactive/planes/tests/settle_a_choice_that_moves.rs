@@ -4,7 +4,7 @@
 //! first did not see the second move. A read gave the old answer, an effect
 //! was not told, and `settle` left cells to be run. Two that move each
 //! other kept `settle` going for ever.
-use craft_planes::{Cx, Derived, Input, Members, Pool, Shared, Which, root};
+use craft_planes::{Cx, Model, Derived, Input, Members, Pool, Shared, Which, root};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -78,6 +78,58 @@ fn a_read_and_an_effect_see_the_choice_that_moved() {
         cx.flush();
         cx.transaction(|cx| cx.set(x, 1));
         assert_eq!(*told.borrow(), [true, false, true]);
+    });
+}
+
+#[derive(Clone, Default, PartialEq, Debug, Model)]
+struct Row { chosen: bool, size: u32 }
+
+/// What refreshes a cell without reading it, a write over its value or a
+/// look at its answer, sees the choice move as a read does.
+#[test]
+fn a_write_or_a_look_sees_the_choice_that_moved() {
+    root(|cx| {
+        let x = cx.input(0u32);
+        let w = cx.which(move |cx| cx[x]);
+        let draft = cx.writable(move |cx| w.is(cx, &1));
+        assert!(!cx[draft]);
+        // It is true now: false is a change.
+        cx.set(x, 1);
+        cx.set(draft, false);
+        assert!(!cx[draft]);
+        // Written whole, and by a field: the write holds.
+        cx.set(x, 0);
+        cx[draft] = true;
+        assert!(cx[draft]);
+        let row = cx.writable(move |cx| Row { chosen: w.is(cx, &1), size: 1 });
+        assert_eq!(cx[row], Row { chosen: false, size: 1 });
+        cx.set(x, 1);
+        *cx.fields(row).size = 7;
+        assert_eq!(cx[row], Row { chosen: true, size: 7 });
+    });
+    root(|cx| {
+        let x = cx.input(0u32);
+        let w = cx.which(move |cx| cx[x]);
+        let answer = cx.derive(move |cx| { let v = w.is(cx, &1); async move { v } });
+        assert_eq!(cx.latest(answer), Some(&false));
+        cx.set(x, 1);
+        assert_eq!(cx.latest(answer), Some(&true));
+        let waits = cx.derive(move |cx| { let v = w.is(cx, &1); async move { if !v { std::future::pending::<()>().await } v } });
+        assert_eq!((cx.latest(waits), cx.is_fetching(waits)), (Some(&true), false));
+        cx.set(x, 0);
+        assert!(cx.is_fetching(waits));
+        // Asked again: what it asks now, once.
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let a = asked.clone();
+        let r = cx.resource(move |cx| w.is(cx, &1), move |v| { a.borrow_mut().push(v); async move { v } });
+        cx.flush();
+        cx.set(x, 1);
+        cx.reload(r);
+        cx.flush();
+        assert_eq!(*asked.borrow(), [false, true]);
+        cx.transaction(|cx| { cx.set(x, 0); cx.reset(r); });
+        cx.flush();
+        assert_eq!(*asked.borrow(), [false, true, false]);
     });
 }
 

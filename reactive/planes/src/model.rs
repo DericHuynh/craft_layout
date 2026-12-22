@@ -469,6 +469,7 @@ impl<B: Brand, H: Under<B>, T: Model> Lendable<B> for Writable<T, H> {
     fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> Lend<'_> {
         let x = self.of(cx);
         // Up to date first: a write holds over what changed before it.
+        cx.choices_first();
         cx.outermost(|| cx.refresh(x));
         let p = cx.derived_place::<T>(x);
         Lend { at: p as *mut (), cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: x, af: NO_AF, node: WHOLE_NODE, first: 0, end: 0, _b: PhantomData }

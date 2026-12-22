@@ -2507,6 +2507,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.settle_whiches();
     }
 
+    /// The same before what refreshes a cell without reading it: a write
+    /// over its value, a look at its answer.
+    #[inline(always)]
+    pub(crate) fn choices_first(&self) { if self.gr().running >= OUTA && !self.gr().whiches.is_empty() { self.settle_whiches_outside(); } }
+
     /// Looks at the choices until none moves: one may ask of another's.
     /// Whether one that something asks of has.
     pub(crate) fn settle_whiches(&self) -> bool {
@@ -4398,6 +4403,7 @@ impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Writable<T, H>> for Cx<M, B> {
     fn index_mut(&mut self, h: Writable<T, H>) -> &mut T {
         let x = h.of(self);
         self.before_write();
+        self.choices_first();
         self.outermost(|| self.refresh(x));
         #[cfg(feature = "audit")]
         self.g.get_mut().fams[fam_of(x) as usize].marks.set(WRITTEN, slot_of(x));
@@ -4413,6 +4419,7 @@ impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Writable<T, H> {
     type Value = T;
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
         let x = self.of(cx);
+        cx.choices_first();
         cx.outermost(|| cx.refresh(x));
         if *cx.derived_value::<T>(x) == v { return; }
         cx[self] = v;

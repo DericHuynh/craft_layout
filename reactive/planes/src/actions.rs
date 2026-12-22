@@ -421,6 +421,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// answer shows.
     pub fn reload<T, H: Under<B>>(&mut self, r: Resource<T, H>) {
         self[r.reload] += 1;
+        self.choices_first();
         // The new fetch starts now (nothing may read the cell for a while:
         // an optimistic write over it).
         match self.join_action() {
@@ -448,6 +449,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Reloads every resource cell `h` read, directly or through other
     /// cells: an error boundary's retry.
     pub fn reset<H: Handle<B>>(&mut self, h: H) {
+        self.choices_first();
         let mut seen = alloc::collections::BTreeSet::new();
         let mut stack = alloc::vec![self.handle_id(h)];
         let mut found = Vec::new();

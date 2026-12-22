@@ -826,6 +826,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// has none in flight; tracked in a rule): never stops.
     pub fn latest<T, H: Under<B>>(&self, h: Async<T, H>) -> Option<&T> {
         let x = h.of(self);
+        self.choices_first();
         let _ = self.try_read(|cx| cx.refresh(x));
         self.record(x);
         let p = self.latest_ptr(x, false);
@@ -901,6 +902,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn probe_request(&self, x: Id) {
         self.probe(x);
         if self.gr().fams[fam_of(x) as usize].kind == Kind::Async {
+            self.choices_first();
             let _ = self.try_read(|cx| cx.refresh(x));
         }
     }
