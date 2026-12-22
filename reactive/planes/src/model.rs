@@ -554,7 +554,11 @@ impl<B: Brand, H: Under<B>, R, F: PartialEq> Settable<B> for Field<R, F, H> {
 }
 
 impl<B: Brand, H: Under<B>, R, F> Depend<B> for Field<R, F, H> {
-    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { if self.node == WHOLE_NODE { cx.record(self.value) } else { cx.fetch(id(self.af, self.node)) } }
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        // This context's, and there still: its slots go unchecked.
+        self.of(cx);
+        if self.node == WHOLE_NODE { cx.record(self.value) } else { cx.fetch(id(self.af, self.node)) }
+    }
 }
 
 /// The expansion of `#[derive(Model)]` (craft_macros) for craft_planes.
