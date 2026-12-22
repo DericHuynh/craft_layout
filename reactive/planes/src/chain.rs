@@ -325,6 +325,12 @@ enum Step { Skip(usize), Take(usize), Rev }
 
 impl Window {
     const ALL: Window = Window(Vec::new());
+    /// Panics if the window leaves items out: a stage that does too would
+    /// come before it.
+    #[track_caller]
+    fn is_open(&self, stage: &str) {
+        assert!(self.0.iter().all(|s| matches!(s, Step::Rev)), "`{stage}` after `take` or `skip` would choose among all the items: put it before them, or filter what `collect` gives in a rule");
+    }
     /// What the window is of an order of `len` items: how many are before
     /// it, how many in it, and whether it is read from its end.
     fn place(&self, len: usize) -> (usize, usize, bool) {
@@ -664,10 +670,16 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
 
     /// Each item mapped by `g(cx, key, item)`, in the same order.
     pub fn map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> W>(self, g: G) -> Ordered<K, V, S, F, MapS<T, G, W>, B, M> { Ordered { chain: self.chain, f: self.f, t: MapS(self.t, g, PhantomData), w: self.w } }
-    /// The items `keep` holds for, in the same order.
-    pub fn filter<G: Fn(&Cx<M, B>, &K, &T::Out) -> bool>(self, keep: G) -> Ordered<K, V, S, F, FilterS<T, G>, B, M> { Ordered { chain: self.chain, f: self.f, t: FilterS(self.t, keep), w: self.w } }
-    /// Each item mapped by `g`, those it gives `None` left out.
-    pub fn filter_map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> Option<W>>(self, g: G) -> Ordered<K, V, S, F, FilterMapS<T, G, W>, B, M> { Ordered { chain: self.chain, f: self.f, t: FilterMapS(self.t, g, PhantomData), w: self.w } }
+    /// The items `keep` holds for, in the same order. Before `take` and
+    /// `skip`: it panics after them, where it would choose among all the
+    /// items, not among the window's. (To filter those, read what `collect`
+    /// gives in a rule.)
+    #[track_caller]
+    pub fn filter<G: Fn(&Cx<M, B>, &K, &T::Out) -> bool>(self, keep: G) -> Ordered<K, V, S, F, FilterS<T, G>, B, M> { self.w.is_open("filter"); Ordered { chain: self.chain, f: self.f, t: FilterS(self.t, keep), w: self.w } }
+    /// Each item mapped by `g`, those it gives `None` left out. Before `take`
+    /// and `skip`, as [`filter`](Self::filter).
+    #[track_caller]
+    pub fn filter_map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> Option<W>>(self, g: G) -> Ordered<K, V, S, F, FilterMapS<T, G, W>, B, M> { self.w.is_open("filter_map"); Ordered { chain: self.chain, f: self.f, t: FilterMapS(self.t, g, PhantomData), w: self.w } }
     /// `g` called on each item as it passes.
     pub fn inspect<G: Fn(&Cx<M, B>, &K, &T::Out)>(self, g: G) -> Ordered<K, V, S, F, InspectS<T, G>, B, M> { Ordered { chain: self.chain, f: self.f, t: InspectS(self.t, g), w: self.w } }
 
