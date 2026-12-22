@@ -875,8 +875,10 @@ impl<B: Brand> Cx<Shared, B> {
                 // Started and stopped: it was to run (dirty, a source
                 // changed, or pulled), and still is. Marked check, it could
                 // pass for clean: its reads so far, which become its sources,
-                // may hold a changed cell it never read before.
-                Self::raise(self.g.get_mut(), fam_of(x), slot_of(x), true);
+                // may hold a changed cell it never read before. (Marked, not
+                // raised: an effect waiting for an answer, stopped again,
+                // has no new turn.)
+                self.g.get_mut().fams[fam_of(x) as usize].marks.dirty(slot_of(x));
                 if outcome == STOPPED { stopped.push(x); continue; }
                 let g = self.g.get_mut();
                 let start = g.reads.len();
