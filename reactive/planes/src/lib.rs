@@ -3117,6 +3117,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         f(self)
     }
 
+    /// Whether the running rule is in an [`untrack`](Self::untrack) block
+    /// (and not in a `track` block inside): what it reads gets no reader.
+    #[inline]
+    fn untracked_now(&self) -> bool { let g = self.gr(); g.untracking != NONE && g.untracking == g.running }
+
     /// Runs `f` with its reads tracked: what a rule's body is, so this
     /// matters only inside an [`untrack`](Self::untrack) block, where it
     /// makes `f`'s reads dependencies again. Outside a rule, `f`.
@@ -3803,7 +3808,7 @@ impl<K: Ord + Clone + PartialEq, B: Brand> Which<K, B> {
     /// key it left and the key it took).
     /// Outside rules, the source read: no member made.
     pub fn is<M: Mode, C: Brand>(self, cx: &Cx<M, C>, key: &K) -> bool where B: Under<C> {
-        if outside(cx.gr().running) { return cx[self.source] == *key; }
+        if outside(cx.gr().running) || cx.untracked_now() { return cx[self.source] == *key; }
         *cx.at(self.is, key)
     }
     /// The key chosen (a read of the source cell).
@@ -4474,6 +4479,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if outside(self.gr().running) { return; }
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::conflict() }
+        // A slot nobody will read would never be left.
+        if self.untracked_now() { return; }
         let (s, _) = self.keyed_slot::<K, V>(f, key.clone());
         self.g().fams[f as usize].marks.set(GHOST, s);
         self.record(id(f, s));

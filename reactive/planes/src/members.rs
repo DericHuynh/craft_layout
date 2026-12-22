@@ -206,7 +206,7 @@ impl<K: Ord + Clone, S: MemberSet<K>, B: Brand> Members<K, S, B> {
     /// answer for `key` changes. Outside rules, the source read: no member
     /// made.
     pub fn is<M: Mode, C: Brand>(self, cx: &Cx<M, C>, key: &K) -> bool where B: Under<C> {
-        if outside(cx.gr().running) { return cx[self.source].has(key); }
+        if outside(cx.gr().running) || cx.untracked_now() { return cx[self.source].has(key); }
         *cx.at(self.is, key)
     }
     /// The set (a read of the source cell: a rule reading it runs again on
