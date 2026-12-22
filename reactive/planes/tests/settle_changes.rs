@@ -5,6 +5,7 @@ use craft_planes::root_shared;
 
 #[test]
 fn a_settled_cell_nothing_reads_is_reported_changed() {
+    craft_planes::__always_on_threads();
     root_shared(|cx| {
         let a = cx.input(1u64);
         let cells: Vec<_> = (0..256).map(|i| cx.derive(move |cx| cx[a] * (i % 2))).collect();

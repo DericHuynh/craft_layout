@@ -7,6 +7,7 @@ use std::sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}};
 
 #[test]
 fn a_panicking_effect_does_not_stop_later_deliveries() {
+    craft_planes::__always_on_threads();
     root_shared(|cx| {
         let a = cx.input(1u64);
         let b = cx.input(1u64);
@@ -29,6 +30,7 @@ fn a_panicking_effect_does_not_stop_later_deliveries() {
 /// cells, not the child's.
 #[test]
 fn an_effect_makes_cells_in_its_own_scope() {
+    craft_planes::__always_on_threads();
     craft_planes::fresh_shared(|cx| {
         let log = cx.input(0u64);
         let made = cx.input(None);
@@ -53,6 +55,7 @@ fn hook(cx: &mut Cx<Shared>) {
 
 #[test]
 fn the_round_hook_runs() {
+    craft_planes::__always_on_threads();
     root_shared(|cx| {
         let (tree, layout) = (cx.input(1u64), cx.input(0u64));
         *CELLS.lock().unwrap() = Some((tree, layout));
@@ -71,6 +74,7 @@ fn the_round_hook_runs() {
 /// The same for a borrow (`alloc`): safe code would read freed memory.
 #[test]
 fn an_effects_allocation_lives_as_long_as_its_borrow() {
+    craft_planes::__always_on_threads();
     let held = Arc::new(());
     let h = held.clone();
     craft_planes::fresh_shared(|cx| {

@@ -220,6 +220,7 @@ fn overlapping_paths_keep_all_edges_but_visit_each_cell_once() {
 #[cfg(feature = "std")]
 #[test]
 fn parallel_effects_record_changes_and_preserve_cutoffs_across_blocks() {
+    craft_planes::__always_on_threads();
     craft_planes::root_shared(|cx| {
         let source = cx.input(1_u32);
         let effects: Vec<_> = (0..512)

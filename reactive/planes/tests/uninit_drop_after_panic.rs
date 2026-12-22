@@ -30,6 +30,7 @@ fn a_rule_catches_its_sources_panic() {
 
 #[test]
 fn settle_of_few_cells_panics() {
+    craft_planes::__always_on_threads();
     let mut cx = Cx::<Shared>::new();
     cx.derive(|_| -> Value<1> { if true { panic!("boom") } Value::new() });
     assert!(panics(|| cx.settle_on(1)));
@@ -50,6 +51,7 @@ fn is_pending_panics() {
 /// panicked reads as a cycle for good.
 #[test]
 fn a_cell_that_panicked_in_settle_runs_again() {
+    craft_planes::__always_on_threads();
     let mut cx = Cx::<Shared>::new();
     let x = cx.input(1u64);
     let a = cx.derive(move |cx| -> String { assert!(cx[x] != 1, "boom"); "fine".into() });

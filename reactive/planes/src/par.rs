@@ -174,6 +174,21 @@ pub fn __parallel_runs() -> (usize, usize, usize) { (RAN.load(Ordering::Relaxed)
 /// Fewer slots than this to settle: settled by reads on this thread.
 const LEAST: usize = 256;
 
+/// Every large level on threads, not looked at first: for tests of them.
+static ALWAYS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[doc(hidden)]
+pub fn __always_on_threads() { ALWAYS.store(true, Ordering::Relaxed) }
+
+/// Work for this thread, by the clock: less than this left, and waking the
+/// pool costs more than it saves.
+const LITTLE_NS: u64 = 60_000;
+/// A cell waiting on others costs the threads some 100 ns more than a read
+/// would (its count, its hand over, its commit). A rule cheaper than this
+/// is not worth sharing.
+const CHEAP_NS: u64 = 250;
+/// The same where only a few cells are ready at a time: most threads wait.
+const CHEAP_NARROW_NS: u64 = 2_500;
+
 pub(crate) use crate::level_cuts::Work;
 
 /// Threads for `settle`, made once and handed in. Thread `i` owns the `i`th
@@ -566,12 +581,32 @@ impl<B: Brand> Shares<B> {
     fn get(&self) -> &Cx<Shared, B> { unsafe { &*self.0 } }
 }
 
+/// What a settle is to bring up to date.
+#[derive(Clone, Copy)]
+enum Settle<'a> {
+    /// Every derived cell and member.
+    All,
+    /// The effects waiting, and what they read.
+    Effects,
+    /// These, and what they read.
+    These(&'a [Id]),
+}
+
+/// How a level is best settled (`look`): on the threads, or on this one, a
+/// block of slots at a time or by reads.
+enum How { Threads, Blocks, Reads }
+
 impl<B: Brand> Cx<Shared, B> {
     /// Brings every derived cell up to date (those no one has read yet as
     /// well: cells are pure, so only work is wasted), running each level's
     /// rules on the machine's threads. Values are those reads would give.
     /// Effects are not delivered (`flush`). For what the effects need, and
-    /// no more, [`flush_in`](Self::flush_in).
+    /// no more, [`flush_in`](Self::flush_in); for what some cells do,
+    /// [`settle_for`](Self::settle_for).
+    ///
+    /// The threads help where there are many cells, and heavy or
+    /// independent ones. A few rules are timed first: too little to do, or
+    /// cheap rules that wait on each other, and this thread does it alone.
     pub fn settle(&mut self) {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         self.settle_on(threads);
@@ -579,10 +614,33 @@ impl<B: Brand> Cx<Shared, B> {
 
     /// `settle` on `threads` threads: a pool of that many for the process
     /// (one: this thread).
-    pub fn settle_on(&mut self, threads: usize) { self.settle_with(Self::pool_of(threads), LEAST, false) }
+    pub fn settle_on(&mut self, threads: usize) { self.settle_with(Self::pool_of(threads), LEAST, Settle::All) }
 
     /// `settle` on `pool`'s threads.
-    pub fn settle_in(&mut self, pool: &Pool) { self.settle_with(Some(pool), LEAST, false) }
+    pub fn settle_in(&mut self, pool: &Pool) { self.settle_with(Some(pool), LEAST, Settle::All) }
+
+    /// Brings `cells` up to date on `pool`'s threads, and what they read, and
+    /// nothing else: where [`settle_in`](Self::settle_in) would compute cells
+    /// nobody is about to read.
+    ///
+    /// ```
+    /// use craft_planes::{Pool, root_shared};
+    /// root_shared(|cx| {
+    ///     let x = cx.input(2u64);
+    ///     let parts: Vec<_> = (0..1000).map(|i| cx.derive(move |cx| cx[x] * i)).collect();
+    ///     let (of, unused) = (parts.clone(), cx.derive(move |cx| -> u64 { panic!("nobody asked: {}", cx[x]) }));
+    ///     let total = cx.derive(move |cx| of.iter().map(|p| cx[*p]).sum::<u64>());
+    ///     cx.settle_for(&Pool::new(4), [total]);
+    ///     assert_eq!(cx[total], 2 * 499_500);
+    /// #   let _ = unused;
+    /// });
+    /// ```
+    pub fn settle_for<T, H: Under<B>>(&mut self, pool: &Pool, cells: impl IntoIterator<Item = Derived<T, H>>) {
+        let cells: Vec<Id> = cells.into_iter().map(|c| c.of(self)).collect();
+        self.settle_with(Some(pool), LEAST, Settle::These(&cells));
+        // (Few, or stopped: what is left is a read's to do.)
+        for x in cells { self.settle_one(x); }
+    }
 
     /// `flush` with the effects' computes on `pool`'s threads: each round
     /// settles the pending effects there, and the derived cells they read (an
@@ -596,7 +654,7 @@ impl<B: Brand> Cx<Shared, B> {
 
     /// `settle_on`, levels of `least` slots or more on threads: for tests.
     #[doc(hidden)]
-    pub fn __settle_with(&mut self, threads: usize, least: usize) { self.settle_with(Self::pool_of(threads), least, false) }
+    pub fn __settle_with(&mut self, threads: usize, least: usize) { self.settle_with(Self::pool_of(threads), least, Settle::All) }
 
     /// `flush_in`, levels of `least` slots or more on threads: for tests.
     #[doc(hidden)]
@@ -611,23 +669,26 @@ impl<B: Brand> Cx<Shared, B> {
         self.auto_boundary();
         // A cell whose rule panics on a thread is left as it was: an effect
         // reading it panics when it is delivered, as `flush`'s would.
-        self.flush_rounds(|cx| if catch_unwind(AssertUnwindSafe(|| cx.settle_with(pool, least, true))).is_err() { cx.reset_frames(); });
+        self.flush_rounds(|cx| if catch_unwind(AssertUnwindSafe(|| cx.settle_with(pool, least, Settle::Effects))).is_err() { cx.reset_frames(); });
     }
 
-    fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
+    fn settle_with(&mut self, pool: Option<&Pool>, least: usize, what: Settle<'_>) {
         self.unlend();
         // A parallel flush already polled before its first round. Standalone
         // settling must also install queued patches before workers start.
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
-        if !effects { self.reload_at_boundary(); }
+        if !matches!(what, Settle::Effects) { self.reload_at_boundary(); }
         #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
-        if !effects { self.auto_boundary(); }
+        if !matches!(what, Settle::Effects) { self.auto_boundary(); }
         let mut level = Vec::new();
         let mut settled = Vec::new();
         // The last settle's round, its words all back to zero: kept, so a
         // flush does not allocate and zero a word per slot again. (One a
         // panic left is dropped with it.)
         let mut round = ROUND.take().unwrap_or_else(Round::new);
+        // Tests that name a least level want the threads.
+        let mut look = least == LEAST && !ALWAYS.load(Ordering::Relaxed);
+        let mut pool = pool;
         // Each round takes every marked slot: slots run as their sources in
         // the round settle, a rule reading one not settled yet runs it there
         // (`pull`). What stops (a read of another kind of cell, a rule that
@@ -637,19 +698,20 @@ impl<B: Brand> Cx<Shared, B> {
             // a read from outside rules would.
             self.settle_whiches();
             level.clear();
-            let (n, _) = self.level(&mut level, effects);
+            let (n, _) = self.level(&mut level, what);
             if n == 0 { break; }
             if n < least {
                 // Few: reads settle them, each pulling what it needs.
-                for w in &level {
-                    let mut b = w.bits;
-                    while b != 0 {
-                        let s = w.block << 6 | b.trailing_zeros();
-                        b &= b - 1;
-                        self.settle_one(id(w.fam, s));
-                    }
-                }
+                self.settle_by_reads(&level);
                 break;
+            }
+            if look && pool.is_some() {
+                look = false;
+                match self.look(&mut level, n) {
+                    How::Threads => {}
+                    How::Blocks => pool = None,
+                    How::Reads => { self.settle_by_reads(&level); break; }
+                }
             }
             settled.clear();
             // Nothing moved (slots waiting on each other: a cycle a read
@@ -657,6 +719,71 @@ impl<B: Brand> Cx<Shared, B> {
             if !self.run_level(&level, pool, &mut settled, &mut round) { break; }
         }
         ROUND.set(Some(round));
+    }
+
+    /// Settles a level on this thread, a read at a time.
+    fn settle_by_reads(&mut self, level: &[Work]) {
+        for w in level {
+            let mut b = w.bits;
+            while b != 0 {
+                let s = w.block << 6 | b.trailing_zeros();
+                b &= b - 1;
+                self.settle_one(id(w.fam, s));
+            }
+        }
+    }
+
+    /// How a level of `n` slots is best settled. Runs a few of those ready on
+    /// this thread, on the clock (they leave the level): what is left is
+    /// worth the threads if there is enough of it, and, where slots wait on
+    /// each other, if a rule costs more than handing it over does.
+    fn look(&mut self, level: &mut [Work], n: usize) -> How {
+        let start = std::time::Instant::now();
+        let (mut ran, mut ready_now, mut looked) = (0u64, 0u64, 0u64);
+        // The clock when it was last read, and how many had run.
+        let (mut ns, mut timed) = (0u64, 1u64);
+        // Ones ready past the first few are only counted.
+        const RUN: u64 = 64;
+        const WIDE: u64 = 256;
+        'slots: for w in level.iter_mut() {
+            let mut b = w.bits;
+            while b != 0 {
+                let bit = b & b.wrapping_neg();
+                b &= b - 1;
+                let x = id(w.fam, w.block << 6 | bit.trailing_zeros());
+                looked += 1;
+                if ready(self.gr(), x) == Some(true) {
+                    if ran < RUN && ns < LITTLE_NS / 4 {
+                        self.settle_one(x);
+                        w.bits &= !bit;
+                        ran += 1;
+                        // The clock at 1, 2, 4, …: a look at it costs a cheap rule.
+                        if ran.is_power_of_two() { (ns, timed) = (start.elapsed().as_nanos() as u64, ran); }
+                    } else { ready_now += 1; }
+                }
+                if ready_now >= WIDE || looked >= 4 * (RUN + WIDE) { break 'slots; }
+            }
+        }
+        // (None ready: the threads find out why.)
+        if ran == 0 { return How::Threads; }
+        let cost = ns / timed;
+        // Whether slots wait on each other: some from all over the level (its
+        // start may be a wide first layer).
+        let (g, mut ready_there, mut seen) = (self.gr(), 0u64, 0u64);
+        for w in level.iter().step_by(level.len().div_ceil(64)) {
+            let mut b = w.bits;
+            for _ in 0..8 {
+                if b == 0 { break; }
+                seen += 1;
+                ready_there += (ready(g, id(w.fam, w.block << 6 | b.trailing_zeros())) == Some(true)) as u64;
+                b &= b - 1;
+            }
+        }
+        let waits = ready_there * 2 < seen;
+        if cost * (n as u64 - ran) < LITTLE_NS { return if waits { How::Reads } else { How::Blocks }; }
+        // Mostly ready: blocks of slots, a thread each.
+        if !waits { return How::Threads; }
+        if cost < if ready_now < 16 { CHEAP_NARROW_NS } else { CHEAP_NS } { How::Reads } else { How::Threads }
     }
 
     /// Brings slot `x` up to date on this thread; whether it is now. A rule
@@ -670,10 +797,14 @@ impl<B: Brand> Cx<Shared, B> {
     }
 
     /// Gathers every derived slot and member marked dirty or check, a word
-    /// at a time (with `effects`, only what effects wait for, and those):
+    /// at a time (or only what effects or some cells wait for, and those):
     /// how many, and how many blocks there are in all.
-    fn level(&self, level: &mut Vec<Work>, effects: bool) -> (usize, u32) {
-        if effects { return self.wanted(level); }
+    fn level(&self, level: &mut Vec<Work>, what: Settle<'_>) -> (usize, u32) {
+        match what {
+            Settle::All => {}
+            Settle::Effects => return self.wanted(level, None),
+            Settle::These(cells) => return self.wanted(level, Some(cells)),
+        }
         let (mut n, mut at) = (0, 0u32);
         let g = self.gr();
         for f in 0..g.fams.len() as u32 {
@@ -692,18 +823,24 @@ impl<B: Brand> Cx<Shared, B> {
         (n, at)
     }
 
-    /// The level of a flush: the effects marked dirty or check, and what of
-    /// their sources is, and theirs. A cell no effect reads is left for
+    /// The level of a flush: the effects marked dirty or check (or, of
+    /// `settle_for`, its `cells`), and what of their sources is, and theirs. A cell no effect reads is left for
     /// whoever reads it. (What an effect turns out to read besides is the
     /// next round's: it waits for it.)
-    fn wanted(&self, level: &mut Vec<Work>) -> (usize, u32) {
+    fn wanted(&self, level: &mut Vec<Work>, cells: Option<&[Id]>) -> (usize, u32) {
         let g = self.gr();
         let mut base = Vec::with_capacity(g.fams.len());
         let mut at = 0u32;
         for fam in g.fams.0.iter() { base.push(at); at += fam.marks.blocks.len() as u32; }
         let mut seen = alloc::vec![0u64; at as usize];
         let mut stack: Vec<Id> = Vec::new();
-        for f in 0..g.fams.len() as u32 {
+        for &x in cells.unwrap_or(&[]) {
+            let (f, w, bit) = (fam_of(x), slot_of(x) >> 6, 1u64 << (slot_of(x) & 63));
+            let b = &g.fams[f as usize].marks.blocks[w as usize];
+            let word = &mut seen[(base[f as usize] + w) as usize];
+            if (b[DIRTY] ^ b[CHECK]) & bit != 0 && *word & bit == 0 { *word |= bit; stack.push(x); }
+        }
+        for f in 0..if cells.is_some() { 0 } else { g.fams.len() as u32 } {
             let fam = &g.fams[f as usize];
             if fam.kind != Kind::Effect { continue; }
             for (w, b) in fam.marks.blocks.iter().enumerate() {

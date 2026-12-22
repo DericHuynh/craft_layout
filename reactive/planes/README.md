@@ -468,6 +468,18 @@ family member up to date in levels, each level's rules on a thread pool
   member, or whose source is a sum not fresh, runs alone after the commit.
   On the random graphs of `tests/parallel.rs`: 5.60M runs on threads,
   0.62M stopped to wait (mostly first runs), 0.13M ran alone.
+- **When threads are used.** Cells that are cheap and wait on each other
+  are slower on threads than read one by one: handing one over costs about
+  100 ns. So the first level's first ready cells (64 at most, 15 us at
+  most) run on the calling thread, timed. What is left then goes to the
+  pool if it is worth waking (60 us of work), and, where most cells wait on
+  others, if a rule takes 250 ns or more (2.5 us where fewer than 16 are
+  ready at a time, as in a chain). Otherwise this thread does it. Values are
+  the same either way. `examples/settle_shapes.rs` compares shapes:
+  before, 4 threads took 2 to 6 times as long as reads on the cheap
+  layered ones and the chain; now they take about as long.
+- **Part of the graph: `settle_for(&pool, cells)`** settles what `cells`
+  need and leaves the rest, where `settle` computes cells nobody may read.
 - **Cost on one thread.** The read paths check for a parallel run with
   the `std` feature only: about 10 instructions per write + read (+3.5%
   instructions, within noise on the clock).

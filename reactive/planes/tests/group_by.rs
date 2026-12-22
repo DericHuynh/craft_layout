@@ -188,6 +188,7 @@ fn a_scopes_groups_end_with_it() {
 #[cfg(feature = "std")]
 #[test]
 fn groups_settle_on_threads() {
+    craft_planes::__always_on_threads();
     use craft_planes::{Cx, Pool, Shared};
     use std::sync::{Arc, Mutex};
     let pool = Pool::new(3);

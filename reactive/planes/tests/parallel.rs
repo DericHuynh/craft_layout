@@ -120,6 +120,7 @@ fn settle_matches_lazy_reads_large() {
 /// block computed once, readers told.
 #[test]
 fn a_wide_level() {
+    craft_planes::__always_on_threads();
     let mut cx = Cx::<Shared>::new();
     let x = cx.input(1u64);
     let cells: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[x] * i)).collect();
@@ -136,6 +137,7 @@ fn a_wide_level() {
 /// the cells that ran are committed (a later read is right).
 #[test]
 fn a_panic_in_a_rule_reaches_the_caller() {
+    craft_planes::__always_on_threads();
     let mut cx = Cx::<Shared>::new();
     let x = cx.input(1u64);
     let cells: Vec<_> = (0..1000u64).map(|i| cx.derive(move |cx| { let v = cx[x]; assert!(!(v == 2 && i == 500), "boom"); v + i })).collect();
@@ -245,6 +247,7 @@ fn map_with_and_scope() {
 /// rounds, the same wait past it, the same panics.
 #[test]
 fn flush_in_keeps_flushs_rules() {
+    craft_planes::__always_on_threads();
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{Arc, Mutex};
     let pool = craft_planes::Pool::new(2);
@@ -286,6 +289,7 @@ fn flush_in_keeps_flushs_rules() {
 /// reads is left as it is, as `flush` leaves it.
 #[test]
 fn flush_in_computes_only_what_effects_read() {
+    craft_planes::__always_on_threads();
     use std::sync::atomic::{AtomicU32, Ordering};
     let mut cx = Cx::<Shared>::new();
     let cx = &mut cx;

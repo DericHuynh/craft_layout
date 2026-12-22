@@ -41,6 +41,7 @@ fn alone() {
 }
 
 fn beside_others() {
+    craft_planes::__always_on_threads();
     root_shared(|cx| {
         let pool = Pool::new(4);
         let n = cx.input(1u32);

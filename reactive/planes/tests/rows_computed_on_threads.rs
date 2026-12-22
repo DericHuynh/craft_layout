@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 #[test]
 fn rows_computed_on_threads() {
+    craft_planes::__always_on_threads();
     const N: u32 = 20_000;
     let pool = Pool::new(4);
     root_shared(|cx| {

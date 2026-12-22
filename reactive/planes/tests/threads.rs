@@ -164,6 +164,7 @@ fn a_panicking_edit_drops_the_rest() {
 /// from inside a rule settling on the pool.
 #[test]
 fn pool_maps_in_order() {
+    craft_planes::__always_on_threads();
     use craft_planes::Pool;
     let items: Vec<u64> = (0..10_000).collect();
     let f = |x: &u64| x.wrapping_mul(2654435761) % 1000;

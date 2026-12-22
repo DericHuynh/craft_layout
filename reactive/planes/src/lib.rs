@@ -117,7 +117,7 @@ pub use shared::{SharedCx, Writer};
 pub use par::{Pool, Part, Spawner};
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use par::__parallel_runs;
+pub use par::{__always_on_threads, __parallel_runs};
 
 #[cfg(feature = "dioxus")]
 pub mod dioxus;

@@ -33,6 +33,7 @@ fn cells_read_from_the_far_end() {
 
 #[test]
 fn a_long_chain_on_the_threads_of_settle() {
+    craft_planes::__always_on_threads();
     root_shared(|cx| {
         let sum = cx.recursive_family(move |cx, sum: Family<u32, u64, _>, &k: &u32| if k == 0 { 0 } else { cx.at(sum, &(k - 1)) + 1 });
         let ends: Vec<_> = (0..8u32).map(|i| cx.derive(move |cx| *cx.at(sum, &(30_000 + i)))).collect();
