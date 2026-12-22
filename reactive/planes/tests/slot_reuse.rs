@@ -86,6 +86,69 @@ fn under_sinks_read_once() {
     });
 }
 
+/// A projection's entries come and go while it is pulled by the sink over
+/// it: that sink's own run, under way, keeps no slot it owes nothing for.
+#[test]
+fn under_each_sink_of_a_projection() {
+    type Read = Box<dyn Fn(&Cx) -> u64>;
+    type Make = fn(&mut Cx, craft_planes::Projection<u64, u64>) -> Read;
+    let sinks: [(&str, Make); 7] = [
+        ("count", |cx, p| { let n = p.incremental().count(cx); Box::new(move |cx| cx[n] as u64) }),
+        ("sum", |cx, p| { let n = p.incremental().sum(cx); Box::new(move |cx| cx[n]) }),
+        ("max", |cx, p| { let n = p.incremental().max(cx); Box::new(move |cx| cx[n].map_or(0, |m| m.1)) }),
+        ("collect", |cx, p| { let q = p.incremental().map(|_, _, v| v + 1).collect(cx); Box::new(move |cx| cx.len(q) as u64) }),
+        ("sorted", |cx, p| { let q = p.incremental().sort_by_key(|_, _, v| *v).take(3).collect(cx); Box::new(move |cx| cx[q].len() as u64) }),
+        ("map, sum", |cx, p| { let m = cx.map(p, |_, _, v| v + 1); let n = m.incremental().sum(cx); Box::new(move |cx| cx[n]) }),
+        ("map of a map, max", |cx, p| { let m = cx.map(p, |_, _, v| v + 1); let m = cx.map(m, |_, _, v| v + 1); let n = m.incremental().max(cx); Box::new(move |cx| cx[n].map_or(0, |m| m.1)) }),
+    ];
+    let mut grown = vec![];
+    for (name, make) in sinks {
+        root(|cx| {
+            let c = cx.keyed();
+            let even = c.incremental().filter(|_, _, v| v % 2 == 0).collect(cx);
+            let read = make(cx, even);
+            let grew = growth(cx, N / 4, |cx, i| { turn(cx, c, i); read(cx); });
+            if grew >= LITTLE { grown.push((name, grew)); }
+        });
+    }
+    assert!(grown.is_empty(), "bytes for {} keys: {grown:?}", N / 4);
+}
+
+/// The slot a key leaves goes to another in the very write that empties
+/// it: a fold over the projection, pulling it, has the old one yet to take
+/// off, by its key. (One fold at a time: another keeps the slot for both.)
+#[test]
+fn a_projections_slot_changes_keys_under_a_fold() {
+    use rand::{Rng, SeedableRng, rngs::StdRng};
+    type Read = Box<dyn Fn(&Cx) -> Option<(u64, u64)>>;
+    type Make = fn(&mut Cx, craft_planes::Projection<u64, u64>) -> Read;
+    let folds: [(&str, Make); 3] = [
+        ("max", |cx, p| { let m = p.incremental().max(cx); Box::new(move |cx| cx[m]) }),
+        ("map, max", |cx, p| { let m = cx.map(p, |_, _, v| *v); let m = m.incremental().max(cx); Box::new(move |cx| cx[m]) }),
+        ("sorted", |cx, p| { let t = p.incremental().sort_by_key(|_, k, v| std::cmp::Reverse((*v, *k))).take(1).collect(cx); Box::new(move |cx| cx[t].first().copied()) }),
+    ];
+    for (name, make) in folds {
+        for seed in 0..40 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            root(|cx| {
+                let c = cx.keyed::<u64, u64>();
+                let p = c.incremental().filter(|_, _, v| v % 3 != 0).collect(cx);
+                let most = make(cx, p);
+                let mut now = BTreeMap::new();
+                for step in 0..100 {
+                    cx.transaction(|cx| for _ in 0..rng.random_range(1..5) {
+                        let k = rng.random_range(0..12u64);
+                        if rng.random() { let v = rng.random_range(0..20); now.insert(k, v); cx.insert(c, k, v); } else { now.remove(&k); cx.remove(c, &k); }
+                    });
+                    if rng.random_range(0..4) == 0 { continue; }
+                    let want = now.iter().filter(|(_, v)| *v % 3 != 0).map(|(k, v)| (*k, *v)).max_by_key(|(k, v)| (*v, *k));
+                    assert_eq!(most(cx), want, "{name}, seed {seed}, step {step}");
+                }
+            });
+        }
+    }
+}
+
 #[test]
 fn under_a_log_and_a_projection() {
     root(|cx| {

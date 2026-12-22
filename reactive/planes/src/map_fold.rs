@@ -22,6 +22,7 @@ struct MapFoldCol<K, W, A, C, O> {
     out: Chunks<MaybeUninit<O>>,
     last: UnsafeCell<Vec<Option<W>>>,
     pending: core::cell::RefCell<Pending>,
+    pulling: core::cell::Cell<bool>,
     _k: PhantomData<fn() -> K>,
 }
 
@@ -36,22 +37,27 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
     }
 
     fn owes(&self, s: u32) -> bool {
-        // SAFETY: asked only while the fold is not running.
+        // SAFETY: asked only while the fold is not running, or has only
+        // pulled what its collection is written by (`pulling`). (Only
+        // marked to be looked at, an entry adds nothing yet to take off.)
         unsafe { &*self.last.get() }.get(s as usize).is_some_and(|v| v.is_some())
-            || self.pending.borrow().marked.get((s >> 6) as usize).is_some_and(|w| w >> (s & 63) & 1 != 0)
     }
+
+    fn pulling(&self) -> bool { self.pulling.get() }
 
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         let (m, src) = (self.map, self.src);
         let again = full || !had;
         // Membership wakes us on insert/remove and pulls the producer
         // for projected collections. Ordinary edits only mark members.
+        self.pulling.set(true);
         if again {
             cx.read_members(src);
         } else {
             let g = cx.gr();
             cx.refresh(id(g.whole, g.fams[src as usize].members));
         }
+        self.pulling.set(false);
         // SAFETY: one graph thread runs a fold at a time. A notification
         // during refresh touches only pending, never acc or last.
         let (acc, last) = unsafe { (&mut *self.acc.get(), &mut *self.last.get()) };
@@ -159,7 +165,7 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
         let acc = UnsafeCell::new(agg.fresh());
         let col = Box::new(MapFoldCol::<Mp::K, Mp::W, A, A::Acc, A::Out> {
             map: m, src, agg, acc, out: Chunks::new(),
-            last: UnsafeCell::new(Vec::new()), pending: Default::default(), _k: PhantomData,
+            last: UnsafeCell::new(Vec::new()), pending: Default::default(), pulling: Default::default(), _k: PhantomData,
         });
         // SAFETY: the column's out is its first value chunk (`vals`).
         let f = cx.new_fam(Kind::MapFold, col);

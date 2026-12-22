@@ -139,7 +139,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
 /// cell that changed; all of them when such a cell is read by many).
 /// `slots`: each source slot's output slot, as last found (checked by
 /// key before use): a full run writes its entries without a lookup each.
-struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, reads: UnsafeCell<Reads>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
+struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, reads: UnsafeCell<Reads>, pulling: core::cell::Cell<bool>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
 
 /// Which entries' stages read which cells: `by_cell` (cell, source slot)
 /// pairs, `by_slot` each slot's cells (to drop its pairs when it runs
@@ -164,7 +164,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         if self.dead { return false; }
         // Over a projection: its producer first (its writes are noted here).
-        if self.from != NONE { cx.fetch(self.from); }
+        if self.from != NONE { self.pulling.set(true); cx.fetch(self.from); self.pulling.set(false); }
         let col = cx.keyed_col::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
@@ -224,6 +224,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         unsafe { (*self.deltas.get()).push(s) };
     }
     fn owes(&self, s: u32) -> bool { unsafe { &*self.noted.get() }.contains(s) }
+    fn pulling(&self) -> bool { self.pulling.get() }
     fn cell_changed(&self, x: Id) -> bool {
         if self.dead { return false; }
         let reads = unsafe { &*self.reads.get() };
@@ -357,7 +358,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
         // A sink of its source: noted on its writes; a sum for the marks
         // (a cell its stages read folds everything again).
         let p = cx.new_projection::<K, S::Out, CollectCol<K, V, S>>(Sorted::new(), Kind::Sum, |out| {
-            let col = CollectCol { src, from: self.from, out, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), dead: false, unit: Chunks::new(), _kv: PhantomData };
+            let col = CollectCol { src, from: self.from, out, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), pulling: Default::default(), dead: false, unit: Chunks::new(), _kv: PhantomData };
             col.unit.push(MaybeUninit::uninit());
             col
         });

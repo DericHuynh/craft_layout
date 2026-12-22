@@ -691,6 +691,10 @@ trait Ops<M: Mode, B: Brand> {
     /// entry `slot` of its source (gone since), which it needs the entry's
     /// key for.
     fn owes(&self, _slot: u32) -> bool { false }
+    /// Whether the slot's run under way has only pulled what its collection
+    /// is written by so far, its own fold as it was: `owes` tells then what
+    /// a run at some entry cannot.
+    fn pulling(&self) -> bool { false }
     /// A sink: entry `slot` of its source is gone, and another key takes
     /// the slot. `col`: the source's `KeyedData`, the old key still there.
     fn leaves(&self, _slot: u32, _col: *const ()) {}
@@ -4540,10 +4544,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.gr();
         let folded = |x: Id| {
             let (fam, sink) = (&g.fams[fam_of(x) as usize], slot_of(x));
-            // Running: it may be at this entry. Never run, or to fold
-            // everything again: it takes nothing off.
             // SAFETY: the family owns its live column.
-            fam.marks.get(COMPUTING, sink) || (fam.marks.get(PRESENT, sink) && !fam.marks.get(GENERAL, sink) && unsafe { (*fam.ops).owes(s) })
+            let ops = unsafe { &*fam.ops };
+            // Running: it may be at this entry (its marks are the run's).
+            if fam.marks.get(COMPUTING, sink) { return !ops.pulling() || ops.owes(s); }
+            // Never run, or to fold everything again: it takes nothing off.
+            fam.marks.get(PRESENT, sink) && !fam.marks.get(GENERAL, sink) && ops.owes(s)
         };
         let over = &g.fams[f as usize].notify;
         over.iter().any(|&x| {

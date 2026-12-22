@@ -388,14 +388,14 @@ impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K
 /// A sink's column: the chain's source and stages, its fold, the value it
 /// shows, and the entries changed since it ran (each once, with its value
 /// before; `noted` marks them).
-struct FoldCol<K, V, S, A, C, O, const FROM: bool> { src: u32, from: Id, stage: S, agg: A, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, _k: PhantomData<fn() -> K> }
+struct FoldCol<K, V, S, A, C, O, const FROM: bool> { src: u32, from: Id, stage: S, agg: A, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, pulling: core::cell::Cell<bool>, _k: PhantomData<fn() -> K> }
 
 impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>, const FROM: bool> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out, FROM> {
     fn vals(&self) -> *const () { &self.out as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         // Over a projection: its producer first (its writes are noted here).
         // (A constant: a plain collection's sinks have no test.)
-        if FROM { produce(cx, self.from) }
+        if FROM { self.pulling.set(true); produce(cx, self.from); self.pulling.set(false); }
         let col = cx.keyed_col::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
@@ -461,6 +461,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         self.agg.reset(self.acc.get_mut());
     }
     fn owes(&self, s: u32) -> bool { unsafe { &*self.noted.get() }.contains(s) }
+    fn pulling(&self) -> bool { self.pulling.get() }
     fn note(&self, s: u32, old: Option<*const ()>) {
         // Record each slot once. Difference-based aggregates and stage
         // callbacks need its first value, a plain tree overwrite does not.
@@ -514,7 +515,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     }
 
     fn fold_col<'a, A: Agg<M, B, K, S::Out> + 'a, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> Box<dyn Ops<M, B> + 'a> where S: 'a, K: 'a, V: 'a, A::Acc: 'a, A::Out: 'a {
-        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
+        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), pulling: Default::default(), _k: PhantomData });
         col.out.push(MaybeUninit::uninit());
         col
     }
