@@ -44,7 +44,9 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 - **`cells_of` a key without an entry** gives cells that are refused once
   another key takes the place, unless something reads them.
 - **Handles are equal when they name the same cell**, not when they had the
-  same place.
+  same place. So are scopes and handlers: those of two contexts are never equal.
+- **`cx.call` checks the event's type**: a handler called by another context's
+  id, with an event that is not its own, does not run and answers `false`.
 - **A disposed scope drops its inputs' values at once**, not when their
   places are used again.
 - **`cx.this()` takes `&mut cx` in a fresh context**, which a rule has not: one

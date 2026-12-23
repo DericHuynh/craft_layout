@@ -197,7 +197,7 @@ pub struct Scope<B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::St
 
 impl<B: Brand> Clone for Scope<B> { fn clone(&self) -> Self { *self } }
 impl<B: Brand> Copy for Scope<B> {}
-impl<B: Brand> PartialEq for Scope<B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) } }
+impl<B: Brand> PartialEq for Scope<B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) && self.stamp == other.stamp } }
 impl<B: Brand> Eq for Scope<B> {}
 impl<B: Brand> Scope<B> {
     /// Its place among its context's scopes, another's once it has ended.
@@ -365,7 +365,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 /// A handler's id ([`Cx::handler`]): `Copy`, stale once its scope ends.
 pub struct Handler<E, B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp, _e: PhantomData<fn(&E)> }
-impl<E, B: Brand> PartialEq for Handler<E, B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) } }
+impl<E, B: Brand> PartialEq for Handler<E, B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) && self.stamp == other.stamp } }
 impl<E, B: Brand> Eq for Handler<E, B> {}
 impl<'r, 's, 'p, E, A: crate::Around> Handler<E, Fresh<'r, 's, 'p, A>> {
     /// This handler's id in a scope within its own (as [`Input::within`]).
