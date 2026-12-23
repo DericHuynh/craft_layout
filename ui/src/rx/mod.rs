@@ -267,7 +267,10 @@ impl<'b> Ui<'b> {
 
 /// The brand of scope `'b`'s handles: they work in `'b` and the scopes
 /// inside it, and cannot outlive it (a compile error, not a stale read).
-pub type Brand<'b> = Fresh<'static, 'b, 'b>;
+pub type Brand<'b> = SubBrand<'b, 'b>;
+/// The same under a parent of lifetime `'p`. Its closures run within what
+/// was provided where they were made (`Made`).
+pub(crate) type SubBrand<'b, 'p> = Fresh<'static, 'b, 'p, Made>;
 /// The context of scope `'b`: what its rules read through, and its
 /// handlers and effects write through.
 pub type Ctx<'b> = Cx<Local, Brand<'b>>;
@@ -349,13 +352,14 @@ pub struct Ui<'b>(Ctx<'b>);
 /// A child scope's context while it builds, under a parent of lifetime
 /// `'p`; it is a [`Ui`] for the components it calls.
 #[repr(transparent)]
-pub struct Sub<'b, 'p>(Cx<Local, Fresh<'static, 'b, 'p>>);
+pub struct Sub<'b, 'p>(Cx<Local, SubBrand<'b, 'p>>);
 
 /// A component's context is its scope's: its creators (`input`, `derive`,
 /// `keyed`, `family`, the collection chains' consumers, ...), reads,
-/// writes and operations (`insert`, `reload`); `Ui`'s own methods are
-/// those that also carry the view's context (its strings, theme and id
-/// scope) into what they run later.
+/// writes and operations (`insert`, `reload`). What any of them keeps to
+/// run later (a rule, a handler, a task, a cleanup) runs with the values
+/// provided where it was made ([`env`](crate::env)); `Ui`'s own methods
+/// give theirs a `Ui`.
 impl<'b> core::ops::Deref for Ui<'b> {
     type Target = Ctx<'b>;
     fn deref(&self) -> &Ctx<'b> { &self.0 }
@@ -419,7 +423,7 @@ pub fn callback<'o, F: for<'x> Fn(&mut Sub<'x, 'o>)>(f: F) -> F { f }
 pub fn callback_with<'o, A, F: for<'x> Fn(&mut Sub<'x, 'o>, A)>(f: F) -> F { f }
 
 /// A child scope's build (`Cx::scope`, `scope_in`) as its `Ui`.
-fn sub<'a, 'c>(cx: &'a mut Cx<Local, Fresh<'static, 'c, '_>>) -> &'a mut Ui<'c> { ui(cx.flat()) }
+fn sub<'a, 'c>(cx: &'a mut Cx<Local, SubBrand<'c, '_>>) -> &'a mut Ui<'c> { ui(cx.flat()) }
 
 impl<'b> Ui<'b> {
     /// `f` as a read of this scope's: gives a closure that reads cells
@@ -434,57 +438,51 @@ impl<'b> Ui<'b> {
     /// as during construction. Use `latest` for an explicit first read.
     #[track_caller]
     pub fn derive<Mk, R: craft_planes::Value<Mk> + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> R + 'b) -> R::Cell<Brand<'b>>
-    where R::Out: 'b { self.0.derive(rule(f)) }
+    where R::Out: 'b { self.0.derive(f) }
     /// This component's place, for [`enter`]: to make things in it again
     /// from a handler or an effect.
     pub fn this(&self) -> Owner<'b> { Owner(self.0.this()) }
-    /// [`Ctx::derive_in_place`], for a rule that follows what is provided
-    /// where it was made (its theme, strings and [`env`](crate::env)), as
-    /// the rule of every cell a component makes does.
+    /// A derived cell whose rule edits its value in place
+    /// ([`Ctx::derive_in_place`]).
     #[track_caller]
     pub fn derive_in_place<T: Clone + 'b>(&mut self, init: T, f: impl Fn(&Ctx<'b>, &mut T) -> bool + 'b) -> Derived<'b, T> {
-        let made = Made::here();
-        self.0.derive_in_place(init, move |cx, out: &mut T| made.run(cx, || f(cx, out)))
+        self.0.derive_in_place(init, f)
     }
     /// A derived cell that can also be written: the write stands until what
     /// `f` read changes ([`Ctx::writable`]).
     #[track_caller]
-    pub fn writable<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Writable<'b, T> { self.0.writable(rule(f)) }
+    pub fn writable<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Writable<'b, T> { self.0.writable(f) }
     /// A derived cell per key, made when it is first read
     /// ([`Ctx::family`]).
     #[track_caller]
     pub fn family<K: Ord + Clone + 'b, V: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>, &K) -> V + 'b) -> Family<'b, K, V> {
-        let made = Made::here();
-        self.0.family(move |cx, k: &K| made.run(cx, || f(cx, k)))
+        self.0.family(f)
     }
     /// A family whose rule reads its other keys
     /// ([`Ctx::recursive_family`]).
     #[track_caller]
     pub fn recursive_family<K: Ord + Clone + 'b, V: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>, Family<'b, K, V>, &K) -> V + 'b) -> Family<'b, K, V> {
-        let made = Made::here();
-        self.0.recursive_family(move |cx, family, k: &K| made.run(cx, || f(cx, family, k)))
+        self.0.recursive_family(f)
     }
     /// A keyed collection a rule writes, each key read by itself
     /// ([`Ctx::project`]).
     #[track_caller]
     pub fn project<K: Ord + Clone + 'b, V: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>, &mut craft_planes::Draft<'_, K, V, Local, Brand<'b>>) + 'b) -> Projection<'b, K, V> {
-        let made = Made::here();
-        self.0.project(move |cx, out| made.run(cx, || f(cx, out)))
+        self.0.project(f)
     }
     /// Runs `f` after `cell` changed, in this scope ([`Ctx::on_change`]).
     #[track_caller]
     pub fn on_change<H: craft_planes::Handle<Brand<'b>>>(&mut self, cell: H, mut f: impl FnMut(&mut Ui<'b>) + 'b) -> craft_planes::Effect<Brand<'b>> {
-        let contexts = captured();
-        self.0.on_change(cell, move |cx| with_contexts(contexts.clone(), || f(ui(cx))))
+        self.0.on_change(cell, move |cx| f(ui(cx)))
     }
     /// The key `source` chooses, read per key (Solid's `createSelector`):
     /// each row asks `selected.is(cx, &id)`, and a new choice runs the old
     /// and the new row's rules, not every row's.
-    pub fn which<K: Ord + Clone + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> K + 'b) -> Which<'b, K> { self.0.which(rule(source)) }
+    pub fn which<K: Ord + Clone + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> K + 'b) -> Which<'b, K> { self.0.which(source) }
     /// The set `source` chooses, read per key ([`which`](Self::which) for
     /// a set: a selection): each row asks `selected.is(cx, &id)`, and a new
     /// set runs the rules of the rows whose answer changed, not every row's.
-    pub fn members<K: Ord + Clone + 'static, S: craft_planes::MemberSet<K> + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> S + 'b) -> craft_planes::Members<K, S, Brand<'b>> { self.0.members(rule(source)) }
+    pub fn members<K: Ord + Clone + 'static, S: craft_planes::MemberSet<K> + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> S + 'b) -> craft_planes::Members<K, S, Brand<'b>> { self.0.members(source) }
     /// Runs `apply` with each new value `compute` gives.
     /// `apply` runs in this scope: it may start tasks and make cells here.
     #[cfg_attr(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")), track_caller)]
@@ -496,17 +494,13 @@ impl<'b> Ui<'b> {
     // Such bindings skip synchronization before reaching this method.
     #[cfg_attr(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")), track_caller)]
     fn effect_value<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
-        let this = self.0.this();
-        let contexts = captured();
-        self.0.effect(rule(compute), move |cx, value| { with_contexts(contexts.clone(), || { enter(cx, Owner(this), |cx| apply(cx, value)); }); });
+        self.0.effect(compute, move |cx, value| apply(ui(cx), value));
     }
     /// An effect of the view layer's own (an element's text, style or
-    /// state): its compute runs, and its apply sends, under the context it
-    /// was built in.
-    fn rule_effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, mut apply: impl FnMut(&mut Ctx<'b>, T) + 'b) {
+    /// state).
+    fn rule_effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, apply: impl FnMut(&mut Ctx<'b>, T) + 'b) {
         const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };
-        let contexts = captured();
-        self.0.effect(rule(compute), move |cx, value| with_contexts(contexts.clone(), || apply(cx, value)));
+        self.0.effect(compute, apply);
     }
     /// Sends app event `event` from the element whose handler is running
     /// to the nearest element listening for it (`.on(listen::<E>(), ..)`),
@@ -531,9 +525,8 @@ impl<'b> Ui<'b> {
     }
     /// A handler this component owns, called by its id with an event; the
     /// id does nothing once the component has gone.
-    pub fn handler<'t, 'q, E: 'static>(&mut self, f: impl Fn(&mut Ui<'b>, &E) + 'b) -> craft_planes::Handler<E, Fresh<'static, 't, 'q>> {
-        let contexts = captured();
-        self.0.handler(move |cx, e| with_contexts(contexts.clone(), || f(ui(cx), e))).unscoped()
+    pub fn handler<'t, 'q, E: 'static>(&mut self, f: impl Fn(&mut Ui<'b>, &E) + 'b) -> craft_planes::Handler<E, SubBrand<'t, 'q>> {
+        self.0.handler(move |cx, e| f(ui(cx), e)).unscoped()
     }
     /// Server state that follows `key`: `fetch(key)` runs whenever the key
     /// changes (or on [`Resource::reload`]), each fetch a task in its own
@@ -556,7 +549,7 @@ impl<'b> Ui<'b> {
     /// action runs (Solid 2.0's `createOptimistic`): a list showing an item
     /// the user just added before the server has it. Write it with
     /// [`set_optimistic`](Ctx::set_optimistic) inside [`action`](Self::action).
-    pub fn optimistic<T: PartialEq + Clone + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> T + 'b) -> Optimistic<'b, T> { self.0.optimistic(rule(source)) }
+    pub fn optimistic<T: PartialEq + Clone + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> T + 'b) -> Optimistic<'b, T> { self.0.optimistic(source) }
     /// A mutation (Solid 2.0's `action`): `start` runs now and returns the
     /// future that does the work; `done` runs with its output. Optimistic
     /// writes made in either show until the action ends: its future has
@@ -580,12 +573,12 @@ impl<'b> Ui<'b> {
     /// A loading boundary over a value (Solid 2.0's `Loading`): `fallback`
     /// while something `content` reads has no first answer yet, then
     /// `content`, kept (pending) through later reloads.
-    pub fn loading<T: PartialEq + 'b>(&mut self, content: impl Fn(&Ctx<'b>) -> T + 'b, fallback: impl Fn(&Ctx<'b>) -> T + 'b) -> Derived<'b, T> { self.0.loading(rule(content), rule(fallback)) }
+    pub fn loading<T: PartialEq + 'b>(&mut self, content: impl Fn(&Ctx<'b>) -> T + 'b, fallback: impl Fn(&Ctx<'b>) -> T + 'b) -> Derived<'b, T> { self.0.loading(content, fallback) }
     /// An error boundary over a value (Solid's `Errored`, with errors as
     /// values): `content`'s value, or `fallback`'s for its error. Rules pass
     /// an error up with `?`. For views, [`show`] over a `Result`.
     pub fn catch<T: PartialEq + 'b, E: 'b>(&mut self, content: impl Fn(&Ctx<'b>) -> Result<T, E> + 'b, fallback: impl Fn(&Ctx<'b>, &E) -> T + 'b) -> Derived<'b, T> {
-        self.0.catch(rule(content), move |cx, e| fallback(cx, e))
+        self.0.catch(content, fallback)
     }
     /// A future owned by this component. Its first poll runs inline.
     /// Use [`Self::spawn_task`] to also keep a cancellation handle.
@@ -702,13 +695,13 @@ pub fn enter<'b, 'c, R>(cx: &mut Ctx<'c>, owner: Owner<'b>, f: impl FnOnce(&mut 
         // The root's: what `f` makes lives as long as the window.
         // SAFETY: an owner with no scope comes only from a component at the
         // root (`Ui::this`), so `'b` is the root's own.
-        None => Some(cx.at_root(|root| f(ui(unsafe { &mut *(root as *mut Cx<Local, Fresh<'static, 'static, 'static>> as *mut Ctx<'b>) })))),
+        None => Some(cx.at_root(|root| f(ui(unsafe { &mut *(root as *mut Ctx<'static> as *mut Ctx<'b>) })))),
     }
 }
 
 /// A child scope under `parent`, its build given
 /// the engine's context (`Sub`'s).
-fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Owner<'b>, build: impl for<'c> FnOnce(&mut Cx<Local, Fresh<'static, 'c, 'b>>) -> R) -> (Child<'b>, R) {
+fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Owner<'b>, build: impl for<'c> FnOnce(&mut Cx<Local, SubBrand<'c, 'b>>) -> R) -> (Child<'b>, R) {
     match parent.0 {
         Some(p) => cx.scope_in(p, build),
         None => cx.scope(build),

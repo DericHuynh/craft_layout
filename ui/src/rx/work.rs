@@ -62,7 +62,7 @@ impl<'b> Latest<'b> {
     fn replace(
         &self,
         cx: &mut Ui<'b>,
-        run: impl for<'c> FnOnce(&mut Cx<Local, Fresh<'static, 'c, 'b>>, CancelGuard),
+        run: impl for<'c> FnOnce(&mut Cx<Local, SubBrand<'c, 'b>>, CancelGuard),
     ) {
         if let Some(old) = self.child.take() {
             cx.dispose(old);
@@ -136,7 +136,7 @@ impl<'b> Ui<'b> {
         content: impl Fn(&Ctx<'b>) -> Option<T> + 'b,
         fallback: impl Fn(&Ctx<'b>) -> T + 'b,
     ) -> Derived<'b, T> {
-        self.0.when_ready(rule(content), rule(fallback))
+        self.0.when_ready(content, fallback)
     }
 
     /// Every item is delivered in order, including buffered items. The
@@ -147,21 +147,10 @@ impl<'b> Ui<'b> {
         mut item: impl FnMut(&mut Self, S::Item) + 'b,
         closed: impl FnOnce(&mut Self) + 'b,
     ) -> TaskHandle<'b> {
-        let scope = self.this();
-        let contexts = captured();
-        let end = contexts.clone();
         self.0.subscribe(
             source,
-            move |cx, v| {
-                with_contexts(contexts.clone(), || {
-                    enter(cx, scope, |cx| item(cx, v));
-                })
-            },
-            move |cx| {
-                with_contexts(end, || {
-                    enter(cx, scope, closed);
-                })
-            },
+            move |cx, v| item(ui(cx), v),
+            move |cx| closed(ui(cx)),
         )
     }
 
@@ -315,16 +304,7 @@ impl<'b> Ui<'b> {
         future: impl Future<Output = T> + 'b,
         done: impl FnOnce(&mut Ui<'b>, T) + 'b,
     ) -> TaskHandle<'b> {
-        let this = self.this();
-        let contexts = captured();
-        let task = self.0.task(future, move |cx, v| {
-            with_contexts(contexts, || {
-                enter(cx, this, |cx| done(cx, v));
-            })
-        });
-        if this.0.is_some() {
-            self.0.on_cleanup(move |cx| cx.cancel(task));
-        }
+        let task = self.0.task(future, move |cx, v| done(ui(cx), v));
         DUE.with(|due| due.set(true));
         task
     }
@@ -335,16 +315,9 @@ impl<'b> Ui<'b> {
         start: impl FnOnce(&mut Ui<'b>) -> F,
         done: impl FnOnce(&mut Ui<'b>, T) + 'b,
     ) -> ActionHandle<'b> {
-        let this = self.this();
-        let contexts = captured();
-        let handle = self.0.action(
-            move |cx| start(ui(cx)),
-            move |cx, v| {
-                with_contexts(contexts, || {
-                    enter(cx, this, |cx| done(cx, v));
-                })
-            },
-        );
+        let handle = self
+            .0
+            .action(move |cx| start(ui(cx)), move |cx, v| done(ui(cx), v));
         DUE.with(|due| due.set(true));
         handle
     }
@@ -364,16 +337,9 @@ impl<'b> Ui<'b> {
         start: impl FnOnce(&mut Self, Mutation<'b>) -> F,
         done: impl FnOnce(&mut Self, Result<T, E>) + 'b,
     ) -> ActionHandle<'b> {
-        let this = self.this();
-        let contexts = captured();
-        let handle = self.0.atomic_with(
-            move |cx, tx| start(ui(cx), tx),
-            move |cx, v| {
-                with_contexts(contexts, || {
-                    enter(cx, this, |cx| done(cx, v));
-                })
-            },
-        );
+        let handle = self
+            .0
+            .atomic_with(move |cx, tx| start(ui(cx), tx), move |cx, v| done(ui(cx), v));
         DUE.with(|due| due.set(true));
         handle
     }

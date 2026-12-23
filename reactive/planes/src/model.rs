@@ -67,9 +67,9 @@ pub struct Field<R, F, B: Brand = Dynamic> {
     _t: PhantomData<fn((R, F)) -> (R, F)>,
 }
 
-impl<'r, 's, 'p, R, F> Field<R, F, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, R, F, A: crate::Around> Field<R, F, Fresh<'r, 's, 'p, A>> {
     /// This handle in a scope within its own (as [`Input::within`]).
-    pub fn within<'t, 'q>(self) -> Field<R, F, Fresh<'r, 't, 'q>> where 's: 't { Field { value: self.value, af: self.af, node: self.node, first: self.first, end: self.end, offset: self.offset, stamp: (), _t: PhantomData } }
+    pub fn within<'t, 'q>(self) -> Field<R, F, Fresh<'r, 't, 'q, A>> where 's: 't { Field { value: self.value, af: self.af, node: self.node, first: self.first, end: self.end, offset: self.offset, stamp: (), _t: PhantomData } }
 }
 impl<R, F, B: Brand> Clone for Field<R, F, B> { fn clone(&self) -> Self { *self } }
 impl<R, F, B: Brand> Copy for Field<R, F, B> {}
@@ -586,10 +586,10 @@ macro_rules! __model_impl {
         impl<R: 'static, B: $crate::Brand> ::core::clone::Clone for $cells<R, B> { fn clone(&self) -> Self { *self } }
         impl<R: 'static, B: $crate::Brand> ::core::marker::Copy for $cells<R, B> {}
 
-        impl<'r, 's, 'p, R: 'static> $cells<R, $crate::Fresh<'r, 's, 'p>> {
+        impl<'r, 's, 'p, R: 'static, A: $crate::Around> $cells<R, $crate::Fresh<'r, 's, 'p, A>> {
             /// The same model's handles narrowed into a shorter scope.
             /// This rebuilds the field handles, not the model or its cells.
-            pub fn within<'t, 'q>(self) -> $cells<R, $crate::Fresh<'r, 't, 'q>> where 's: 't {
+            pub fn within<'t, 'q>(self) -> $cells<R, $crate::Fresh<'r, 't, 'q, A>> where 's: 't {
                 <$name as $crate::Model>::__cells(self.__whole.within())
             }
         }

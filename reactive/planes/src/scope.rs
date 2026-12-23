@@ -270,7 +270,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// and a transaction, each time the host calls the returned id
     /// ([`Cx::call`]) with an event. The id goes stale when the scope ends.
     pub fn handler<E: 'static>(&mut self, f: impl Fn(&mut Self, &E) + Holds<M> + Outlives<B>) -> Handler<E, B> {
-        let f: Box<dyn Fn(&mut Self, *const ()) + '_> = Box::new(move |cx, e| hot::call(|| f(cx, unsafe { &*(e as *const E) })));
+        let around = B::Around::here();
+        let f: Box<dyn Fn(&mut Self, *const ()) + '_> = Box::new(move |cx, e| around.run(|| hot::call(|| f(cx, unsafe { &*(e as *const E) }))));
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let f: HandlerFn<M, B> = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Self, *const ()) + '_>, HandlerFn<M, B>>(f) };
@@ -350,26 +351,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 pub struct Handler<E, B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp, _e: PhantomData<fn(&E)> }
 impl<E, B: Brand> PartialEq for Handler<E, B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) } }
 impl<E, B: Brand> Eq for Handler<E, B> {}
-impl<'r, 's, 'p, E> Handler<E, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, E, A: crate::Around> Handler<E, Fresh<'r, 's, 'p, A>> {
     /// This handler's id in a scope within its own (as [`Input::within`]).
-    pub fn within<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> where 's: 't { self.unscoped() }
+    pub fn within<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q, A>> where 's: 't { self.unscoped() }
     /// This handler's id, typed for any scope of the same context: an id
     /// is checked when called (a stale one does nothing, its closure gone
     /// with its scope), so it may be kept beyond its scope's lifetime (a
     /// UI's element graph keeps every element's, called from the root).
     #[inline(always)]
-    pub fn unscoped<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> { Handler { index: self.index, generation: self.generation, stamp: (), _e: PhantomData } }
+    pub fn unscoped<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q, A>> { Handler { index: self.index, generation: self.generation, stamp: (), _e: PhantomData } }
 }
 impl<E, B: Brand> Clone for Handler<E, B> { fn clone(&self) -> Self { *self } }
 impl<E, B: Brand> Copy for Handler<E, B> {}
 
-impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
     /// Runs `build` in a new scope (under the scope being built, if any),
     /// which lives until [`dispose`](Cx::dispose). `build` sees the scope's
     /// own brand, `Fresh<'r, 'c, 's>`: its handles cannot leave it (nor be
     /// kept by its parent's cells), so none is used after the scope ends;
     /// its parents' handles work in it ([`Under`]).
-    pub fn scope<R>(&mut self, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Child<Fresh<'r, 's, 'p>>, R) {
+    pub fn scope<R>(&mut self, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's, A>>) -> R) -> (Child<Fresh<'r, 's, 'p, A>>, R) {
         let parent = self.g.get_mut().sc.building;
         let (child, out) = self.open(parent, |cx| build(cx.child()));
         (Child(child), out)
@@ -378,7 +379,7 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// [`scope`](Self::scope) under `parent`, ending with it (from an
     /// effect: a branch shown, a row added). Under a parent that has ended,
     /// the new scope is ended at once.
-    pub fn scope_in<R>(&mut self, parent: impl Parent<Fresh<'r, 's, 'p>>, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Child<Fresh<'r, 's, 'p>>, R) {
+    pub fn scope_in<R>(&mut self, parent: impl Parent<Fresh<'r, 's, 'p, A>>, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's, A>>) -> R) -> (Child<Fresh<'r, 's, 'p, A>>, R) {
         let (live, p) = self.parent_of(parent.parent_id().0);
         let (child, out) = self.open(p, |cx| build(cx.child()));
         if !live { self.dispose(child); }
@@ -412,14 +413,14 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// names it.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn flat(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's>> { self.child() }
+    pub fn flat(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's, A>> { self.child() }
 
     /// [`flat`](Self::flat), shared.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn flat_ref(&self) -> &Cx<M, Fresh<'r, 's, 's>> {
+    pub fn flat_ref(&self) -> &Cx<M, Fresh<'r, 's, 's, A>> {
         // SAFETY: as `child`: the same type up to lifetimes.
-        unsafe { &*(self as *const Self as *const Cx<M, Fresh<'r, 's, 's>>) }
+        unsafe { &*(self as *const Self as *const Cx<M, Fresh<'r, 's, 's, A>>) }
     }
 
     /// Runs `f` inside `scope`, one of the scopes this context's scope is
@@ -427,10 +428,10 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// a handler of an inner scope): what `f` makes is that scope's and
     /// holds only what outlives it. `None` if the scope has ended.
     #[doc(hidden)]
-    pub fn enter_outer<'t, 'q, R>(&mut self, scope: Scope<Fresh<'r, 't, 'q>>, f: impl FnOnce(&mut Cx<M, Fresh<'r, 't, 'q>>) -> R) -> Option<R> where 't: 's {
+    pub fn enter_outer<'t, 'q, R>(&mut self, scope: Scope<Fresh<'r, 't, 'q, A>>, f: impl FnOnce(&mut Cx<M, Fresh<'r, 't, 'q, A>>) -> R) -> Option<R> where 't: 's {
         // SAFETY: the same type up to lifetimes; the outer brand only lets
         // `f` keep what outlives the outer scope, whose handles hold here.
-        let outer = unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 't, 'q>>) };
+        let outer = unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 't, 'q, A>>) };
         outer.enter(scope, f)
     }
 
@@ -438,21 +439,21 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// it makes lives as long as the context (a window's view of a store
     /// shared across windows), typed by the root's brand, so it may be kept
     /// anywhere in the context and holds only what outlives it (`'r`).
-    pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r>>) -> R) -> R {
+    pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r, A>>) -> R) -> R {
         self.in_owner(ROOT, |cx| {
             // SAFETY: the same layout, with the context's own lifetime.
-            f(unsafe { &mut *(cx as *mut Self as *mut Cx<M, Fresh<'r, 'r, 'r>>) })
+            f(unsafe { &mut *(cx as *mut Self as *mut Cx<M, Fresh<'r, 'r, 'r, A>>) })
         })
     }
 
     /// This context seen by a child scope's build.
-    fn child(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's>> {
+    fn child(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's, A>> {
         // SAFETY: the same type up to lifetimes (the child's scope lifetime
         // taken as this one's): the same layout. What the build makes is
         // the graph's, its lifetimes erased as any column's: the scope's
         // cells are its own, freed when it ends, and no handle outside the
         // scope names them (its brand).
-        unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 's, 's>>) }
+        unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 's, 's, A>>) }
     }
 }
 
@@ -539,7 +540,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn on_cleanup<'a>(&mut self, cleanup: impl FnOnce(&mut Self) + Holds<M> + Outlives<B> + 'a) {
         self.assert_building_live();
         let sc = &mut self.g.get_mut().sc;
-        let cleanup: Box<dyn FnOnce(&mut Self) + 'a> = Box::new(cleanup);
+        let around = B::Around::here();
+        let cleanup: Box<dyn FnOnce(&mut Self) + 'a> = Box::new(move |cx| around.run(|| cleanup(cx)));
         // SAFETY: it outlives the brand (`Outlives<B>`), so the graph that
         // keeps it; only the bound changes.
         let cleanup: Cleanup<M, B> = unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + 'a>, Cleanup<M, B>>(cleanup) };
@@ -1227,10 +1229,10 @@ impl<B: Persistent> Cx<Local, B> {
     }
 }
 
-impl<'r, 's, 'p> Cx<Local, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, A: crate::Around> Cx<Local, Fresh<'r, 's, 'p, A>> {
     /// A replayable child, with a new borrow lifetime on each build. A
     /// borrowed child handle cannot escape its particular generation.
-    pub fn live_scope(&mut self, build: impl for<'c> Fn(&mut Cx<Local, Fresh<'r, 'c, 's>>) + 's) -> Child<Fresh<'r, 's, 'p>> {
+    pub fn live_scope(&mut self, build: impl for<'c> Fn(&mut Cx<Local, Fresh<'r, 'c, 's, A>>) + 's) -> Child<Fresh<'r, 's, 'p, A>> {
         Child(self.replayable(move |cx| build(cx.child())))
     }
 }

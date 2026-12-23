@@ -128,15 +128,15 @@ impl<T, D, B: Brand> Clone for Site<T, D, B> { fn clone(&self) -> Self { *self }
 impl<T, D, B: Brand> Copy for Site<T, D, B> {}
 impl<T, D, B: Brand> crate::bindings::Fenced<B> for Site<T, D, B> { fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32 { cx.check_at(self.stamp, id(self.fam, WHOLE)); self.fam } }
 
-impl<'r, 's, 'p> RowTable<Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, A: crate::Around> RowTable<Fresh<'r, 's, 'p, A>> {
     /// This table as one of a scope within its own.
     #[inline(always)]
-    pub fn within<'t, 'q>(self) -> RowTable<Fresh<'r, 't, 'q>> where 's: 't { RowTable { fam: self.fam, stamp: () } }
+    pub fn within<'t, 'q>(self) -> RowTable<Fresh<'r, 't, 'q, A>> where 's: 't { RowTable { fam: self.fam, stamp: () } }
 }
-impl<'r, 's, 'p, T, D> Site<T, D, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, T, D, A: crate::Around> Site<T, D, Fresh<'r, 's, 'p, A>> {
     /// This site as one of a scope within its own.
     #[inline(always)]
-    pub fn within<'t, 'q>(self) -> Site<T, D, Fresh<'r, 't, 'q>> where 's: 't { Site { fam: self.fam, stamp: (), _t: PhantomData } }
+    pub fn within<'t, 'q>(self) -> Site<T, D, Fresh<'r, 't, 'q, A>> where 's: 't { Site { fam: self.fam, stamp: (), _t: PhantomData } }
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
@@ -163,7 +163,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     ) -> Site<T, D, B> {
         self.check_at(table.stamp, id(table.fam, WHOLE));
         self.before_write();
-        let compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_> = Box::new(move |cx, row, target| hot::call(|| compute(cx, row, target)));
+        let compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_> = { let around = B::Around::here(); Box::new(move |cx, row, target| B::rule(&around, cx, || hot::call(|| compute(cx, row, target)))) };
         let deliver: Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_> = Box::new(move |cx, target, value| hot::call(|| deliver(cx, target, value)));
         // SAFETY: they outlive the brand (`Outlives<B>`); only the bound
         // changes.

@@ -237,12 +237,12 @@ impl Stage<'static, Dynamic> for Cx<Local, Dynamic> {
     }
 }
 
-impl<'r: 's, 's, 'p> Stage<'s, Fresh<'r, 's, 'p>> for Cx<Local, Fresh<'r, 's, 'p>> {
+impl<'r: 's, 's, 'p, A: crate::Around> Stage<'s, Fresh<'r, 's, 'p, A>> for Cx<Local, Fresh<'r, 's, 'p, A>> {
     fn stage_action<T, F: Future<Output = T> + 's>(
         &mut self,
         start: impl FnOnce(&mut Self) -> F,
         done: impl FnOnce(&mut Self, T) + 's,
-    ) -> Action<Fresh<'r, 's, 'p>> {
+    ) -> Action<Fresh<'r, 's, 'p, A>> {
         self.action(start, done)
     }
 }

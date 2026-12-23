@@ -16,10 +16,12 @@ use pending::Pending;
 
 /// A map's fold column: the map and its collection, the fold, the value it
 /// shows, and each member's value as folded (`None`: absent).
-struct MapFoldCol<K, W, A, C, O> {
+struct MapFoldCol<K, W, A, R, C, O> {
     map: u32,
     src: u32,
     agg: A,
+    /// What its closures run within.
+    around: R,
     acc: UnsafeCell<C>,
     out: Chunks<MaybeUninit<O>>,
     last: UnsafeCell<Vec<Option<W>>>,
@@ -28,26 +30,9 @@ struct MapFoldCol<K, W, A, C, O> {
     _k: PhantomData<fn() -> K>,
 }
 
-impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W, Acc = C, Out = O>, C, O: PartialEq> Ops<M, B> for MapFoldCol<K, W, A, C, O> {
-    fn vals(&self) -> *const () { &self.out as *const _ as *const () }
-
-    fn cell_changed(&self, source: Id) -> bool {
-        if fam_of(source) == self.map {
-            self.pending.borrow_mut().mark(slot_of(source));
-        }
-        true
-    }
-
-    fn owes(&self, s: u32) -> bool {
-        // SAFETY: asked only while the fold is not running, or has only
-        // pulled what its collection is written by (`pulling`). (Only
-        // marked to be looked at, an entry adds nothing yet to take off.)
-        unsafe { &*self.last.get() }.get(s as usize).is_some_and(|v| v.is_some())
-    }
-
-    fn pulling(&self) -> bool { self.pulling.get() }
-
-    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+impl<K: Ord + Clone, W: Clone + PartialEq, A, R, C, O: PartialEq> MapFoldCol<K, W, A, R, C, O> {
+    /// `run`, within what is around its closures.
+    fn fold<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, had: bool, full: bool) -> bool where A: Agg<M, B, K, W, Acc = C, Out = O> {
         let (m, src) = (self.map, self.src);
         let again = full || !had;
         // Membership wakes us on insert/remove and pulls the producer
@@ -132,6 +117,30 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
         } else { slot.write(out); }
         true
     }
+}
+
+impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W, Acc = C, Out = O>, C, O: PartialEq> Ops<M, B> for MapFoldCol<K, W, A, B::Around, C, O> {
+    fn vals(&self) -> *const () { &self.out as *const _ as *const () }
+
+    fn cell_changed(&self, source: Id) -> bool {
+        if fam_of(source) == self.map {
+            self.pending.borrow_mut().mark(slot_of(source));
+        }
+        true
+    }
+
+    fn owes(&self, s: u32) -> bool {
+        // SAFETY: asked only while the fold is not running, or has only
+        // pulled what its collection is written by (`pulling`). (Only
+        // marked to be looked at, an entry adds nothing yet to take off.)
+        unsafe { &*self.last.get() }.get(s as usize).is_some_and(|v| v.is_some())
+    }
+
+    fn pulling(&self) -> bool { self.pulling.get() }
+
+    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+        B::rule(&self.around, cx, || self.fold(cx, had, full))
+    }
 
     fn release(&mut self, present: &Plane, _: &Plane) {
         if present.contains(0) { unsafe { (*self.out.at(0)).assume_init_drop() } }
@@ -147,8 +156,8 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
 
 /// A fold's column over map `map` of collection `src`, its one value's place
 /// made.
-fn fold_col<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W>>(map: u32, src: u32, mut agg: A) -> MapFoldCol<K, W, A, A::Acc, A::Out> {
-    let col = MapFoldCol { map, src, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), last: UnsafeCell::new(Vec::new()), pending: Default::default(), pulling: Default::default(), _k: PhantomData };
+fn fold_col<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W>>(map: u32, src: u32, mut agg: A) -> MapFoldCol<K, W, A, B::Around, A::Acc, A::Out> {
+    let col = MapFoldCol { map, src, around: B::Around::here(), acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), last: UnsafeCell::new(Vec::new()), pending: Default::default(), pulling: Default::default(), _k: PhantomData };
     col.out.push(MaybeUninit::uninit());
     col
 }

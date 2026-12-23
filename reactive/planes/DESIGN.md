@@ -339,6 +339,11 @@ child later. `cx.this()` identifies the current owner. Disposing a scope
 ends its children first, then runs cleanup callbacks in reverse registration
 order. At the root, cleanups run when the context ends.
 
+- A host's closures run within what was around them where they were made: the
+  last parameter of its brand (`Fresh<'r, 's, 'p, A>`, `A: Around`) is taken
+  as each is kept (a rule, an effect's apply, a handler, a cleanup, a task and
+  each poll of its future, a chain's stages, a staged write) and put round
+  each run. `()`, every other context's, has no size and does nothing.
 - Under `fresh`, an effect or watcher that installs more work during delivery
   does so in its original scope. A delayed task resumes in its owner even if
   a different scope calls `poll_ready`. Disposal cancels pending tasks,

@@ -279,13 +279,9 @@ impl<'b> Ui<'b> {
     /// compute runs as its row's, under the contexts of this scope;
     /// `deliver` sends a value (each run, unless `keep`).
     pub(super) fn site<T: PartialEq + 'static, D: Target + 'static>(&mut self, table: Table<'b>, rows: u32, keep: bool, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b, deliver: impl Fn(&mut Ctx<'b>, &mut D, &T) + 'b) -> SiteOf<'b, T, D> {
-        let contexts = super::context::captured();
         self.0.site(table, keep, move |cx, slot, at: &D| {
-            let _rule = super::context::RuleRunning::enter();
             let _within = crate::blame::Within::new(at.el(), D::WHAT);
-            super::template::in_row(super::template::Row::new(rows, slot), || super::context::with_captured(&contexts, || {
-                crate::strings::track_locale_reads(cx, || compute(cx, at))
-            }))
+            super::template::in_row(super::template::Row::new(rows, slot), || compute(cx, at))
         }, deliver)
     }
 

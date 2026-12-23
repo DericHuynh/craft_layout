@@ -518,12 +518,12 @@ impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K
 
 /// A sink's column: the chain's source and stages, its fold, the value it
 /// shows, and the entries changed since it ran (each once, with its value
-/// before; `noted` marks them).
-struct FoldCol<K, V, S, A, C, O, const FROM: bool> { src: u32, from: Id, stage: S, agg: A, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, pulling: core::cell::Cell<bool>, _k: PhantomData<fn() -> K> }
+/// before; `noted` marks them). `around` is what its closures run within.
+struct FoldCol<K, V, S, A, C, O, W, const FROM: bool> { src: u32, from: Id, stage: S, agg: A, around: W, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, pulling: core::cell::Cell<bool>, _k: PhantomData<fn() -> K> }
 
-impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>, const FROM: bool> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out, FROM> {
-    fn vals(&self) -> *const () { &self.out as *const _ as *const () }
-    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+impl<K, V: Clone, S, A, C, O: PartialEq, W, const FROM: bool> FoldCol<K, V, S, A, C, O, W, FROM> {
+    /// `run`, within what is around its closures.
+    fn fold<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, had: bool, full: bool) -> bool where S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out, Acc = C, Out = O> {
         let me = fam_of(cx.gr().running) as usize;
         // Over a projection: its producer first (its writes are noted here).
         // (A constant: a plain collection's sinks have no test.)
@@ -585,6 +585,13 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
             *old = out;
         } else { slot.write(out); }
         true
+    }
+}
+
+impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>, const FROM: bool> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out, B::Around, FROM> {
+    fn vals(&self) -> *const () { &self.out as *const _ as *const () }
+    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+        B::rule(&self.around, cx, || self.fold(cx, had, full))
     }
     fn release(&mut self, present: &Plane, _: &Plane) {
         if present.contains(0) { unsafe { (*self.out.at(0)).assume_init_drop() } }
@@ -677,8 +684,8 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         p
     }
 
-    fn fold_col<A: Agg<M, B, K, S::Out>, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> FoldCol<K, V, S, A, A::Acc, A::Out, FROM> {
-        let col = FoldCol { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), pulling: Default::default(), _k: PhantomData };
+    fn fold_col<A: Agg<M, B, K, S::Out>, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> FoldCol<K, V, S, A, A::Acc, A::Out, B::Around, FROM> {
+        let col = FoldCol { src, from, stage, around: B::Around::here(), acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), pulling: Default::default(), _k: PhantomData };
         col.out.push(MaybeUninit::uninit());
         col
     }

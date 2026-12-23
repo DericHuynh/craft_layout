@@ -5,7 +5,7 @@
 //! A place of scope `'b` is read from any scope within it (`'b: 'c`), as
 //! the engine's handles are ([`craft_planes::Under`]).
 
-use super::{Ctx, Derived, Input};
+use super::{Ctx, Derived, Input, SubBrand};
 use craft_planes::{Entry, Field, Lens, Writable};
 use core::ops::{Index, IndexMut};
 
@@ -118,14 +118,14 @@ impl<'b, H: PlaceMut<'b>, U: ?Sized + 'static, G: Fn(&H::Value) -> &U, P: Fn(&mu
 }
 
 /// `cx[bound]`: a bound place read in a scope within its own.
-impl<'b: 'c, 'c, 'x, T: ?Sized + 'static> Index<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, craft_planes::Fresh<'static, 'c, '_>> {
+impl<'b: 'c, 'c, 'x, T: ?Sized + 'static> Index<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, SubBrand<'c, '_>> {
     type Output = T;
     #[inline]
     fn index(&self, place: &'x dyn PlaceMut<'b, Value = T>) -> &T { place.get_in(self.flat_ref()) }
 }
 
 /// `cx[bound] = v`.
-impl<'b: 'c, 'c, 'x, T: ?Sized + 'static> IndexMut<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, craft_planes::Fresh<'static, 'c, '_>> {
+impl<'b: 'c, 'c, 'x, T: ?Sized + 'static> IndexMut<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, SubBrand<'c, '_>> {
     #[inline]
     fn index_mut(&mut self, place: &'x dyn PlaceMut<'b, Value = T>) -> &mut T { place.get_mut_in(self.flat()) }
 }

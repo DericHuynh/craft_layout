@@ -2,8 +2,9 @@
 //! was made, whoever reads it first and whenever it runs again.
 use craft_ui::env::{self, EnvKey};
 use craft_ui::prelude::*;
+use craft_ui::rx::show;
 use craft_ui::tasks::sleep;
-use std::{cell::Cell, panic::{AssertUnwindSafe, catch_unwind}};
+use std::{cell::{Cell, RefCell}, panic::{AssertUnwindSafe, catch_unwind}, rc::Rc};
 
 struct Density;
 impl EnvKey for Density {
@@ -13,13 +14,16 @@ impl EnvKey for Density {
 
 /// Makes cells under a provided 3, shown by a rule outside it, before and
 /// after `change`.
-fn shown(make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Box<dyn Fn(&Ctx<'b>) -> u32 + 'b> + 'static) -> [Vec<String>; 2] {
+fn shown(make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Box<dyn Fn(&Ctx<'b>) -> u32 + 'b> + 'static) -> [Vec<String>; 2] { shown_after(0.0, make) }
+
+/// The same, `ms` after the change.
+fn shown_after(ms: f64, make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Box<dyn Fn(&Ctx<'b>) -> u32 + 'b> + 'static) -> [Vec<String>; 2] {
     let change = HostCell::new(0u32);
     let given = change.clone();
     let mut app = Harness::rx(300.0, 200.0, move |cx| {
         let n = cx.input(0u32);
         cx.effect(move |cx| given.get(cx), move |cx, v| cx[n] = v);
-        let read = &*cx.alloc(core::cell::RefCell::new(None));
+        let read = &*cx.alloc(RefCell::new(None));
         let ready = cx.input(false);
         column()
             .child(env::provide(Density, 3, move |cx| {
@@ -32,6 +36,7 @@ fn shown(make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Box<dyn Fn(&Ctx<'
     });
     let before = app.texts();
     change.set(10);
+    app.advance(ms);
     let _ = app.frame();
     [before.iter().map(|t| t.to_string()).collect(), app.texts().iter().map(|t| t.to_string()).collect()]
 }
@@ -102,3 +107,90 @@ fn a_rule_that_panics_leaves_no_context() {
 }
 #[test]
 fn a_component_that_panics_leaves_no_context() { after_a_panic(|_| panic!("a component's")) }
+
+// What the engine's own methods make, through `Ui`'s `Deref`, and what
+// runs long after it was made.
+#[test]
+fn a_catchs_fallback() { assert_eq!(shown(|cx, n| { let d = cx.catch(move |cx| Err::<u32, u32>(cx[n]), |cx, e| *e + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+#[test]
+fn a_loadings_fallback() { assert_eq!(shown(|cx, n| { let d = cx.when_ready(move |_| None, move |cx| cx[n] + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+#[test]
+fn a_chains_stages() {
+    assert_eq!(shown(|cx, n| {
+        let k = cx.keyed::<u32, u32>();
+        cx.insert(k, 0, 0);
+        let d = k.incremental_iter().filter(|cx, _, _| density(cx) == 3).map(move |cx, _, v| *v + cx[n] + density(cx)).sum(cx);
+        Box::new(move |cx| cx[d])
+    }), [["inner", "3"], ["inner", "13"]]);
+}
+#[test]
+fn a_chains_collection() {
+    assert_eq!(shown(|cx, n| {
+        let k = cx.keyed::<u32, u32>();
+        cx.insert(k, 0, 0);
+        let d = k.incremental_iter().filter_map(move |cx, _, v| Some(*v + cx[n] + density(cx))).collect(cx);
+        Box::new(move |cx| cx.get(d, &0).copied().unwrap_or(0))
+    }), [["inner", "3"], ["inner", "13"]]);
+}
+#[test]
+fn an_optimistic_cell() { assert_eq!(shown(|cx, n| { let d = cx.optimistic(move |cx| cx[n] + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+
+/// A write staged by a mutation, applied when its future has finished.
+#[test]
+fn a_staged_write() {
+    assert_eq!(shown_after(50.0, |cx, n| {
+        let d = cx.input(0u32);
+        cx.on_change(n, move |cx| {
+            cx.atomic(move |mut tx| async move {
+                sleep(1.0).await;
+                tx.write(move |cx: &mut Ctx<'_>| { let v = cx[n] + density(cx); cx[d] = v; });
+                Ok::<(), ()>(())
+            }, |_, _| ());
+        });
+        Box::new(move |cx| cx[d])
+    }), [["inner", "0"], ["inner", "13"]]);
+}
+
+/// What a future's body reads, before and after its first wait.
+fn future_reads(start: impl for<'b> Fn(&mut Ui<'b>, Rc<RefCell<Vec<bool>>>) + 'static) -> Vec<bool> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let given = seen.clone();
+    let mut app = Harness::rx(300.0, 200.0, move |_| env::provide(env::Theme, Theme::dark().into(), move |cx: &mut Ui| {
+        start(cx, given.clone());
+        text(|_| Text::data("x"))
+    }));
+    app.advance(50.0);
+    let _ = app.frame();
+    seen.take()
+}
+async fn reads(seen: Rc<RefCell<Vec<bool>>>) -> u32 {
+    seen.borrow_mut().push(theme().dark);
+    sleep(1.0).await;
+    seen.borrow_mut().push(theme().dark);
+    0
+}
+#[test]
+fn a_tasks_future() { assert_eq!(future_reads(|cx, seen| cx.task(reads(seen), |_, _| ())), [true, true]) }
+#[test]
+fn an_actions_future() { assert_eq!(future_reads(|cx, seen| cx.action(move |_| reads(seen), |_, _| ())), [true, true]) }
+#[test]
+fn an_async_cells_future() { assert_eq!(future_reads(|cx, seen| { let d = cx.derive(move |_| reads(seen.clone())); let shown = cx.loading(move |cx| cx[d], |_| 0); cx.effect(move |cx| cx[shown], |_, _| ()); }), [true, true]) }
+#[test]
+fn a_resources_future() { assert_eq!(future_reads(|cx, seen| { cx.resource(|_| 0u32, move |_| reads(seen.clone())); }), [true, true]) }
+
+/// A part's cleanup, when a rule outside what it was given ends it.
+#[test]
+fn a_cleanup() {
+    let on = HostCell::new(true);
+    let (given, seen) = (on.clone(), Rc::new(Cell::new(0)));
+    let read = seen.clone();
+    let mut app = Harness::rx(300.0, 200.0, move |_| {
+        column().child(show(move |cx| given.get(cx)).then(move |_| {
+            let read = read.clone();
+            env::provide(Density, 3, move |cx: &mut Ui| { cx.on_cleanup(move |cx| read.set(density(cx))); text(|_| Text::data("x")) })
+        })).into()
+    });
+    on.set(false);
+    let _ = app.frame();
+    assert_eq!(seen.get(), 3);
+}

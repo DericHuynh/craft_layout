@@ -119,16 +119,16 @@ impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> 
 
 /// `project`'s producer: the rule (gone when the projection is disposed:
 /// it reads nothing then, its collection empty).
-struct ProjectCol<F> { out: u32, rule: Option<F>, unit: Chunks<MaybeUninit<()>>, seen: UnsafeCell<Vec<(u32, u64, u64)>> }
+struct ProjectCol<F, A> { out: u32, rule: Option<F>, around: A, unit: Chunks<MaybeUninit<()>>, seen: UnsafeCell<Vec<(u32, u64, u64)>> }
 
-impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>)> Ops<M, B> for (ProjectCol<F>, PhantomData<fn() -> (K, V)>) {
+impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>)> Ops<M, B> for (ProjectCol<F, B::Around>, PhantomData<fn() -> (K, V)>) {
     fn vals(&self) -> *const () { &self.0.unit as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool {
         if let Some(rule) = &self.0.rule {
             // What a run that panicked saw is not seen: this one may not ask
             // for it.
             for e in unsafe { &mut *self.0.seen.get() }.iter_mut() { e.2 = e.1; }
-            rule(cx, &mut Draft { cx, f: self.0.out, seen: Some(&self.0.seen), _kv: PhantomData });
+            B::rule(&self.0.around, cx, || rule(cx, &mut Draft { cx, f: self.0.out, seen: Some(&self.0.seen), _kv: PhantomData }));
             // The run went through: what it saw is seen (a panic leaves it
             // to the next run).
             for e in unsafe { &mut *self.0.seen.get() }.iter_mut() { e.1 = e.2; }
@@ -144,7 +144,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
 /// cell that changed; all of them when such a cell is read by many).
 /// `slots`: each source slot's output slot, as last found (checked by
 /// key before use): a full run writes its entries without a lookup each.
-struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, reads: UnsafeCell<Reads>, pulling: core::cell::Cell<bool>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
+struct CollectCol<K, V, S, A> { src: u32, from: Id, out: u32, stage: S, around: A, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, reads: UnsafeCell<Reads>, pulling: core::cell::Cell<bool>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
 
 /// Which entries' stages read which cells: `by_cell` (cell, source slot)
 /// pairs, `by_slot` each slot's cells (to drop its pairs when it runs
@@ -164,7 +164,7 @@ impl Reads {
     }
 }
 
-impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for CollectCol<K, V, S> where S::Out: Clone + PartialEq {
+impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for CollectCol<K, V, S, B::Around> where S::Out: Clone + PartialEq {
     fn vals(&self) -> *const () { &self.unit as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         if self.dead { return false; }
@@ -179,7 +179,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         // Entry `s`'s stages, what they read kept as its.
         let apply = |s: u32, key: &K, v: &V, reads: &mut Reads| {
             let mut into = core::mem::take(&mut reads.scratch);
-            let t = cx.reads_apart(old, &mut reads.new, &mut into, || self.stage.apply(cx, key, v, |t| t.clone()).ok());
+            let t = cx.reads_apart(old, &mut reads.new, &mut into, || B::rule(&self.around, cx, || self.stage.apply(cx, key, v, |t| t.clone()).ok()));
             reads.set(s, &into);
             reads.scratch = into;
             t
@@ -267,8 +267,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[cfg_attr(feature = "diagnostics", track_caller)]
     fn project_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, index: Sorted<K>, rule: F) -> Projection<K, V, B> {
-        self.new_projection::<K, V, (ProjectCol<F>, PhantomData<fn() -> (K, V)>)>(index, Kind::Project, |out| {
-            let col = (ProjectCol { out, rule: Some(rule), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>);
+        self.new_projection::<K, V, (ProjectCol<F, B::Around>, PhantomData<fn() -> (K, V)>)>(index, Kind::Project, |out| {
+            let col = (ProjectCol { out, rule: Some(rule), around: B::Around::here(), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>);
             col.0.unit.push(MaybeUninit::uninit());
             col
         })
@@ -377,8 +377,8 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
         let src = fam_of(self.c.id);
         // A sink of its source: noted on its writes; a sum for the marks
         // (a cell its stages read folds everything again).
-        let p = cx.new_projection::<K, S::Out, CollectCol<K, V, S>>(Sorted::new(), Kind::Sum, |out| {
-            let col = CollectCol { src, from: self.from, out, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), pulling: Default::default(), dead: false, unit: Chunks::new(), _kv: PhantomData };
+        let p = cx.new_projection::<K, S::Out, CollectCol<K, V, S, B::Around>>(Sorted::new(), Kind::Sum, |out| {
+            let col = CollectCol { src, from: self.from, out, stage: self.s, around: B::Around::here(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), pulling: Default::default(), dead: false, unit: Chunks::new(), _kv: PhantomData };
             col.unit.push(MaybeUninit::uninit());
             col
         });

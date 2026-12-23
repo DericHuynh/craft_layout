@@ -129,11 +129,11 @@ pub trait Fenced<B: Brand> {
 impl<T, D, B: Brand> Fenced<B> for Bindings<T, D, B> { fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32 { cx.check_at(self.stamp, id(self.fam, WHOLE)); self.fam } }
 impl<T, D, B: Brand> Clone for Bindings<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Bindings<T, D, B> {}
-impl<'r, 's, 'p, T, D> Bindings<T, D, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, T, D, A: crate::Around> Bindings<T, D, Fresh<'r, 's, 'p, A>> {
     /// This family as one of a scope within its own (as [`Input::within`]):
     /// a family the root made, bound to from any scope.
     #[inline(always)]
-    pub fn within<'t, 'q>(self) -> Bindings<T, D, Fresh<'r, 't, 'q>> where 's: 't { Bindings { fam: self.fam, stamp: (), _t: PhantomData } }
+    pub fn within<'t, 'q>(self) -> Bindings<T, D, Fresh<'r, 't, 'q, A>> where 's: 't { Bindings { fam: self.fam, stamp: (), _t: PhantomData } }
 }
 
 /// A binding: an effect of its family's (`unbind` it, or `cx.dispose`).
@@ -144,10 +144,10 @@ pub type Binding<B = Dynamic> = Effect<B>;
 pub struct SharedCompute<T, D, B: Brand = Dynamic> { fam: u32, index: u32, made: u64, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
 impl<T, D, B: Brand> Clone for SharedCompute<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for SharedCompute<T, D, B> {}
-impl<'r, 's, 'p, T, D> SharedCompute<T, D, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, T, D, A: crate::Around> SharedCompute<T, D, Fresh<'r, 's, 'p, A>> {
     /// This compute as one of a scope within its own.
     #[inline(always)]
-    pub fn within<'t, 'q>(self) -> SharedCompute<T, D, Fresh<'r, 't, 'q>> where 's: 't { SharedCompute { fam: self.fam, index: self.index, made: self.made, stamp: (), _t: PhantomData } }
+    pub fn within<'t, 'q>(self) -> SharedCompute<T, D, Fresh<'r, 't, 'q, A>> where 's: 't { SharedCompute { fam: self.fam, index: self.index, made: self.made, stamp: (), _t: PhantomData } }
 }
 
 
@@ -210,7 +210,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// when they change. It goes with the scope being built.
     #[doc(hidden)]
     pub fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Binding<B> {
-        let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = Box::new(move |cx| hot::call(|| compute(cx)));
+        let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = { let around = B::Around::here(); Box::new(move |cx| B::rule(&around, cx, || hot::call(|| compute(cx)))) };
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let compute: Compute<M, B, T> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>) -> T + '_>, Compute<M, B, T>>(compute) };
@@ -223,7 +223,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[doc(hidden)]
     pub fn share<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, compute: impl Fn(&Cx<M, B>, &D) -> T + Holds<M> + Outlives<B>) -> SharedCompute<T, D, B> {
         self.check_at(family.stamp, id(family.fam, WHOLE));
-        let compute: Box<dyn Fn(&Cx<M, B>, &D) -> T + '_> = Box::new(move |cx, target| hot::call(|| compute(cx, target)));
+        let compute: Box<dyn Fn(&Cx<M, B>, &D) -> T + '_> = { let around = B::Around::here(); Box::new(move |cx, target| B::rule(&around, cx, || hot::call(|| compute(cx, target)))) };
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let compute: SharedFn<M, B, T, D> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>, &D) -> T + '_>, SharedFn<M, B, T, D>>(compute) };

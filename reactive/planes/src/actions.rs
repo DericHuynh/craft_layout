@@ -43,7 +43,8 @@ struct JobRec<M: Mode, B: Brand> {
     generation: u32,
     owner: (u32, u32),
     action: Option<(u32, u32)>,
-    poll: Option<Job<M, B>>,
+    /// Its producer, and what is around it.
+    poll: Option<(Job<M, B>, B::Around)>,
     waker: Arc<SlotWaker>,
 }
 
@@ -162,9 +163,9 @@ pub struct Resource<T, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { cell: 
 impl<T, B: Brand> Clone for Resource<T, B> { fn clone(&self) -> Self { *self } }
 impl<T, B: Brand> Copy for Resource<T, B> {}
 
-impl<'r, 's, 'p, T> Resource<T, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, T, A: crate::Around> Resource<T, Fresh<'r, 's, 'p, A>> {
     /// This handle in a scope within its own (as [`Input::within`]).
-    pub fn within<'t, 'q>(self) -> Resource<T, Fresh<'r, 't, 'q>> where 's: 't { Resource { cell: self.cell.within(), reload: self.reload.within() } }
+    pub fn within<'t, 'q>(self) -> Resource<T, Fresh<'r, 't, 'q, A>> where 's: 't { Resource { cell: self.cell.within(), reload: self.reload.within() } }
 }
 
 impl<T, B: Brand> Resource<T, B> {
@@ -199,9 +200,9 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Resource<T, H>> for Cx<M, B> {
 /// (an overlay of writes, each by its owner: an action, or a
 /// transaction).
 pub struct Optimistic<T, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { cell: Derived<T, B, Stamp>, overlay: Input<Vec<(u64, T)>, B, Stamp>, owner: (u32, u32) }
-impl<'r, 's, 'p, T> Optimistic<T, Fresh<'r, 's, 'p>> {
+impl<'r, 's, 'p, T, A: crate::Around> Optimistic<T, Fresh<'r, 's, 'p, A>> {
     /// This handle in a scope within its own (as [`Input::within`]).
-    pub fn within<'t, 'q>(self) -> Optimistic<T, Fresh<'r, 't, 'q>> where 's: 't { Optimistic { cell: self.cell.within(), overlay: self.overlay.within(), owner: self.owner } }
+    pub fn within<'t, 'q>(self) -> Optimistic<T, Fresh<'r, 't, 'q, A>> where 's: 't { Optimistic { cell: self.cell.within(), overlay: self.overlay.within(), owner: self.owner } }
 }
 impl<T, B: Brand> Clone for Optimistic<T, B> { fn clone(&self) -> Self { *self } }
 impl<T, B: Brand> Copy for Optimistic<T, B> {}
@@ -295,13 +296,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 Arc::make_mut(&mut rec.waker).run = rec.generation;
                 rec.owner = owner;
                 rec.action = action;
-                rec.poll = Some(job);
+                rec.poll = Some((job, Around::here()));
                 i
             }
             None => {
                 let i = a.jobs.len() as u32;
                 let waker = Arc::new(SlotWaker { wakes: g.tasks.wakes.clone(), x: id(TASKS, i), run: 0 });
-                a.jobs.push(JobRec { generation: 0, owner, action, poll: Some(job), waker });
+                a.jobs.push(JobRec { generation: 0, owner, action, poll: Some((job, Around::here())), waker });
                 i
             }
         };
@@ -355,10 +356,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let action = rec.action;
             let outer = a.current;
             let waker = core::task::Waker::from(rec.waker.clone());
-            let mut job = rec.poll.take().unwrap();
+            let (mut job, around) = rec.poll.take().unwrap();
             let guard = AbortOnPanic { cx, outer, job: Some((i, generation)), action };
             let mut ctx = Context::from_waker(&waker);
-            let finished = guard.cx.transaction(|cx| job.as_mut().poll(cx, &mut ctx));
+            let finished = around.run(|| guard.cx.transaction(|cx| job.as_mut().poll(cx, &mut ctx)));
             let a = &mut guard.cx.g.get_mut().acts;
             let rec = &mut a.jobs[i as usize];
             if rec.generation == generation {
@@ -366,7 +367,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     rec.generation = rec.generation.wrapping_add(1);
                     a.jobs_free.push(i);
                 } else {
-                    rec.poll = Some(job);
+                    rec.poll = Some((job, around));
                 }
             }
             core::mem::forget(guard);

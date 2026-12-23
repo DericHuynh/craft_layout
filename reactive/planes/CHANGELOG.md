@@ -59,6 +59,9 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 
 ### New
 
+- `Fresh<'r, 's, 'p, A>`: `A`, `()` unless a host says otherwise, is what the
+  context's closures run within (craft_ui: the values provided where each was
+  made). Code that names `Fresh<'r, 's, 'p>` stays as it is.
 - `group_by`: a fold for each group, kept up to date by what changed.
 - `filter`, `sort_by_key`, `take`, `collect` and the other stages on a map's
   `incremental_iter()`.

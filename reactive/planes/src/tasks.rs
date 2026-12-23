@@ -454,12 +454,12 @@ pub use tracking::{track, untrack};
 
 // ---------------------------------------------------------------- the column
 
-/// An async family: each slot's rule, its future in flight (never moved:
+/// An async family: each slot's rule (with what is around it), its future in flight (never moved:
 /// the chunks do not move, so polled in place), its run number (to ignore
 /// stale wakers), and its last answer.
-pub(crate) struct AsyncCol<F, Fut, T> { fam: Cell<u32>, rules: Chunks<F>, futs: Chunks<Option<Fut>>, runs: Chunks<u32>, vals: Chunks<MaybeUninit<T>>, stash: Chunks<Option<T>> }
+pub(crate) struct AsyncCol<F, Fut, T, A> { fam: Cell<u32>, rules: Chunks<(F, A)>, futs: Chunks<Option<Fut>>, runs: Chunks<u32>, vals: Chunks<MaybeUninit<T>>, stash: Chunks<Option<T>> }
 
-impl<F, Fut, T> AsyncCol<F, Fut, T> {
+impl<F, Fut, T, A: Around> AsyncCol<F, Fut, T, A> {
     /// Whether a future is in flight at `at`. Its tag alone is read, by the
     /// place: a `&` to a future that borrows from itself, polled again
     /// after, is an alias it may not have.
@@ -471,7 +471,7 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
     /// Polls the future at `at` of slot `s` (`had`: it holds an answer);
     /// whether the answer changed. A stop unwinds through it, the future
     /// dropped.
-    fn poll_at<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool) -> bool where Fut: Future<Output = T>, T: PartialEq {
+    fn poll_at<M: Mode, B: Brand<Around = A>>(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool) -> bool where Fut: Future<Output = T>, T: PartialEq {
         let x = id(self.fam.get(), s);
         // SAFETY: slot `s` was made; only the graph's thread touches it.
         let slot = unsafe { &mut *self.futs.at_in(at) };
@@ -482,10 +482,11 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
         // SAFETY: the future lives in its slot, which never moves, until it
         // is dropped there (a new run, its answer, a stop, disposal).
         let fut = unsafe { Pin::new_unchecked(fut) };
+        let around = unsafe { &(*self.rules.at_in(at)).1 };
         #[cfg(feature = "std")]
-        let polled = tracking::polling(cx, || catch(|| fut.poll(&mut tcx)));
+        let polled = tracking::polling(cx, || catch(|| B::rule(around, cx, || fut.poll(&mut tcx))));
         #[cfg(not(feature = "std"))]
-        let polled = catch(|| fut.poll(&mut tcx));
+        let polled = catch(|| B::rule(around, cx, || fut.poll(&mut tcx)));
         match polled {
             Err(p) => {
                 *slot = None;
@@ -531,12 +532,13 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
     }
 }
 
-impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: PartialEq> Ops<M, B> for AsyncCol<F, Fut, T> {
+impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: PartialEq> Ops<M, B> for AsyncCol<F, Fut, T, B::Around> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<T>() }
     fn run(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool, _: bool) -> bool {
-        let fut = unsafe { (*self.rules.at_in(at))(cx) };
+        let (rule, around) = unsafe { &*self.rules.at_in(at) };
+        let fut = B::rule(around, cx, || rule(cx));
         // The future in flight goes (cancelled); the new one has a new run
         // number, so the old one's waker is stale.
         unsafe {
@@ -602,19 +604,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn derive_later_in<Fut: Future<Output = T>, T: PartialEq, F: Fn(&Cx<M, B>) -> Fut>(&mut self, f: F) -> Async<T, B> {
         self.before_write();
-        let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new(), stash: Chunks::new() }));
+        let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T, B::Around> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new(), stash: Chunks::new() }));
         let g = self.g.get_mut();
         g.has_async = true;
         #[cfg(feature = "std")]
         if g.running == NONE { g.running = OUTA; }
         let fam = &mut g.fams[fam_id as usize];
-        // SAFETY: the family's column is `AsyncCol<F, Fut, T>` (its key is
+        // SAFETY: the family's column is `AsyncCol<F, Fut, T, _>` (its key is
         // `F`'s type, which determines `Fut` and `T`).
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const AsyncCol<F, Fut, T>) };
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const AsyncCol<F, Fut, T, B::Around>) };
         col.fam.set(fam_id);
         let s = match fam.free.pop() {
-            Some(s) => { col.rules.put(s, f); col.futs.put(s, None); col.stash.put(s, None); fam.marks.revive(s); s }
-            None => { let s = col.rules.push(f); col.futs.push(None); col.runs.push(0); col.vals.push(MaybeUninit::uninit()); col.stash.push(None); fam.slot(); s }
+            Some(s) => { col.rules.put(s, (f, Around::here())); col.futs.put(s, None); col.stash.put(s, None); fam.marks.revive(s); s }
+            None => { let s = col.rules.push((f, Around::here())); col.futs.push(None); col.runs.push(0); col.vals.push(MaybeUninit::uninit()); col.stash.push(None); fam.slot(); s }
         };
         fam.marks.set(DIRTY, s);
         self.own(id(fam_id, s));

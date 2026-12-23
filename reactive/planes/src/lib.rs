@@ -61,6 +61,9 @@ use sorted::Sorted;
 use arrivals::{Arrivals, InOrder, Linked};
 pub mod hot;
 mod scope;
+mod around;
+#[doc(hidden)]
+pub use around::Around;
 pub use scope::{Scope, Child, Parent, Dispose, Effect, Handler};
 mod chain;
 pub mod reducers;
@@ -1226,7 +1229,8 @@ impl<T: ?Sized + Send + Sync> Shares<Shared> for T {}
 // SAFETY: everything a shared context holds is `Send` (its creating
 // methods require `Holds<Shared>`), and the context is owned: moving it
 // moves all of it. It is not `Sync`: a read through `&Cx` may refresh.
-unsafe impl<B: Brand> Send for Cx<Shared, B> {}
+// (What it runs its closures within, too: nothing, `()`.)
+unsafe impl<B: Brand<Around = ()>> Send for Cx<Shared, B> {}
 
 // ---------------------------------------------------------------- brands
 
@@ -1240,6 +1244,13 @@ unsafe impl<B: Brand> Send for Cx<Shared, B> {}
 pub trait Brand {
     #[doc(hidden)]
     type Stamp: Copy + PartialEq + 'static;
+    /// What its contexts' closures run within: `()`, but for a host's.
+    #[doc(hidden)]
+    type Around: Around;
+    /// `f`, a run of a rule, within what is `around` it.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn rule<M: Mode, R>(_around: &Self::Around, _cx: &Cx<M, Self>, f: impl FnOnce() -> R) -> R where Self: Sized { f() }
     #[doc(hidden)]
     fn stamp(root: u64, generation: u32) -> Self::Stamp;
     #[doc(hidden)]
@@ -1281,6 +1292,7 @@ const LAST_GENERATION: u32 = (1 << (64 - ROOT_BITS)) - 1;
 
 impl Brand for Dynamic {
     type Stamp = u64;
+    type Around = ();
     #[inline(always)]
     fn stamp(root: u64, generation: u32) -> u64 { root | (generation as u64) << ROOT_BITS }
     #[inline(always)]
@@ -1360,10 +1372,16 @@ fn disposed() -> ! { panic!("a handle used after its scope was disposed (or an e
 ///     cx.dispose(s);
 /// });
 /// ```
-pub struct Fresh<'r, 's, 'p>(PhantomData<(fn(&'r ()) -> &'r (), &'s &'p ())>);
+///
+/// `A` is what its closures run within, for a host that gives them
+/// something (a UI: the values provided where they were made); leave it out.
+pub struct Fresh<'r, 's, 'p, A = ()>(PhantomData<(fn(&'r ()) -> &'r (), &'s &'p (), fn() -> A)>);
 
-impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
+impl<'r, 's, 'p, A: Around> Brand for Fresh<'r, 's, 'p, A> {
     type Stamp = ();
+    type Around = A;
+    #[inline(always)]
+    fn rule<M: Mode, R>(around: &A, cx: &Cx<M, Self>, f: impl FnOnce() -> R) -> R { around.rule(cx, f) }
     #[inline(always)]
     fn stamp(_: u64, _: u32) {}
     #[inline(always)]
@@ -1384,7 +1402,7 @@ impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
 pub trait Outlives<B> {}
 impl<T: ?Sized + 'static> Outlives<Dynamic> for T {}
 impl<T: ?Sized + 'static, N: Named> Outlives<N> for T {}
-impl<'r, 's, 'p, T: ?Sized + 's> Outlives<Fresh<'r, 's, 'p>> for T {}
+impl<'r, 's, 'p, T: ?Sized + 's, A: Around> Outlives<Fresh<'r, 's, 'p, A>> for T {}
 
 /// A brand whose scopes are the context's brand (handles of a scope are
 /// told apart from others' at run time: [`Dynamic`] and named brands).
@@ -1411,7 +1429,7 @@ impl<N: Named> Under<N> for N {
     #[inline(always)]
     fn restamp(stamp: <N as Brand>::Stamp) -> <N as Brand>::Stamp { stamp }
 }
-impl<'r, 's, 'p, 't, 'q> Under<Fresh<'r, 't, 'q>> for Fresh<'r, 's, 'p> where 's: 't {
+impl<'r, 's, 'p, 't, 'q, A: Around> Under<Fresh<'r, 't, 'q, A>> for Fresh<'r, 's, 'p, A> where 's: 't {
     #[inline(always)]
     fn restamp(_: ()) {}
 }
@@ -1438,7 +1456,7 @@ pub fn fresh<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Local, Fresh<'r, 'r, 'env>>
 /// The brand, which would tell them apart for a `fresh` call, does not:
 /// another root's handle would index this root's families.
 #[inline]
-pub unsafe fn __fresh_root() -> Cx<Local, Fresh<'static, 'static, 'static>> { Cx::<Local, Fresh<'static, 'static, 'static>>::make() }
+pub unsafe fn __fresh_root<A: Around>() -> Cx<Local, Fresh<'static, 'static, 'static, A>> { Cx::<Local, Fresh<'static, 'static, 'static, A>>::make() }
 
 /// [`fresh`] for a context that may move between threads (scoped ones: its
 /// handles cannot outlive the call).
@@ -1514,6 +1532,7 @@ impl<T: PartialEq> Value<Now> for T {
 pub trait Named: 'static {}
 
 impl<N: Named> Brand for N {
+    type Around = ();
     type Stamp = ();
     #[inline(always)]
     fn stamp(_: u64, _: u32) {}
@@ -1764,7 +1783,7 @@ macro_rules! handle {
             /// reads after that value is gone); covariant in the brand.
             _t: PhantomData<(fn(($($t,)*)) -> ($($t,)*), fn() -> B)>,
         }
-        impl<'r, 's, 'p, $($t,)*> $name<$($t,)* Fresh<'r, 's, 'p>> {
+        impl<'r, 's, 'p, $($t,)* A: Around> $name<$($t,)* Fresh<'r, 's, 'p, A>> {
             /// This handle as one of a scope within its own (`'t` inside
             /// `'s`): what reading it there allows already ([`Under`]),
             /// as a type, to pass to code of that scope. Never the other
@@ -1782,7 +1801,7 @@ macro_rules! handle {
             /// });
             /// ```
             #[inline(always)]
-            pub fn within<'t, 'q>(self) -> $name<$($t,)* Fresh<'r, 't, 'q>> where 's: 't { $name { id: self.id, stamp: (), _t: PhantomData } }
+            pub fn within<'t, 'q>(self) -> $name<$($t,)* Fresh<'r, 't, 'q, A>> where 's: 't { $name { id: self.id, stamp: (), _t: PhantomData } }
         }
         impl<$($t,)* B: Brand> Clone for $name<$($t,)* B> { fn clone(&self) -> Self { *self } }
         impl<$($t,)* B: Brand> Copy for $name<$($t,)* B> {}
@@ -4046,7 +4065,7 @@ impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> fo
     }
 }
 
-/// A family's rules, one per slot, behind one vtable: the column's code
+/// A family's rules, one per slot (each with what is around it), behind one vtable: the column's code
 /// is the value type's, shared by every rule of that type, and a rule's
 /// own code is its call and its drop.
 trait SlotRules<M: Mode, B: Brand, V> {
@@ -4057,10 +4076,11 @@ trait SlotRules<M: Mode, B: Brand, V> {
     /// The rule's type (`Ops::site`).
     fn site(&self) -> &'static str;
 }
-impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> SlotRules<M, B, V> for Chunks<F> {
+impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> SlotRules<M, B, V> for Chunks<(F, B::Around)> {
     fn call(&self, cx: &Cx<M, B>, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed (at `at`).
-        hot::call(|| unsafe { (*self.at_in(at))(cx) })
+        let (f, around) = unsafe { &*self.at_in(at) };
+        B::rule(around, cx, || hot::call(|| f(cx)))
     }
     fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
     fn site(&self) -> &'static str { site_name::<F>() }
@@ -4069,12 +4089,12 @@ impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> SlotRules<M, B, V> for Chunks<
 /// Each slot its own closure, of the family's one type (`derive`'s).
 struct PerSlot<'a, M: Mode, B: Brand, V>(Box<dyn SlotRules<M, B, V> + 'a>);
 impl<'a, M: Mode, B: Brand, V> PerSlot<'a, M, B, V> {
-    fn new<F: Fn(&Cx<M, B>) -> V + 'a>() -> Self { PerSlot(Box::new(Chunks::<F>::new())) }
+    fn new<F: Fn(&Cx<M, B>) -> V + 'a>() -> Self { PerSlot(Box::new(Chunks::<(F, B::Around)>::new())) }
     /// The rules, as their type.
     ///
     /// # Safety
     /// `F` is the type the family was made with (`new`).
-    unsafe fn rules<F>(&self) -> &Chunks<F> { unsafe { &*(&*self.0 as *const dyn SlotRules<M, B, V> as *const Chunks<F>) } }
+    unsafe fn rules<F>(&self) -> &Chunks<(F, B::Around)> { unsafe { &*(&*self.0 as *const dyn SlotRules<M, B, V> as *const Chunks<(F, B::Around)>) } }
 }
 impl<M: Mode, B: Brand, V> Work<M, B, Slots, V> for PerSlot<'_, M, B, V> {
     #[inline(always)]
@@ -4083,32 +4103,32 @@ impl<M: Mode, B: Brand, V> Work<M, B, Slots, V> for PerSlot<'_, M, B, V> {
     fn site(&self) -> Option<&'static str> { Some(self.0.site()) }
 }
 
-/// One closure, given the slot's key.
-struct PerKey<F>(F);
-impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKey<F> {
+/// One closure, given the slot's key (and what is around it, `A`).
+struct PerKey<F, A>(F, A);
+impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKey<F, B::Around> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed with its key (at `at`).
-        hot::call(|| (self.0)(cx, unsafe { &*space.keys.at_in(at) }))
+        B::rule(&self.1, cx, || hot::call(|| (self.0)(cx, unsafe { &*space.keys.at_in(at) })))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
 
 /// The same, given the family's own handle too (`recursive_family`).
-struct PerKeyOf<F, H> { rule: F, this: core::cell::Cell<Option<H>> }
-impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKeyOf<F, Family<K, V, B>> {
+struct PerKeyOf<F, H, A> { rule: F, around: A, this: core::cell::Cell<Option<H>> }
+impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKeyOf<F, Family<K, V, B>, B::Around> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
         let this = self.this.get().expect("set as the family is made");
         // SAFETY: the slot was pushed with its key (at `at`).
-        hot::call(|| (self.rule)(cx, this, unsafe { &*space.keys.at_in(at) }))
+        B::rule(&self.around, cx, || hot::call(|| (self.rule)(cx, this, unsafe { &*space.keys.at_in(at) })))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
 
 /// One closure, given the source entry's key and value.
-struct PerEntry<F>(F);
-impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> Work<M, B, Over<K, V, P>, W> for PerEntry<F> {
+struct PerEntry<F, A>(F, A);
+impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> Work<M, B, Over<K, V, P>, W> for PerEntry<F, B::Around> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Over<K, V, P>, s: u32, _: (usize, usize)) -> W {
         let d = cx.keyed_ref::<K, V>(space.src);
@@ -4116,22 +4136,22 @@ impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> W
         let (k, v) = (&d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() });
         // (The call holds these two, not `d`: a rule that asks for a missing
         // key of its own collection writes to that.)
-        hot::call(|| (self.0)(cx, k, v))
+        B::rule(&self.1, cx, || hot::call(|| (self.0)(cx, k, v)))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
 
 /// A map over a map: member `s` reads the source map's member `s` (an
 /// ordinary edge, as any read) and gives `f` of its key and value.
-struct PerMapped<F, W0> { f: F, from: u32, _w: PhantomData<fn() -> W0> }
-impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool> Work<M, B, Over<K, (), P>, W> for PerMapped<F, W0> {
+struct PerMapped<F, W0, A> { f: F, around: A, from: u32, _w: PhantomData<fn() -> W0> }
+impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool> Work<M, B, Over<K, (), P>, W> for PerMapped<F, W0, B::Around> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Over<K, (), P>, s: u32, _: (usize, usize)) -> W {
         let x = cx.map_member::<W0>(self.from, s);
         cx.fetch(x);
         let d = cx.keyed_ref::<K, ()>(space.src);
         let (k, v) = (&d.keys[s as usize], cx.mapped_value::<W0>(x));
-        hot::call(|| (self.f)(cx, k, v))
+        B::rule(&self.around, cx, || hot::call(|| (self.f)(cx, k, v)))
     }
     fn site(&self) -> Option<&'static str> { Some(site_name::<F>()) }
 }
@@ -4242,8 +4262,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Slots, T, PerSlot<M, B, T>>) };
         let rules = unsafe { col.task.rules::<F>() };
         let s = match self.reuse_slot(fam_id) {
-            Some(s) => { rules.put(s, f); s }
-            None => { let s = rules.push(f); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); s }
+            Some(s) => { rules.put(s, (f, Around::here())); s }
+            None => { let s = rules.push((f, Around::here())); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); s }
         };
         Derived::at(self.derived_made(fam_id, s), self)
     }
@@ -4274,11 +4294,11 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Derived<T, H>> for Cx<M, B> {
 
 // ---------------------------------------------------------------- in place, writable, which
 
-/// `derive_in_place`'s column: values, and each slot's closure and first
-/// value.
-struct InPlace<F, V> { vals: Chunks<MaybeUninit<V>>, task: Chunks<(F, V)> }
+/// `derive_in_place`'s column: values, and each slot's closure, first
+/// value and what is around it.
+struct InPlace<F, V, A> { vals: Chunks<MaybeUninit<V>>, task: Chunks<(F, V, A)> }
 
-impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> for InPlace<F, V> {
+impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> for InPlace<F, V, B::Around> {
     #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
     fn reloadable(&self) -> bool { true }
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
@@ -4293,9 +4313,9 @@ impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> fo
         if cx.gr().running == PAR { par::conflict() }
         // SAFETY: slot `s` was pushed (at `at`) with its rule and first
         // value; its value is initialized when `had`.
-        let (f, init) = unsafe { &*self.task.at_in(at) };
+        let (f, init, around) = unsafe { &*self.task.at_in(at) };
         let slot = unsafe { &mut *self.vals.at_in(at) };
-        if had { return hot::call(|| f(cx, unsafe { slot.assume_init_mut() })); }
+        if had { return B::rule(around, cx, || hot::call(|| f(cx, unsafe { slot.assume_init_mut() }))); }
         // The first run (or one after a panic left it without a value)
         // starts from the first value. One that does not return (a panic,
         // an async cell with no answer) leaves no value: it goes.
@@ -4306,7 +4326,7 @@ impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> fo
         }
         slot.write(init.clone());
         let first = First(slot);
-        hot::call(|| f(cx, unsafe { first.0.assume_init_mut() }));
+        B::rule(around, cx, || hot::call(|| f(cx, unsafe { first.0.assume_init_mut() })));
         core::mem::forget(first);
         true
     }
@@ -4348,17 +4368,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cfg_attr(any(feature = "diagnostics", all(feature = "hot-reload", debug_assertions, not(target_family = "wasm"))), track_caller)]
     pub fn derive_in_place<T: Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut T) -> bool + Holds<M> + Outlives<B>>(&mut self, init: T, f: F) -> Derived<T, B> {
         self.before_write();
-        let fam_id = self.fam_for(Kind::Derived, type_key::<InPlace<F, T>>(), || {
-            let col = Box::new(InPlace::<F, T> { vals: Chunks::new(), task: Chunks::new() });
+        let fam_id = self.fam_for(Kind::Derived, type_key::<InPlace<F, T, B::Around>>(), || {
+            let col = Box::new(InPlace::<F, T, B::Around> { vals: Chunks::new(), task: Chunks::new() });
             col
         });
         let fam = &mut self.g.get_mut().fams[fam_id as usize];
         // SAFETY: the family's column is `InPlace<F, T>` (its key is that
         // type).
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const InPlace<F, T>) };
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const InPlace<F, T, B::Around>) };
         let s = match fam.free.pop() {
-            Some(s) => { col.task.put(s, (f, init)); fam.marks.revive(s); s }
-            None => { let s = col.task.push((f, init)); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
+            Some(s) => { col.task.put(s, (f, init, Around::here())); fam.marks.revive(s); s }
+            None => { let s = col.task.push((f, init, Around::here())); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
         };
         fam.marks.set(DIRTY, s);
         let x = id(fam_id, s);
@@ -4493,7 +4513,8 @@ impl<B: Brand, H: Under<B>, T> Depend<B> for Writable<T, H> {
 
 // ---------------------------------------------------------------- effects
 
-/// An effect family's rules, a `(compute, apply)` pair per slot, behind
+/// An effect family's rules, a `(compute, apply)` pair per slot (with what
+/// is around it), behind
 /// one vtable: the column's code is the value type's (`SlotRules`).
 trait EffectRules<M: Mode, B: Brand, T> {
     /// The compute at `at`, run.
@@ -4505,14 +4526,16 @@ trait EffectRules<M: Mode, B: Brand, T> {
     /// The pair's type (`Ops::site`).
     fn site(&self) -> &'static str;
 }
-impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> EffectRules<M, B, T> for Chunks<(C, A)> {
+impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> EffectRules<M, B, T> for Chunks<(C, A, B::Around)> {
     fn compute(&self, cx: &Cx<M, B>, at: (usize, usize)) -> T {
         // SAFETY: the slot was pushed (at `at`).
-        hot::call(|| unsafe { ((*self.at_in(at)).0)(cx) })
+        let (compute, around) = unsafe { let rule = self.at_in(at); (&(*rule).0, &(*rule).2) };
+        B::rule(around, cx, || hot::call(|| compute(cx)))
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32, v: T) {
         // SAFETY: only the flush calls a slot's apply, never reentrantly.
-        hot::call(|| unsafe { ((*self.at(s)).1)(cx, v) })
+        let (apply, around) = unsafe { let rule = self.at(s); (&mut (*rule).1, &(*rule).2) };
+        around.run(|| hot::call(|| apply(cx, v)))
     }
     fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
     /// Its compute's type: the apply is made beside it.
@@ -4587,16 +4610,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn install_effect<T: PartialEq + Clone, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T)>(&mut self, compute: C, apply: A) -> Effect<B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
-            Box::new(EffectCol::<M, B, T> { rules: Box::new(Chunks::<(C, A)>::new()), vals: Chunks::new() })
+            Box::new(EffectCol::<M, B, T> { rules: Box::new(Chunks::<(C, A, B::Around)>::new()), vals: Chunks::new() })
         });
         let fam = &self.g.get_mut().fams[fam_id as usize];
         // SAFETY: the family's column is `EffectCol<M, B, T>` of pairs
         // `(C, A)` (its key is their type, which determines `T`).
         let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const EffectCol<M, B, T>) };
-        let rules = unsafe { &*(&*col.rules as *const dyn EffectRules<M, B, T> as *const Chunks<(C, A)>) };
+        let rules = unsafe { &*(&*col.rules as *const dyn EffectRules<M, B, T> as *const Chunks<(C, A, B::Around)>) };
         let (s, reused) = match self.reuse_slot(fam_id) {
-            Some(s) => { rules.put(s, (compute, apply)); (s, true) }
-            None => { let s = rules.push((compute, apply)); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); (s, false) }
+            Some(s) => { rules.put(s, (compute, apply, Around::here())); (s, true) }
+            None => { let s = rules.push((compute, apply, Around::here())); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); (s, false) }
         };
         self.effect_made(fam_id, s, reused)
     }
@@ -4647,9 +4670,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 /// Calls each slot's `f` when its cell's value changes: an effect without
 /// a value of its own (the cell's equality cutoff decides).
-struct WatchCol<F> { rules: Chunks<(core::cell::Cell<Id>, F)> }
+struct WatchCol<F, A> { rules: Chunks<(core::cell::Cell<Id>, F, A)> }
 
-impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
+impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F, B::Around> {
     fn vals(&self) -> *const () { core::ptr::null() }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
@@ -4665,7 +4688,8 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
         // SAFETY: only the flush calls a slot's apply.
-        hot::call(|| unsafe { ((*self.rules.at(s)).1)(cx) })
+        let (f, around) = unsafe { let rule = self.rules.at(s); (&mut (*rule).1, &(*rule).2) };
+        around.run(|| hot::call(|| f(cx)))
     }
     fn watched(&self, s: u32) -> Id { unsafe { (*self.rules.at(s)).0.get() } }
     fn unwatch(&self, s: u32) { unsafe { (*self.rules.at(s)).0.set(NONE) } }
@@ -4692,13 +4716,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[cfg_attr(feature = "diagnostics", track_caller)]
     fn install_watch<F: FnMut(&mut Self)>(&mut self, target: Id, f: F) -> Effect<B> {
-        let fam_id = self.fam_for(Kind::Effect, type_key::<WatchCol<F>>(), || Box::new(WatchCol::<F> { rules: Chunks::new() }));
+        let fam_id = self.fam_for(Kind::Effect, type_key::<WatchCol<F, B::Around>>(), || Box::new(WatchCol::<F, B::Around> { rules: Chunks::new() }));
         let g = self.g.get_mut();
         let fam = &mut g.fams[fam_id as usize];
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const WatchCol<F>) };
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const WatchCol<F, B::Around>) };
         let s = match fam.free.pop() {
-            Some(s) => { col.rules.put(s, (core::cell::Cell::new(target), f)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
-            None => { let s = col.rules.push((core::cell::Cell::new(target), f)); fam.slot(); fam.made.push(g.made); s }
+            Some(s) => { col.rules.put(s, (core::cell::Cell::new(target), f, Around::here())); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
+            None => { let s = col.rules.push((core::cell::Cell::new(target), f, Around::here())); fam.slot(); fam.made.push(g.made); s }
         };
         let made = g.made;
         g.made += 1;
@@ -4725,7 +4749,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `family`, its bounds checked by the caller.
     pub(crate) fn family_in<K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
-        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f) });
+        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F, B::Around>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f, Around::here()) });
         let fam = self.new_fam(Kind::Member, col);
         Family::at(id(fam, WHOLE), self)
     }
@@ -4740,8 +4764,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// (not on wasm, whose stack is fixed: thousands of keys there).
     pub fn recursive_family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, rule: F) -> Family<K, V, B> {
         self.before_write();
-        type Col<K, V, F, B> = DerivedCol<Keys<K>, V, PerKeyOf<F, Family<K, V, B>>>;
-        let col = Box::new(Col::<K, V, F, B> { space: Keys::new(), vals: Chunks::new(), task: PerKeyOf { rule, this: core::cell::Cell::new(None) } });
+        type Col<K, V, F, B> = DerivedCol<Keys<K>, V, PerKeyOf<F, Family<K, V, B>, <B as Brand>::Around>>;
+        let col = Box::new(Col::<K, V, F, B> { space: Keys::new(), vals: Chunks::new(), task: PerKeyOf { rule, around: Around::here(), this: core::cell::Cell::new(None) } });
         let fam = self.new_fam(Kind::Member, col);
         let this = Family::<K, V, B>::at(id(fam, WHOLE), self);
         let g = self.g.get_mut();
@@ -5616,7 +5640,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
     type Out<W> = Map<K, W, B>;
     fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
         let src = fam_of(self.of(cx));
-        let m = cx.map_over::<K, V, W, PerEntry<F>, false>(src, PerEntry(f));
+        let m = cx.map_over::<K, V, W, PerEntry<F, B::Around>, false>(src, PerEntry(f, Around::here()));
         Map::at(m, cx)
     }
 }
@@ -5627,7 +5651,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
     type Out<W> = ProjectedMap<K, W, B>;
     fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
         let src = <Self as project::Collection<B>>::fam_in(self, cx);
-        let m = cx.map_over::<K, V, W, PerEntry<F>, true>(src, PerEntry(f));
+        let m = cx.map_over::<K, V, W, PerEntry<F, B::Around>, true>(src, PerEntry(f, Around::here()));
         ProjectedMap::at(m, cx)
     }
 }
@@ -5639,7 +5663,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W
     fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &W0) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
         let from = fam_of(self.of(cx));
         let src = cx.map_src(from);
-        let m = cx.map_over::<K, (), W, _, false>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        let m = cx.map_over::<K, (), W, _, false>(src, PerMapped { f, around: B::Around::here(), from, _w: PhantomData::<fn() -> W0> });
         cx.fam_over(fam_of(m), &[from]);
         Map::at(m, cx)
     }
@@ -5652,7 +5676,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W
     fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &W0) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
         let from = fam_of(self.of(cx));
         let src = cx.map_src(from);
-        let m = cx.map_over::<K, (), W, _, true>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        let m = cx.map_over::<K, (), W, _, true>(src, PerMapped { f, around: B::Around::here(), from, _w: PhantomData::<fn() -> W0> });
         cx.fam_over(fam_of(m), &[from]);
         ProjectedMap::at(m, cx)
     }
