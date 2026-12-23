@@ -70,6 +70,7 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 - `cx.forget_when_unread` and `cx.forget_unread`: families keep only the
   members something reads.
 - `cx.settle_for(&pool, cells)`: settle what these cells need.
+- `Scope: Eq`: whether two name the same scope.
 - `cx.at_root`: make a cell that outlives the scope being built.
 - `cx.is_alive`, and `cx.cell_of` to name one key's cell for `explain`,
   `is_observed` and `on_change`.

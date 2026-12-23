@@ -2,7 +2,7 @@
 //! was made, whoever reads it first and whenever it runs again.
 use craft_ui::env::{self, EnvKey};
 use craft_ui::prelude::*;
-use craft_ui::rx::show;
+use craft_ui::rx::{Page, Row, enter, show};
 use craft_ui::tasks::sleep;
 use std::{cell::{Cell, RefCell}, panic::{AssertUnwindSafe, catch_unwind}, rc::Rc};
 
@@ -193,4 +193,77 @@ fn a_cleanup() {
     on.set(false);
     let _ = app.frame();
     assert_eq!(seen.get(), 3);
+}
+
+/// What a part's handle makes, from inside another: under the part's own
+/// values, not those where the handle was used.
+#[test]
+fn what_is_made_in_an_owner() {
+    let mut app = Harness::rx(300.0, 200.0, move |cx| {
+        let made = cx.input(None);
+        column()
+            .child(env::provide(Density, 2, move |cx: &mut Ui| {
+                let this = cx.this();
+                env::provide(Density, 3, move |cx: &mut Ui| {
+                    cx.effect(|_| 0u8, move |cx, _| { enter(cx, this, |cx| { let d = cx.derive(|cx| density(cx)); cx[made] = Some(d); }); });
+                    text(|_| Text::data("inner"))
+                })
+            }))
+            .child(text(move |cx| Text::data(cx[made].map_or("none".into(), |d| cx[d].to_string()))))
+            .into()
+    });
+    let _ = app.frame();
+    assert_eq!(app.texts()[1], "2");
+}
+
+/// The same with a value the inner part owns, which goes with it.
+#[test]
+fn an_owner_outlives_what_an_inner_part_provided() {
+    let (on, n) = (HostCell::new(true), HostCell::new(0u32));
+    let (given, m) = (on.clone(), n.clone());
+    let mut app = Harness::rx(300.0, 200.0, move |cx| {
+        let (this, made, given, m) = (cx.this(), cx.input(None), given.clone(), m.clone());
+        let read = m.clone();
+        column()
+            .child(show(move |cx| given.get(cx)).then(move |Row { cx, .. }| {
+                let (word, m) = (cx.input(3u32), m.clone());
+                env::provide_rule(Density, move |cx| cx[word], move |cx: &mut Ui| {
+                    let m = m.clone();
+                    cx.effect(|_| 0u8, move |cx, _| {
+                        let m = m.clone();
+                        enter(cx, this, |cx| { let d = cx.derive(move |cx| m.get(cx) + density(cx)); cx[made] = Some(d); });
+                    });
+                    text(|_| Text::data("inner"))
+                }).into()
+            }))
+            .child(text(move |cx| { let _ = read.get(cx); Text::data(cx[made].map_or("none".into(), |d| cx[d].to_string())) }))
+            .into()
+    });
+    let _ = app.frame();
+    assert_eq!(app.texts(), ["inner", "1"]);
+    on.set(false);
+    let _ = app.frame();
+    n.set(10);
+    let _ = app.frame();
+    assert_eq!(app.texts(), ["11"]);
+}
+
+/// A list's next page is loaded as its first was, whoever asks for it.
+#[test]
+fn a_lists_next_page() {
+    let (seen, go) = (Rc::new(RefCell::new(Vec::new())), HostCell::new(false));
+    let (given, on) = (seen.clone(), go.clone());
+    let mut app = Harness::rx(300.0, 200.0, move |cx| {
+        let (seen, on) = (given.clone(), on.clone());
+        let items = cx.async_items(|_| 0u32, move |_, from: Option<u32>| { seen.borrow_mut().push(theme().dark); async move { Page::more(vec![1u32], from.unwrap_or(0) + 1) } });
+        column().child(env::provide(env::Theme, Theme::dark().into(), move |cx: &mut Ui| {
+            let on = on.clone();
+            cx.effect(move |cx| on.get(cx), move |cx, on| if on { items.load_more(cx) });
+            text(|_| Text::data("x"))
+        })).into()
+    });
+    app.advance(50.0);
+    go.set(true);
+    app.advance(50.0);
+    assert_eq!(*seen.borrow(), [false, false]);
 }

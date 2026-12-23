@@ -146,7 +146,7 @@ impl<'b> Ui<'b> {
             return view.downcast_ref::<View<K, V>>().expect("a store's view has its type").keyed.within();
         }
         // Made in the window's root: it lives as long as the window.
-        let keyed = self.0.at_root(|root| {
+        let make = |root: &mut Ctx<'static>| {
         let keyed: Keyed<'static, K, V> = root.keyed();
         for (key, value) in store.0.data.borrow().iter() { root.insert(keyed, key.clone(), value.clone()); }
         let view = Rc::new(View { store: store.0.clone(), keyed, seen: Cell::new(store.0.seq.get()) });
@@ -192,7 +192,9 @@ impl<'b> Ui<'b> {
         );
         VIEWS.with(|v| v.borrow_mut().push((id, view.clone() as Rc<dyn Mirror>, view as Rc<dyn core::any::Any>)));
         keyed
-        });
+        };
+        // Under no values: it outlives the part that asked for it first.
+        let keyed = with_none(|| self.0.at_root(make));
         keyed.within()
     }
 }

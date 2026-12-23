@@ -191,6 +191,8 @@ pub struct Scope<B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::St
 
 impl<B: Brand> Clone for Scope<B> { fn clone(&self) -> Self { *self } }
 impl<B: Brand> Copy for Scope<B> {}
+impl<B: Brand> PartialEq for Scope<B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) } }
+impl<B: Brand> Eq for Scope<B> {}
 
 impl<M: Mode, B: Persistent> Cx<M, B> {
     /// Runs `build` in a new scope (under the scope being built, if any),
@@ -432,7 +434,7 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
         // SAFETY: the same type up to lifetimes; the outer brand only lets
         // `f` keep what outlives the outer scope, whose handles hold here.
         let outer = unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 't, 'q, A>>) };
-        outer.enter(scope, f)
+        A::outside(|| outer.enter(scope, f))
     }
 
     /// Runs `f` at the context's root, whatever scope is being built: what

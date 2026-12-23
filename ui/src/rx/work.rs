@@ -67,7 +67,8 @@ impl<'b> Latest<'b> {
         if let Some(old) = self.child.take() {
             cx.dispose(old);
         }
-        let (child, ()) = scope_raw(cx, self.parent, move |cx| run(cx, CancelGuard::new()));
+        // Under its own part's values, whoever asks for a new one.
+        let (child, ()) = self.parent.within(|| scope_raw(cx, self.parent, move |cx| run(cx, CancelGuard::new())));
         self.child.set(Some(child));
     }
 

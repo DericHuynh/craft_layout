@@ -81,8 +81,10 @@ pub trait EnvKey: Sized + 'static {
     where Self::Value: PartialEq {
         crate::rx::view(move |cx| {
             let cell = cx.derive(rule);
-            // SAFETY: the cell is this scope's; everything that reads it below
-            // is built in this scope's children, which go before it.
+            // SAFETY: the cell is this scope's; everything that reads it is
+            // built below in this scope's children, which go before it: what
+            // they make in a part outside runs with that part's values
+            // (`enter`), not this one.
             let cell: crate::rx::Derived<'static, Self::Value> = unsafe { crate::rx::erase(cell) };
             crate::rx::provide_with(Provided::<Self>::Cell(cell), children)
         })

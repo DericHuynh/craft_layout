@@ -298,9 +298,26 @@ pub type Which<'b, K> = craft_planes::Which<K, Brand<'b>, ()>;
 pub type Scope<'b> = craft_planes::Scope<Brand<'b>>;
 /// Where a component is, for [`enter`]: its scope, or the root. Only the
 /// component gives it ([`Ui::this`]), so what is made in it holds nothing
-/// that ends before it does.
+/// that ends before it does; and it runs with the values provided there,
+/// which this keeps too (`None`: none).
 #[derive(Clone, Copy)]
-pub struct Owner<'b>(Option<Scope<'b>>);
+pub struct Owner<'b> { scope: Option<Scope<'b>>, contexts: Option<&'b Contexts> }
+
+crate::local::window_local! {
+    /// The last owner given: asked for again there (by a handler, each time
+    /// it runs), it is given again, and its values are kept once.
+    static OWNER: core::cell::Cell<Option<Owner<'static>>> = core::cell::Cell::new(None);
+}
+
+impl Owner<'_> {
+    /// `f` with the values provided where it is.
+    fn within<R>(self, f: impl FnOnce() -> R) -> R {
+        match self.contexts {
+            Some(contexts) => with_captured(contexts, f),
+            None => with_none(f),
+        }
+    }
+}
 /// A child scope (`show`'s branch, a list's row): to end it.
 pub type Child<'b> = craft_planes::Child<Brand<'b>>;
 /// A handler's id: kept by the element graph and called from the root
@@ -441,7 +458,18 @@ impl<'b> Ui<'b> {
     where R::Out: 'b { self.0.derive(f) }
     /// This component's place, for [`enter`]: to make things in it again
     /// from a handler or an effect.
-    pub fn this(&self) -> Owner<'b> { Owner(self.0.this()) }
+    pub fn this(&mut self) -> Owner<'b> {
+        let (scope, contexts) = (self.0.this(), captured());
+        // Nothing is made in a scope that has ended (this is its cleanup).
+        if contexts.is_empty() || scope.is_some_and(|s| !self.0.is_live(s)) { return Owner { scope, contexts: None }; }
+        // SAFETY: read below only where it is of this scope, alive.
+        let last: Option<Owner<'b>> = unsafe { erase(OWNER.with(|o| o.get())) };
+        if let Some(last) = last && last.scope == scope && last.contexts.is_some_and(|c| Rc::ptr_eq(c, &contexts)) { return last; }
+        let this = Owner { scope, contexts: Some(self.alloc(contexts)) };
+        // SAFETY: as above.
+        OWNER.with(|o| o.set(unsafe { erase(Some(this)) }));
+        this
+    }
     /// A derived cell whose rule edits its value in place
     /// ([`Ctx::derive_in_place`]).
     #[track_caller]
@@ -690,19 +718,19 @@ pub(crate) fn after_settle(id: HandlerId<()>) { SETTLED.with(|s| s.borrow_mut().
 /// });
 /// ```
 pub fn enter<'b, 'c, R>(cx: &mut Ctx<'c>, owner: Owner<'b>, f: impl FnOnce(&mut Ui<'b>) -> R) -> Option<R> where 'b: 'c {
-    match owner.0 {
-        Some(s) => cx.enter_outer(s, |cx| f(ui(cx))),
+    match owner.scope {
+        Some(s) => cx.enter_outer(s, |cx| owner.within(|| f(ui(cx)))),
         // The root's: what `f` makes lives as long as the window.
         // SAFETY: an owner with no scope comes only from a component at the
         // root (`Ui::this`), so `'b` is the root's own.
-        None => Some(cx.at_root(|root| f(ui(unsafe { &mut *(root as *mut Ctx<'static> as *mut Ctx<'b>) })))),
+        None => Some(cx.at_root(|root| owner.within(|| f(ui(unsafe { &mut *(root as *mut Ctx<'static> as *mut Ctx<'b>) }))))),
     }
 }
 
 /// A child scope under `parent`, its build given
 /// the engine's context (`Sub`'s).
 fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Owner<'b>, build: impl for<'c> FnOnce(&mut Cx<Local, SubBrand<'c, 'b>>) -> R) -> (Child<'b>, R) {
-    match parent.0 {
+    match parent.scope {
         Some(p) => cx.scope_in(p, build),
         None => cx.scope(build),
     }

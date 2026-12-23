@@ -27,6 +27,7 @@ impl Around for At {
         f()
     }
     fn rule<'r, 's, 'p, M: Mode, R>(&self, _: &Cx<M, Fresh<'r, 's, 'p, At>>, f: impl FnOnce() -> R) -> R { self.run(f) }
+    fn outside<R>(f: impl FnOnce() -> R) -> R { At(0).run(f) }
 }
 
 /// `what` ran, and where.
@@ -122,6 +123,21 @@ fn every_kept_closure_runs_within_where_it_was_made() {
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
     let ran: BTreeSet<_> = seen.iter().map(|s| s.0).collect();
     assert_eq!(ran.len(), 40, "{ran:?}");
+}
+
+/// What a scope inside another makes there is within nothing of its own.
+#[test]
+fn an_outer_scope_is_entered_within_nothing() {
+    // SAFETY: no handle leaves it.
+    let mut root = unsafe { __fresh_root::<At>() };
+    root.scope(|cx| {
+        let outer = cx.this().unwrap();
+        cx.scope(|cx| {
+            NOW.set(3);
+            let made = cx.enter_outer(outer, |cx| cx.derive(|_| NOW.get())).unwrap();
+            assert_eq!((cx[made], NOW.get()), (0, 3));
+        });
+    });
 }
 
 /// A rule that unwinds leaves what is around it as it was.

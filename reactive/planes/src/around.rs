@@ -15,6 +15,9 @@ pub trait Around: Sized + 'static {
     fn run<R>(&self, f: impl FnOnce() -> R) -> R;
     /// `f`, a run of a rule (or its part for some entries), within it.
     fn rule<'r, 's, 'p, M: Mode, R>(&self, cx: &Cx<M, Fresh<'r, 's, 'p, Self>>, f: impl FnOnce() -> R) -> R;
+    /// `f`, run in a scope outside the one running (`enter_outer`), within
+    /// nothing: what is around here may go before that scope does.
+    fn outside<R>(f: impl FnOnce() -> R) -> R;
 }
 
 impl Around for () {
@@ -24,4 +27,6 @@ impl Around for () {
     fn run<R>(&self, f: impl FnOnce() -> R) -> R { f() }
     #[inline(always)]
     fn rule<'r, 's, 'p, M: Mode, R>(&self, _: &Cx<M, Fresh<'r, 's, 'p, ()>>, f: impl FnOnce() -> R) -> R { f() }
+    #[inline(always)]
+    fn outside<R>(f: impl FnOnce() -> R) -> R { f() }
 }
