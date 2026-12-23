@@ -73,3 +73,22 @@ fn an_app_opens_a_window_whose_close_hooks_are_its_own() {
     main.harness().click(Win::Open);
     assert_eq!(take_window_requests().len(), 1, "the main window works after the other closed");
 }
+
+/// A handler's id names a place of its own window. Another window's there
+/// takes no event of another type.
+#[test]
+fn a_handlers_id_reaches_no_other_handler_of_another_window() {
+    use craft_ui::rx::HandlerId;
+    use std::{cell::Cell, rc::Rc};
+    thread_local! { static ID: Cell<Option<HandlerId<String>>> = const { Cell::new(None) }; }
+    let _a = Harness::rx(100.0, 100.0, |cx| { ID.set(Some(cx.handler(|_, _: &String| ()))); text(|_| Text::data("a")).into() });
+    let (called, got) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(0u64)));
+    let (said, given) = (called.clone(), got.clone());
+    let _b = Harness::rx(100.0, 100.0, move |cx| {
+        for _ in 0..8 { let given = given.clone(); cx.handler(move |_, n: &u64| given.set(*n)); }
+        let id = ID.get().unwrap();
+        said.set(cx.call(id.within(), &String::from("an event of the first window")));
+        text(|_| Text::data("b")).into()
+    });
+    assert_eq!((called.get(), got.get()), (false, 0));
+}

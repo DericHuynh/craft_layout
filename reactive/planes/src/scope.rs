@@ -140,8 +140,9 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
 /// retired), its slots that held a value then, and those freed already.
 struct Buried { f: u32, kind: Kind, present: Plane, dead: Plane }
 
-/// A handler's closure, its event type erased (its id carries it).
-type HandlerFn<M, B> = Box<dyn Fn(&mut Cx<M, B>, *const ())>;
+/// A handler's closure: whether it ran, which it does given an event of its
+/// type (a host's id of another window's may name it with another).
+type HandlerFn<M, B> = Box<dyn Fn(&mut Cx<M, B>, &dyn core::any::Any) -> bool>;
 
 struct HandlerRec<M: Mode, B: Brand> { scope: u32, generation: u32, f: Option<HandlerFn<M, B>> }
 
@@ -282,10 +283,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// ([`Cx::call`]) with an event. The id goes stale when the scope ends.
     pub fn handler<E: 'static>(&mut self, f: impl Fn(&mut Self, &E) + Holds<M> + Outlives<B>) -> Handler<E, B> {
         let around = B::Around::here();
-        let f: Box<dyn Fn(&mut Self, *const ()) + '_> = Box::new(move |cx, e| around.run(|| hot::call(|| f(cx, unsafe { &*(e as *const E) }))));
+        let f: Box<dyn Fn(&mut Self, &dyn core::any::Any) -> bool + '_> = Box::new(move |cx, e| e.downcast_ref::<E>().map(|e| around.run(|| hot::call(|| f(cx, e)))).is_some());
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
-        let f: HandlerFn<M, B> = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Self, *const ()) + '_>, HandlerFn<M, B>>(f) };
+        let f: HandlerFn<M, B> = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Self, &dyn core::any::Any) -> bool + '_>, HandlerFn<M, B>>(f) };
         let (index, generation, stamp) = self.add_handler(f);
         Handler { index, generation, stamp, _e: PhantomData }
     }
@@ -335,9 +336,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let mut run = Running { cx, f: Some(f), index: h.index, generation: h.generation };
             let Running { cx, f, .. } = &mut run;
             let f = f.as_ref().expect("taken as it ends");
-            cx.transaction(|cx| f(cx, event as *const E as *const ()));
-        });
-        true
+            cx.transaction(|cx| f(cx, event))
+        })
     }
 
     /// Whether handler `h` can still be called (its scope has not ended).
