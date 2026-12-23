@@ -56,9 +56,9 @@ struct (62) · trait (31) · function (15) · enum (8) · type_alias (1) · cons
 - **struct** `Handler` — methods (2) unscoped, within
 - **struct** `Input` — methods (4) depend_on, get, with, within · implements Depend, Handle, Index, IndexMut, LensPlace, LensPlaceMut, Lives, Settable
 - **struct** `Joined`
-- **struct** `Keyed` — methods (3) entry, incremental, within · implements ByKey, Collection, Depend, Lives, MapSource
+- **struct** `Keyed` — methods (3) entry, incremental_iter, within · implements ByKey, Collection, Depend, Lives, MapSource
 - **struct** `Lens` — methods (1) parts · implements Index, IndexMut
-- **struct** `Map` — methods (2) incremental, within · implements ByKey, Depend, Lives, MapOf, MapSource
+- **struct** `Map` — methods (2) incremental_iter, within · implements ByKey, Depend, Lives, MapOf, MapSource
 - **struct** `MapChain` — methods (19) collect, count, filter, filter_map, fold, fold_with, group_by, inspect, map, max, min, product, reduce, rev, skip, sort_by, sort_by_key, sum, take
 - **struct** `Members` — methods (3) count, get, is
 - **struct** `Mismatch` — fields site, family, slot
@@ -69,8 +69,8 @@ struct (62) · trait (31) · function (15) · enum (8) · type_alias (1) · cons
 - **struct** `Ordered` — methods (12) collect, filter, filter_map, first, inspect, last, map, nth, position_of, rev, skip, take
 - **struct** `Part` — methods (4) capacity, is_empty, len, push · implements Drop
 - **struct** `Pool` — methods (14) each_distinct, each_distinct_checked, each_sorted, fill, from_rayon, machine, map, map_with, new, of, run, scope, threads, worker
-- **struct** `ProjectedMap` — methods (2) incremental, within · implements ByKey, Depend, Lives, MapOf, MapSource
-- **struct** `Projection` — methods (2) incremental, within · implements ByKey, Collection, Depend, Lives, MapSource
+- **struct** `ProjectedMap` — methods (2) incremental_iter, within · implements ByKey, Depend, Lives, MapOf, MapSource
+- **struct** `Projection` — methods (2) incremental_iter, within · implements ByKey, Collection, Depend, Lives, MapSource
 - **struct** `Resource` — methods (2) cell, within · implements Handle, Index, LensPlace, LensPlaceMut, Lives
 - **struct** `Same` — implements Stage
 - **struct** `Scope` — implements Dispose, Parent
@@ -153,9 +153,9 @@ struct (62) · trait (31) · function (15) · enum (8) · type_alias (1) · cons
 
 ## `craft_ui`
 
-struct (467) · function (388) · enum (218) · trait (99) · constant (38) · type_alias (36) · macro (7) · static (1)
+struct (469) · function (388) · enum (218) · trait (99) · constant (38) · type_alias (36) · macro (7) · static (1)
 
-1254 items at 1586 paths. Of these, 44 have multiple paths outside the prelude.
+1256 items at 1588 paths. Of these, 44 have multiple paths outside the prelude.
 
 ### `craft_ui`
 
@@ -765,7 +765,7 @@ struct (467) · function (388) · enum (218) · trait (99) · constant (38) · t
 - **function** `div` — () *(also `craft_ui::prelude::div`)*
 - **function** `dynamic` — (key, build) *(also `craft_ui::prelude::dynamic`)*
 - **function** `dynamic_element` — (key, build) *(also `craft_ui::prelude::dynamic_element`)*
-- **function** `enter` — (cx, scope, f)
+- **function** `enter` — (cx, owner, f)
 - **function** `for_each` — (items) *(also `craft_ui::prelude::for_each`)*
 - **function** `for_each_in` — (shown) *(also `craft_ui::prelude::for_each_in`)*
 - **function** `grid` — () *(also `craft_ui::prelude::grid`)*
@@ -825,10 +825,12 @@ struct (467) · function (388) · enum (218) · trait (99) · constant (38) · t
 - **struct** `ListHandle` — methods (13) at_end, content_height, extent, focus, index_of, is_empty, len, scroll_by, scroll_to, scroll_to_end, viewport_height, visible, visible_keys
 - **struct** `Listen` — implements On
 - **struct** `Live` — methods (4) is_closed, is_loading, latest, reload *(also `craft_ui::prelude::Live`)*
+- **struct** `Made`
 - **struct** `MouseDown` — implements On *(also `craft_ui::prelude::MouseDown`)*
 - **struct** `MouseMove` — implements On *(also `craft_ui::prelude::MouseMove`)*
 - **struct** `MouseUp` — implements On *(also `craft_ui::prelude::MouseUp`)*
 - **struct** `Outer` — implements Place, PlaceMut
+- **struct** `Owner`
 - **struct** `Page` — fields items, cursor · methods (2) last, more
 - **struct** `Presence` — methods (2) leaving, progress *(also `craft_ui::prelude::Presence`)*
 - **struct** `Resource` — fields value, pending · methods (7) is_fetching, is_loading, is_pending, latest, loaded, loading, reload
@@ -848,7 +850,7 @@ struct (467) · function (388) · enum (218) · trait (99) · constant (38) · t
 - **struct** `Text` — methods (9) data, element, into_words, is_untranslated, part, spans, style_arg, untranslated, words · implements Deref, From *(also `craft_ui::prelude::Text`)*
 - **struct** `Tops`
 - **struct** `Typed` — implements On *(also `craft_ui::prelude::Typed`)*
-- **struct** `Ui` — methods (59) action, animated, animated_from, animated_with, async_items, async_items_cancellable, atomic, atomic_with, bounds_cell, caret_places_cell, catch, count, derive, distinct, effect, emit, enable, filter, filter_narrowing, first, focus_handle, group_by, handler, join, keyed, loading, map, members, model_ref, node_ref, on_close_request, on_open, on_settled, optimistic, partition, place, reader, reader_with, resource, resource_cancellable, resource_with_policy, scroll_handle, scroll_range_cell, select, shared, sort_by, spawn_cancellable, spawn_task, start_action, stream, subscribe, sum, task, translated_draft, translated_input, when_ready, which, window, window_below · implements Deref, DerefMut *(also `craft_ui::prelude::Ui`)*
+- **struct** `Ui` — methods (66) action, animated, animated_from, animated_with, async_items, async_items_cancellable, atomic, atomic_with, bounds_cell, caret_places_cell, catch, count, derive, derive_in_place, distinct, effect, emit, enable, family, filter, filter_narrowing, first, focus_handle, group_by, handler, join, keyed, loading, map, members, model_ref, node_ref, on_change, on_close_request, on_open, on_settled, optimistic, partition, place, project, reader, reader_with, recursive_family, resource, resource_cancellable, resource_with_policy, scroll_handle, scroll_range_cell, select, shared, sort_by, spawn_cancellable, spawn_task, start_action, stream, subscribe, sum, task, this, translated_draft, translated_input, when_ready, which, window, window_below, writable · implements Deref, DerefMut *(also `craft_ui::prelude::Ui`)*
 - **struct** `View` — methods (4) empty, provide, provide_rule, refine · implements From, Styled *(also `craft_ui::prelude::View`)*
 - **struct** `VirtualIn` — methods (2) row, template
 - **struct** `Wheel` — implements On *(also `craft_ui::prelude::Wheel`)*
