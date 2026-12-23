@@ -267,3 +267,23 @@ fn a_lists_next_page() {
     app.advance(50.0);
     assert_eq!(*seen.borrow(), [false, false]);
 }
+
+/// A provided value that nothing keeps goes as its part has mounted, and
+/// may read what is provided there.
+#[test]
+fn a_provided_value_reads_the_context_as_it_goes() {
+    struct Reads(Rc<Cell<u32>>);
+    impl Drop for Reads {
+        fn drop(&mut self) { let _ = craft_ui::theme::theme(); self.0.set(self.0.get() + 1); }
+    }
+    struct Held;
+    impl EnvKey for Held {
+        type Value = Option<Rc<Reads>>;
+        fn default() -> Self::Value { None }
+    }
+    let gone = Rc::new(Cell::new(0));
+    let reads = Rc::new(Reads(gone.clone()));
+    let app = Harness::rx(100.0, 100.0, move |_| env::provide(Held, Some(reads), |_| ()));
+    drop(app);
+    assert_eq!(gone.get(), 1);
+}

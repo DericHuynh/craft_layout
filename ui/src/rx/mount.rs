@@ -76,7 +76,9 @@ impl Work<'_> {
         match self {
             Work::Mount(..) | Work::Remove(_) => {}
             Work::RestoreOwner(owner) => PART_OWNER.with(|o| o.set(owner)),
-            Work::RestoreContexts(contexts) => CONTEXTS.with(|c| *c.borrow_mut() = contexts),
+            // The last use of a value provided may be this: it may look what is
+            // provided here up as it goes.
+            Work::RestoreContexts(contexts) => drop(CONTEXTS.with(|c| c.replace(contexts))),
             Work::RestoreIdScope(scope) => ID_SCOPE.with(|s| s.set(scope)),
             Work::RestoreOpener(opener) => OPENER.with(|o| o.set(opener)),
             Work::RestoreStyle(style) => VIEW_STYLE.with(|s| *s.borrow_mut() = style),
