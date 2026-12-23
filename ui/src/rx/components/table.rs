@@ -1764,7 +1764,8 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     }
     if let Some(z) = zone {
         line = z.row_with_touch_selection(cx, line, k.clone(), me, touch_select.as_ref().map(|select| select.accepts));
-        if let Some(hint) = z.hint(crate::rx::outer(cx), &k) { line = line.aria_description(hint); }
+        let key = k.clone();
+        line = line.aria_description_with(move |cx| z.hint(crate::rx::outer(cx), &key).unwrap_or_default());
     }
     if checks || touch_checks.is_some() {
         let mut column = check_box().role(if is_treegrid { Role::GridCell } else { Role::Cell }).aria_structure(Structure { col_index: Some(1), ..Structure::default() });

@@ -1010,7 +1010,8 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     item = item.node_ref(me);
     if let Some(z) = zone {
         item = z.row(cx, item.inert(move |cx| z.keyboard_targets_root(crate::rx::outer(cx))), key.clone(), me);
-        if let Some(hint) = z.hint(crate::rx::outer(cx), &key) { item = item.aria_description(hint); }
+        let k = key.clone();
+        item = item.aria_description_with(move |cx| z.hint(crate::rx::outer(cx), &k).unwrap_or_default());
     }
     let (s, o, l, f) = (is_selected.clone(), is_off.clone(), level.clone(), is_focused.clone());
     item = item.style_with(move |cx, mut s2| {

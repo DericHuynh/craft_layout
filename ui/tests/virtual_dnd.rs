@@ -2,7 +2,7 @@ use craft_ui::{
     app::Harness,
     input::{Host, Input},
     prelude::*,
-    rx::{self, components::{Button, DropZone, Listbox}, drag::DragAndDrop},
+    rx::{self, components::{Button, DropZone, Listbox, Table, Tree, TreeItem}, drag::DragAndDrop},
     script::Check,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -75,6 +75,35 @@ fn touch_hints_match_accessible_drag_and_drop_actions() {
     send(&mut app, "a11y-activate:@Source");
     assert_eq!(focus(&app), "Source");
     Check::announced("Drop canceled.").holds(&app).unwrap();
+}
+
+/// A row says how to drag it only while it can be dragged.
+#[test]
+fn a_rows_drag_hint_follows_the_rule() {
+    let mut app = Harness::rx(580.0, 480.0, |cx| {
+        let fixed = cx.input(false);
+        let focused = cx.input(None::<u8>);
+        let rows = cx.keyed::<u8, &'static str>();
+        cx.insert(rows, 1, "Cell");
+        rx::column()
+            .child(Button::new(t("Fix")).on_click(move |cx| cx[fixed] = !cx[fixed]))
+            .child(Listbox::labeled(|_, _: &u8| t("Option")).items([0])
+                .drag_and_drop(DragAndDrop::new().draggable(|_, _| true).disabled_when(move |cx| cx[fixed])))
+            .child(Tree::new(focused, |_| vec![TreeItem::new(0, t("Branch"))])
+                .drag_and_drop(DragAndDrop::new().draggable(|_, _| true).disabled_when(move |cx| cx[fixed])))
+            .child(rx::div().h(px(160.0)).child(Table::new(rows).row_label(|_, _| t("Row"))
+                .column(|c| c.text(t("Name"), |_, name| t(name)))
+                .drag_and_drop(DragAndDrop::new().draggable(|_, _| true).disabled_when(move |cx| cx[fixed]))))
+            .into()
+    });
+    for hint in ["Press Enter to start dragging.", "", "Press Enter to start dragging."] {
+        for (role, name) in [(Role::Option, "Option"), (Role::TreeItem, "Branch"), (Role::Row, "Row")] {
+            let nodes = app.accessibility();
+            let row = nodes.iter().find(|n| n.role == role && n.name == name).unwrap_or_else(|| panic!("{name} in {nodes:#?}"));
+            assert_eq!(row.description, hint, "{name}");
+        }
+        app.click("Fix");
+    }
 }
 
 #[test]
