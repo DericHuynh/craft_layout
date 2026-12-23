@@ -1862,7 +1862,8 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             cell = cell.style_with(move |cx, style| {
                 let level = tree.read(crate::rx::outer(cx), |outline| outline.level(&key).unwrap_or(1));
                 let inset = crate::style::px(12.0 + 16.0 * level.saturating_sub(1) as f32);
-                if rtl { style.pr(inset) } else { style.pl(inset) }
+                // (Right to left, the layout mirrors it.)
+                style.pl(inset)
             });
             let open_key = k.clone();
             let branch = move |cx: &Ctx<'c>| tree.branch(crate::rx::outer(cx), &open_key);

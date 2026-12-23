@@ -742,3 +742,24 @@ fn filtering_moves_the_cursor_without_painting_a_second_selection() {
     assert_row(&app, "Maya", true);
     assert_row(&app, "Noor", false);
 }
+
+/// A level deeper is further in from where the row starts.
+#[test]
+fn tree_rows_are_indented_from_their_start() {
+    use craft_ui::rx::components::TableTree;
+    for rtl in [false, true] {
+        let app = Harness::rx(300.0, 200.0, move |cx| {
+            let rows = cx.keyed::<u8, u8>();
+            cx.insert(rows, 0, 0);
+            cx.insert(rows, 1, 1);
+            Table::new(rows)
+                .tree(TableTree::new(0, |_| vec![(0, None), (1, Some(0))]).default_expanded([0]))
+                .rtl(rtl)
+                .column(|c| c.text(t("Name"), |_, row| Text::data(["Outer", "Inner"][*row as usize])).width(px(200.0)))
+                .into()
+        });
+        let ink = |name: &str| app.text_inks().into_iter().find(|(text, _)| text == name).expect("a row's name").1;
+        let from_start = |name| if rtl { 300.0 - ink(name).right() } else { ink(name).x };
+        assert!((from_start("Inner") - from_start("Outer") - 16.0).abs() < 0.1, "rtl {rtl}: {} and {}", from_start("Outer"), from_start("Inner"));
+    }
+}
