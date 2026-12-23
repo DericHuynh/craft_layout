@@ -101,17 +101,10 @@ fn audited(page: &mut Page, at: &str, out: &mut Vec<Finding>) {
 
 /// Tab from the page's top reaches every control on the stage.
 fn tab_reaches_the_stage(page: &mut Page, at: &str, out: &mut Vec<Finding>) {
-    let nodes = page.nodes();
-    // In the stage's subtree (not only over it: a bar above can overlap it).
-    let in_stage = |n: &A11yNode| {
-        let mut at = Some(n);
-        while let Some(node) = at {
-            if node.key().as_deref() == Some("Ids::Stage") { return true }
-            at = node.parent.and_then(|p| nodes.iter().find(|m| m.id == p));
-        }
-        false
-    };
-    let stops: Vec<u64> = nodes.iter().filter(|n| audit::tab_stop(n) && in_stage(n)).map(|n| n.id).collect();
+    // By place: the stage is no node of the accessibility tree. The story
+    // has just opened, so nothing else lies over it.
+    let stage = page.bounds("#Ids::Stage");
+    let stops: Vec<u64> = page.nodes().iter().filter(|n| audit::tab_stop(n) && inside(&n.bounds, &stage)).map(|n| n.id).collect();
     if stops.is_empty() { return }
     let all = page.nodes().iter().filter(|n| audit::tab_stop(n)).count();
     let mut seen = Vec::new();
