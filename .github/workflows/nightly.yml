@@ -50,7 +50,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: reactive/planes
-      - run: cargo test --release --locked --no-fail-fast --features oracle,diagnostics --test model --test differential --test async --test parallel --test random_holds --test random_flush_in --test random_models --test random_panics --test random_rows --test random_shapes --test random_writable --test random_screens --test random_chains --test random_chain_reads --test random_windows --test random_group_panics --test random_holds_apart --test group_by
+      - run: cargo test --release --locked --no-fail-fast --features oracle,diagnostics --test model --test differential --test async --test parallel --test random_holds --test random_flush_in --test random_models --test random_panics --test random_rows --test random_shapes --test random_writable --test random_screens --test random_chains --test random_chain_reads --test random_windows --test random_group_panics --test random_holds_apart --test insertion_order --test group_by
         env:
           SEEDS: 20000
 
@@ -74,6 +74,7 @@ jobs:
           --test poll_aliases_future --test removed_entrys_slot_marked_through_a_stale_borrow
           --test settle_rules_that_stop --test uninit_drop_after_panic
           --test landed_answer_read_in_a_future --test group_by
+          --test insertion_order
 
   proofs:
     name: Verus
