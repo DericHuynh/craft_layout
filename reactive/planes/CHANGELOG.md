@@ -91,8 +91,6 @@ Memory:
 
 Memory safety:
 
-- A value read outside rules under a hold could be dropped while still
-  borrowed, when the hold ended between two reads.
 - A map's rule that asked its own collection for a missing key was undefined
   behaviour once the collection had about a hundred keys.
 - `h.get()` in a future could read an answer that had landed and was not
@@ -135,13 +133,6 @@ Wrong values:
   old value.
 - `is_pending` of a cell not run yet said yes to one that answers at once.
 - A handler that panicked never ran again.
-- Under a hold, a cell over an input and its answer, read outside rules right
-  after the write, showed the new question with the old answer. An effect over
-  the two was given the same value twice when the input went away and back.
-- `loading` and `try_read` over a cell that stopped could keep the fallback
-  once it had its value again, or never show it. `is_pending` and
-  `is_fetching` of a derived cell were not always told of a new question, or
-  of an answer equal to the last.
 - A sum, count or other fold of a chain whose stages read a cell untracked
   went wrong when an entry changed after that cell had.
 - A `which` or `members` whose choice asks another one sees it move. A write

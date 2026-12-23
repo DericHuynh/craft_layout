@@ -4,7 +4,8 @@
 //! `cx.first`), a row per entry ([`for_each_in`](super::for_each_in)).
 //!
 //! Queries compose: `let open = cx.filter(issues, |_, i| i.open);` then
-//! `cx.sort_by(open, |_, i| i.prio)` is the open issues by priority. A filter keeps its source's order; a
+//! `cx.sort_by(open, |_, i| i.prio)` is the open issues by priority. A filter
+//! keeps its source's order (over a whole collection, its keys' order); a
 //! sort orders by its own key first and its source's order after (a
 //! stable sort). However built, a selection is one pick per entry, kept
 //! per changed entry.

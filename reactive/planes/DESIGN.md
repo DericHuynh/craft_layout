@@ -810,14 +810,7 @@ it. A
 first load (no answer yet) is loading, not a hold. While a hold is open,
 an effect over held work (a new question in flight, an answer not
 committed, an input that asked) waits and applies once at commit, and a
-read outside rules of a cell under it shows its last value. So does one
-right after the write, before any flush: the cell's own run asks, and the
-value it replaces is set aside (`Tasks::last`), put in its slot for the read
-and taken out when the context is next borrowed mutably. Rules find the
-newest, so a question over the cell follows it. A cell edited in place has
-nothing to set aside: the async cells it read last ask first, and it is held
-then. An effect that waits is compared with the value it was delivered last.
-A read outside rules is
+read outside rules of a cell under it shows its last value. That read is
 told apart without a test of its own: outside rules in a context with
 async cells, `running` is `OUTA` (not `NONE`), and the read takes the
 branch `settle`'s threads take (a `has_async` test there cost 0.7 to 1.1%
@@ -831,8 +824,7 @@ fallback.
 
 Differences from Solid by design
 - Writes show within their tick (no microtask batching): a read right
-  after a write returns it. A cell that joins the input with an answer to it
-  is held from that read on.
+  after a write returns it.
 - An input is never held: read outside rules, it is its latest write.
   What a host draws comes from cells derived from it, and those are held;
   the input itself is where writes happen, and the code reading it
@@ -869,9 +861,19 @@ at seed 0. Other builds have none of it.
   still read its fields, the exact sum of floats, first reads of long chains.
 - An unsigned `sum` near its type's maximum may overflow midway through an
   update in a debug build, though the total would fit.
-- Under a hold, a cell first computed in it over the input that asked shows
-  the new question with the committed answer (it has no value from before),
-  and what a future asks only after an `await` is not known to the hold.
+- Known faults of async cells and holds, whose design is under review:
+  - Under a hold, with no flush between a write and a read outside rules, the
+    read may show the new question with the old answer. An effect over a plain
+    async cell and its input may be delivered the same value twice when the
+    input goes away and back during the hold (over a `resource` it is not).
+  - A borrow from a read outside rules may dangle when the hold ends in a
+    later read (a question answered at once) before the context is next
+    borrowed mutably.
+  - `loading` and `try_read` may keep the fallback when the cell that stopped
+    comes back to its value another way, and `is_pending` in a rule its answer.
+  - `reload` of one resource may lose its last answer while a rule reads it
+    with another that has none yet. What `unheld` gives in a rule may depend
+    on what was read before.
 - An effect that writes what a `which` or `members` chooses by: a later effect
   of the same round that asks it may be told the new input with the old
   answer, and the right one in the next round.
