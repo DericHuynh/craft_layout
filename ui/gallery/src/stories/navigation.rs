@@ -459,7 +459,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // The few files as they are: not the long list, nor the ones that change.
     let small = move |cx: &rx::Ctx<'b>| !cx[long] && !cx[moves] && !cx[lazy];
     let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], !cx[long] && cx[moves], !cx[long] && cx[lazy], cx[controls]), (cx[described], cx[boxes], small(cx) && cx[links], cx[on_release], cx[demo], cx[replace], cx[drag_selection]));
-    let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
+    let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if !cx[drag_selection] && cx[demo] == 0 && cx[controls] > 0 { 460.0 } else { 300.0 })))
         .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace, drag_selection))| {
             if drag_selection { return tree_drag_selection_demo(cx); }
             if matches!(demo, 6 | 7) { return tree_loading_demo(cx, demo == 7); }

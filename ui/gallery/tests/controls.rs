@@ -1,11 +1,12 @@
-//! Every control of every story, in every state of the story it is
-//! offered in:
+//! Every control of every story, in the story as it opens and in every
+//! state one turn from there in which it is offered:
 //!
 //! - turning it changes something: what the stage or an overlay shows or
 //!   says to assistive technology, at once or, for an option that shows
 //!   only in use, once the component is used (`differ_in_use`). A control
 //!   that does nothing on a sample is not offered there
-//!   (`ArgControl::when`);
+//!   (`ArgControl::when`), and turned before the sample is chosen it
+//!   changes nothing there;
 //! - the code follows it: what changes the component changes its code;
 //! - every call in the code exists: a method of the type it is called on,
 //!   taking as many arguments, by ui/API_INVENTORY.md and the sources; and
@@ -27,6 +28,12 @@ const UNSEEN: &[(Story, &str, &str)] = &[
     (Story::Shortcuts, "Mac keys", "for the whole thread, so for both of the pages compared; tests/cases/actions.rs has it"),
     (Story::ContextMenu, "Mac keys", "as for Shortcuts; tests/cases/overlays.rs has it"),
 ];
+
+fn unseen(story: Story, arg: &str) -> bool { UNSEEN.iter().any(|(s, a, _)| *s == story && *a == arg) }
+
+/// Switches after which the others have nothing to act on, of every story
+/// or of one: at once, or after the first press.
+const SPENT: &[(Option<Story>, &str)] = &[(None, "disabled"), (Some(Story::Button), "loading"), (Some(Story::Button), "disable once pressed")];
 
 /// Controls that change the stage and leave the code as it is, and why.
 const QUIET: &[(Story, &str, &str)] = &[
@@ -209,6 +216,8 @@ fn differ_in_use(p: &mut Page, q: &mut Page, most: usize) -> Option<usize> {
     for i in 0..p.targets().len().min(24) {
         let targets = p.targets();
         let Some(&(_, at)) = targets.get(i) else { break };
+        // Now: what opens can hide it from assistive technology.
+        let text: Vec<_> = p.shown().iter().filter(|n| n.role == Role::Text && n.bounds.width > 0.0).map(center).collect();
         let over = |p: &Page| p.targets().into_iter().filter(|(id, _)| !targets.iter().any(|(t, _)| t == id)).map(|(_, at)| at).collect::<Vec<_>>();
         step!(|h| { h.hover(at); h.advance(1200.0) });
         step!(|h| { h.hover((2.0, 2.0)); h.advance(100.0) });
@@ -248,12 +257,12 @@ fn differ_in_use(p: &mut Page, q: &mut Page, most: usize) -> Option<usize> {
             step!(|h| { h.press(Key::Tab); h.advance(120.0) });
         }
         // The corners, the other controls and some of the text.
-        let text: Vec<_> = p.shown().iter().filter(|n| n.role == Role::Text && n.bounds.width > 0.0).map(center).collect();
         let beside = [(2.0, 2.0), (1278.0, 2598.0)].into_iter().chain(targets.iter().map(|(_, at)| *at).filter(|to| *to != at).take(8))
             .chain(text.iter().copied().step_by(text.len() / 6 + 1));
         for corner in beside {
             if over(p).is_empty() { step!(|h| { h.click(at); h.advance(700.0) }); }
-            step!(|h| { h.click(corner); h.advance(700.0) });
+            step!(|h| { h.pointer_down(corner); h.advance(16.0) });
+            step!(|h| { h.pointer_up(corner); h.advance(700.0) });
         }
         step!(|h| { h.press(Key::Escape); h.advance(700.0) });
         step!(|h| { h.click_with(at, command); h.advance(700.0) });
@@ -304,11 +313,38 @@ fn shows_in_use(story: Story, state: Option<&Turn>, turn: &Turn, back: Option<&T
     without.look() != with.look() || differ_in_use(&mut without, &mut with, usize::MAX).is_some()
 }
 
+/// The controls that `state` takes away and that still show in it once
+/// turned: made before `state`, they must leave it as it is alone.
+fn traces(story: Story, state: &Turn) -> Vec<String> {
+    let alone = Page::new(story, None).turns();
+    let mut page = Page::new(story, Some(state));
+    let offered = page.turns();
+    page.h.advance(400.0);
+    let shown = |page: &Page| page.look().lines().filter(|l| !l.starts_with("said ")).collect::<Vec<_>>().join("\n");
+    let look = shown(&page);
+    page.h.advance(400.0);
+    // One that moves is nowhere the same twice.
+    if shown(&page) != look { return Vec::new() }
+    alone.iter().filter(|(t, on, _)| !(t.kind == Kind::Option && *on) && !offered.iter().any(|(o, ..)| o.arg == t.arg)).filter_map(|(turn, ..)| {
+        let mut page = Page::new(story, Some(turn));
+        // It takes the state away.
+        if !page.turns().iter().any(|(t, ..)| t == state) { return None }
+        page.turn(state);
+        page.free();
+        page.rest();
+        // As old as the other: a page of rows takes its time.
+        page.h.advance(400.0);
+        (shown(&page) != look).then(|| turn.to_string())
+    }).collect()
+}
+
 /// What was found of one story.
 #[derive(Default)]
 struct Found {
     /// Controls that change nothing, not even in use.
     inert: BTreeSet<String>,
+    /// Controls that change a sample they are not offered on.
+    traces: BTreeSet<String>,
     /// Turns that change the component and not its code.
     quiet: BTreeSet<String>,
     /// Every code shown, and a state that shows it.
@@ -323,6 +359,7 @@ fn check(story: Story) -> Found {
         at += 1;
         let state = state.as_ref();
         let place = |turn: &dyn core::fmt::Display| match state { Some(state) => format!("{story:?}, {state}: {turn}"), None => format!("{story:?}: {turn}") };
+        if let Some(state) = state { found.traces.extend(traces(story, state).iter().map(|turn| place(turn))); }
         let mut page = Page::new(story, state);
         let code = page.code();
         found.codes.entry(code.clone()).or_insert_with(|| place(&"as it is"));
@@ -354,7 +391,7 @@ fn check(story: Story) -> Found {
                 if after != code { says = true } else if changed { quiet.push(place(turn)) }
                 found.codes.entry(after).or_insert_with(|| place(turn));
                 // A sample of its own: the other controls, there too.
-                if state.is_none() && (turn.kind == Kind::Option || page.turns().iter().map(|(t, ..)| &t.arg).ne(offered.iter().map(|(t, ..)| &t.arg))) {
+                if state.is_none() && (!SPENT.iter().any(|(s, a)| s.is_none_or(|s| s == story) && *a == arg) && !unseen(story, arg) && matches!(turn.kind, Kind::Switch | Kind::Option) || page.turns().iter().map(|(t, ..)| &t.arg).ne(offered.iter().map(|(t, ..)| &t.arg))) {
                     states.push(Some(turn.clone()));
                 }
                 if !moves && let Some(back) = back(turn) && page.turns().iter().any(|(t, ..)| *t == back) {
@@ -367,7 +404,7 @@ fn check(story: Story) -> Found {
             }
             if !says { quiet.push(place(&arg)); }
             if !QUIET.iter().any(|(s, a, _)| *s == story && a == &arg) { found.quiet.extend(quiet); }
-            if !seen && !UNSEEN.iter().any(|(s, a, _)| *s == story && a == &arg) {
+            if !seen && !unseen(story, arg) {
                 if !turns().filter(|(t, already, _)| t.kind != Kind::Option || !already).any(|(turn, ..)| shows_in_use(story, state, turn, back(turn).as_ref())) {
                     found.inert.insert(place(&arg));
                 }
@@ -401,6 +438,12 @@ fn lines(of: impl Fn(&Found) -> &BTreeSet<String>) -> (usize, String) {
 fn every_control_does_something_where_it_is_offered() {
     let (count, inert) = lines(|f| &f.inert);
     assert!(count == 0, "{count} controls do nothing where they are offered:\n{inert}");
+}
+
+#[test]
+fn a_control_not_offered_changes_nothing() {
+    let (count, traces) = lines(|f| &f.traces);
+    assert!(count == 0, "{count} controls change a sample they are not offered on:\n{traces}");
 }
 
 #[test]

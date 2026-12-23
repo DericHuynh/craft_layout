@@ -5817,7 +5817,7 @@ mod grid_list {
         play(Story::GridList, vec![
             s("click:drop by position", "Show a drag source and a receiving grid"),
             s("click:#Arg::GridLayout", "Lay out two items per line"),
-            s("click:a message", "Empty the receiving grid"),
+            s("click:a message", "Empty the receiving grid").check(C::contains("#Ids::Subject", "No animals")),
             s("drag:@Cat -> #Ids::Subject", "Drop on the empty grid").check(C::text("#Ids::DropTarget", "Dropped on the collection")),
         ]);
     }

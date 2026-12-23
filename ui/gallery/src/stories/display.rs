@@ -617,6 +617,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     let plans_shown = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
+    let rows = move |cx: &rx::Ctx<'b>| plans_shown(cx) && !cx[empty];
     Parts { canvas, code, controls: alloc::vec![
         ArgControl::new(Arg::Sample, TabBar::new(sample).pill().wrap().id(Arg::Sample)
             .tab(0, TableSample::Plans).tab(1, TableSample::Fruit).tab(2, TableSample::SearchNames)
@@ -625,10 +626,10 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
             .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles)
             .tab(15, TableSample::TouchSelection).tab(16, TableSample::FileHierarchy).tab(17, TableSample::InvoiceTotals).tab(18, TableSample::GroupedInvoices)),
-        text_arg(search, Arg::Search).when(plans_shown), bool_arg(checkboxes, Arg::Checkboxes).when(plans_shown), bool_arg(wrap, Arg::Wrap).when(plans_shown),
+        text_arg(search, Arg::Search).when(rows), bool_arg(checkboxes, Arg::Checkboxes).when(plans_shown), bool_arg(wrap, Arg::Wrap).when(plans_shown),
         bool_arg(empty, Arg::Empty).when(move |cx| cx[sample] < 7 && cx[sample] != 4),
-        bool_arg(cells, Arg::CellFocus).when(move |cx| cx[sample] < 7), bool_arg(rtl, Arg::Rtl).when(move |cx| matches!(cx[sample], 0 | 16)),
-        bool_arg(disabled, Arg::Disabled).when(plans_shown), bool_arg(drag, Arg::Reorder).when(plans_shown), bool_arg(keep, Arg::EscapeKeeps).when(plans_shown), bool_arg(on_release, Arg::OnRelease).when(plans_shown),
+        bool_arg(cells, Arg::CellFocus).when(move |cx| cx[sample] == 4 || cx[sample] < 7 && !cx[empty]), bool_arg(rtl, Arg::Rtl).when(move |cx| matches!(cx[sample], 0 | 16)),
+        bool_arg(disabled, Arg::Disabled).when(rows), bool_arg(drag, Arg::Reorder).when(plans_shown), bool_arg(keep, Arg::EscapeKeeps).when(move |cx| rows(cx) && cx[checkboxes]), bool_arg(on_release, Arg::OnRelease).when(move |cx| rows(cx) && !cx[drag]),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]).when(plans_shown),
     ] }
 }

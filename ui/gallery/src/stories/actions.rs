@@ -691,7 +691,7 @@ fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let paste = if cx[paste] { "\n    .on_paste(|cx, text| cx[value] = text.into())" } else { "" };
         format!("button().clipboard(Clipboard::new(){copy}{cut}{paste})")
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), ArgControl::new(Arg::Cut, Switch::new(cut).accessibility_label(M::ArgCutText).id(Arg::Cut)), bool_arg(paste, Arg::PasteText)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), ArgControl::new(Arg::Cut, Switch::new(cut).accessibility_label(M::ArgCutText).id(Arg::Cut)).when(move |cx| cx[copy]), bool_arg(paste, Arg::PasteText)] }
 }
 
 pub(super) const DROP_ZONE: Spec = Spec {
@@ -873,8 +873,8 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(4, M::DropNestedTargets).tab(5, M::DropContainingTarget).tab(6, DropZoneMsg::BothTargets)
             .tab(7, DropZoneMsg::AddTarget).tab(8, DropZoneMsg::AddOther).tab(9, DropZoneMsg::TouchInstructions)),
         bool_arg(disabled, Arg::Disabled).when(alone), bool_arg(named, Arg::Label).when(move |cx| alone(cx) && cx[visibility] != 1), bool_arg(drag_enabled, Arg::Drag).when(alone),
-        bool_arg(copy_only, Arg::CopyText).when(move |cx| taken(cx) && cx[preferred] != 1), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
-            M::DropRefuseOperation.into(), M::DropCopyOnlyOffer.into(), DropZoneMsg::MovePlainFiles.into()]).when(alone),
+        bool_arg(copy_only, Arg::CopyText).when(move |cx| taken(cx) && cx[drag_enabled] && cx[preferred] != 1), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
+            M::DropRefuseOperation.into(), M::DropCopyOnlyOffer.into(), DropZoneMsg::MovePlainFiles.into()]).when(move |cx| alone(cx) && cx[drag_enabled]),
         choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]).when(move |cx| taken(cx) && (cx[preferred] != 4 || cx[copy_only])),
         bool_arg(remove_target, Arg::Removable).when(alone),
     ] }
