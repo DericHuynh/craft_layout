@@ -15,7 +15,7 @@ fn c2_chain_stage_catches() {
         cx[link] = Some(c);
         let items = cx.keyed::<u32, i32>();
         for k in 0..3 { cx.insert(items, k, 10); }
-        let sum = items.incremental().map(move |cx, _, v| v + cx.catch_cycle(|cx| cx[c]).unwrap_or(-1)).sum(cx);
+        let sum = items.incremental_iter().map(move |cx, _, v| v + cx.catch_cycle(|cx| cx[c]).unwrap_or(-1)).sum(cx);
         assert_eq!(cx[sum], 36);
         cx[closed] = true;
         assert_eq!(cx[sum], 27);

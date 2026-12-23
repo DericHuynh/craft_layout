@@ -11,7 +11,7 @@ fn write(n: u32) -> Duration {
     root(|cx| {
         let rows = cx.keyed::<u32, (i64, Input<i64>)>();
         for k in 0..n { let c = cx.input(1i64); cx.insert(rows, k, (1, c)); }
-        let sum = rows.incremental().map(|cx, _, v| v.0 * cx[v.1]).sum(cx);
+        let sum = rows.incremental_iter().map(|cx, _, v| v.0 * cx[v.1]).sum(cx);
         assert_eq!(cx[sum], n as i64);
         let mut least = Duration::MAX;
         for round in 0..30i64 {

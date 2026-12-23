@@ -44,7 +44,7 @@ fn a_cell_no_entry_names_any_more() {
         let items = cx.keyed::<u32, u32>();
         cx.insert(items, 1, 1);
         cx.insert(items, 2, 2);
-        let sum = items.incremental().map(move |cx, _, n| *cx.at(halves, n)).sum(cx);
+        let sum = items.incremental_iter().map(move |cx, _, n| *cx.at(halves, n)).sum(cx);
         assert_eq!(cx[sum], 30);
         cx.set(bad, Some(2));
         cx.insert(items, 2, 3);

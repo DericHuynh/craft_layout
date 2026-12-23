@@ -17,7 +17,7 @@ fn a_disposed_sum_is_not_live() {
     root(|cx| {
         let c = cx.keyed::<u32, u64>();
         cx.insert(c, 1, 1);
-        let (scope, s) = cx.scope(|cx| c.incremental().sum(cx));
+        let (scope, s) = cx.scope(|cx| c.incremental_iter().sum(cx));
         assert_eq!(cx[s], 1);
         assert_eq!(cx.__census().derived.iter().map(|d| d.1).sum::<usize>(), 1);
         cx.dispose(scope);
@@ -31,7 +31,7 @@ fn a_disposed_map_is_not_live() {
         let c = cx.keyed::<u32, u64>();
         cx.insert(c, 1, 1);
         let live = |cx: &craft_planes::Cx| cx.__census().derived.iter().map(|d| d.1).sum::<usize>();
-        let (scope, s) = cx.scope(|cx| { let m = cx.map(c, |_, _, v| v + 1); (m.incremental().sum(cx), cx.project::<u32, u64, _>(move |cx, d| { d.insert(1, cx.len(c) as u64); }), c.incremental().map(|_, _, v| v + 1).collect(cx)) });
+        let (scope, s) = cx.scope(|cx| { let m = cx.map(c, |_, _, v| v + 1); (m.incremental_iter().sum(cx), cx.project::<u32, u64, _>(move |cx, d| { d.insert(1, cx.len(c) as u64); }), c.incremental_iter().map(|_, _, v| v + 1).collect(cx)) });
         assert_eq!(cx[s.0] + *cx.get(s.1, &1).unwrap() + *cx.get(s.2, &1).unwrap(), 5);
         assert!(live(cx) > 0);
         cx.dispose(scope);
@@ -46,7 +46,7 @@ fn a_removed_entrys_member_is_not_live() {
         let c = cx.keyed::<u32, u64>();
         cx.insert(c, 1, 1); cx.insert(c, 2, 1);
         let m = cx.map(c, |_, _, v| v + 1);
-        let s = m.incremental().sum(cx);
+        let s = m.incremental_iter().sum(cx);
         assert_eq!(cx[s], 4);
         cx.remove(c, &1);
         assert_eq!(cx[s], 2);

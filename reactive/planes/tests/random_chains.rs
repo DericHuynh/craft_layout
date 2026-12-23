@@ -41,7 +41,7 @@ macro_rules! sinks { ($cx:ident, $checks:ident, $e:ident, $src:expr, $i:expr, $p
     let (_, _) = (x, own);
     let style = $pick;
     // The stages.
-    macro_rules! ch { () => { $src.incremental()
+    macro_rules! ch { () => { $src.incremental_iter()
         .filter(move |cx, _, r: &Row| { tick(); style & 1 == 0 || r.a % 5 != cx[half] % 5 })
         .map(move |cx, k, r: &Row| { tick(); let mut a = r.a; if style & 2 != 0 { a += cx.at(fam, &r.link) } if style & 4 != 0 { a += cx.get(other, &r.link).copied().unwrap_or(1) } if style & 8 != 0 { a += cx.get(own, &(*k ^ 1)).map_or(0, |r| r.a) } a })
     } }
@@ -85,11 +85,11 @@ macro_rules! sinks { ($cx:ident, $checks:ident, $e:ident, $src:expr, $i:expr, $p
     { // On from groups: a map over them, its chain grouped and sorted.
         let sums = by!().sum($cx);
         let m1 = $cx.map(sums, move |cx, g, s| { tick(); s + g + cx.get(other, &(*g as u32)).copied().unwrap_or(0) });
-        let again = m1.incremental().group_by(|_, _, s| s.rem_euclid(3)).max($cx);
-        let top = m1.incremental().sort_by_key(|_, _, s| -*s).take(2).collect($cx);
-        let all = m1.incremental().collect($cx);
-        let msum = m1.incremental().sum($cx);
-        let mfold = m1.incremental().reduce($cx, |a, b| { tick(); a + b });
+        let again = m1.incremental_iter().group_by(|_, _, s| s.rem_euclid(3)).max($cx);
+        let top = m1.incremental_iter().sort_by_key(|_, _, s| -*s).take(2).collect($cx);
+        let all = m1.incremental_iter().collect($cx);
+        let msum = m1.incremental_iter().sum($cx);
+        let mfold = m1.incremental_iter().reduce($cx, |a, b| { tick(); a + b });
         $checks.push((format!("on src {} style {style}", $i), Box::new(move |cx: &Cx, m: &Model| {
             let hv = m.x / 2; let mut g = BTreeMap::<i64, i64>::new(); for v in stage(m).values() { *g.entry((v + hv).rem_euclid(4)).or_default() += v; }
             let one: BTreeMap<i64, i64> = g.iter().map(|(g, s)| (*g, s + g + m.other.get(&(*g as u32)).copied().unwrap_or(0))).collect();
@@ -111,11 +111,11 @@ fn run(seed: u64, panics: bool) {
         let e = { let (rows, other) = (cx.keyed::<u32, Row>(), cx.keyed::<u32, i64>()); let (x, y) = (cx.input(0i64), cx.input(0i64)); let half = cx.derive(move |cx| cx[x] / 2);
             let fam = cx.family(move |cx, k: &u32| { tick(); *k as i64 * cx[y] + cx.get(other, k).copied().unwrap_or(0) }); if r.below(2) == 0 { cx.forget_when_unread(fam); } Env { rows, other, x, y, half, fam } };
         let (rows, other, x, y) = (e.rows, e.other, e.x, e.y);
-        let kept = rows.incremental().filter(move |cx, _, v| { tick(); v.a >= cx[x] / 4 }).collect(cx);
+        let kept = rows.incremental_iter().filter(move |cx, _, v| { tick(); v.a >= cx[x] / 4 }).collect(cx);
         let made = cx.project(move |cx, out: &mut Draft<'_, u32, Row>| { tick(); let y = cx[y]; out.reconcile(cx.iter(rows).filter(|(k, v)| (v.a + y) % 3 != 0 || **k == 1).map(|(k, v)| { tick(); (*k, v.clone()) })) });
         let up = move |cx: &Cx, _: &u32, r: &Row| { tick(); Row { a: r.a + cx.get(other, &r.link).copied().unwrap_or(0) + cx[y], ..r.clone() } };
         let mr = cx.map(rows, up); let mk = cx.map(kept, up); let mm = cx.map(mr, up);
-        let mc = mr.incremental().collect(cx);
+        let mc = mr.incremental_iter().collect(cx);
         let mut checks: Vec<Check> = vec![];
         let mut open: Vec<(Scope, Vec<Check>)> = vec![];
         fn add(cx: &mut Cx, e: &Env, checks: &mut Vec<Check>, i: usize, style: u32, h: &(Projection<u32, Row>, Projection<u32, Row>, Map<u32, Row>, ProjectedMap<u32, Row>, Map<u32, Row>, Projection<u32, Row>)) {

@@ -89,7 +89,7 @@ fn one_reactive_result_and_one_parse_per_signed_row() {
         let calls = Rc::new(Cell::new(0));
         let seen = calls.clone();
         let stats = rows
-            .incremental()
+            .incremental_iter()
             .map(move |_, _, s| {
                 seen.set(seen.get() + 1);
                 s.parse::<i64>().unwrap()
@@ -131,7 +131,7 @@ fn reactive_reads_rebuild_a_chain_and_invalidate_cached_members() {
         }
         let factor = cx.input(2i64);
         let direct = rows
-            .incremental()
+            .incremental_iter()
             .map(move |cx, _, x| x * cx[factor])
             .fold_with(cx, sum().fanout(count()));
         let hits = Rc::new(Cell::new(0));
@@ -140,7 +140,7 @@ fn reactive_reads_rebuild_a_chain_and_invalidate_cached_members() {
             count_hits.set(count_hits.get() + 1);
             if *k == 0 { x * cx[factor] } else { *x }
         });
-        let cached = mapped.incremental().fold_with(cx, sum().fanout(count()));
+        let cached = mapped.incremental_iter().fold_with(cx, sum().fanout(count()));
         assert_eq!(cx[direct], (256, 128));
         assert_eq!(cx[cached], (129, 128));
         hits.set(0);
@@ -179,7 +179,7 @@ fn paired_chain_matches_a_dashboard_after_every_transaction() {
     root(|cx| {
         let table = cx.keyed::<u32, i64>();
         let stats = table
-            .incremental()
+            .incremental_iter()
             .filter(|_, _, x| *x > 0)
             .fold_with(cx, sum().fanout(count()));
         let mut model = [None; 131];
@@ -210,10 +210,10 @@ fn incremental_chains_and_snapshot_iterators_have_distinct_roles() {
     root(|cx| {
         let rows = cx.keyed::<u32, i64>();
         cx.insert(rows, 1, 3);
-        let positives = rows.incremental().filter(|_, _, v| *v > 0).collect(cx);
+        let positives = rows.incremental_iter().filter(|_, _, v| *v > 0).collect(cx);
         let mapped = cx.map(positives, |_, _, v| 2 * v);
-        let live = mapped.incremental().fold_with(cx, sum().fanout(count()));
-        let total = positives.incremental().sum(cx);
+        let live = mapped.incremental_iter().fold_with(cx, sum().fanout(count()));
+        let total = positives.incremental_iter().sum(cx);
         let snapshot: Vec<_> = cx.iter(positives).map(|(_, v)| *v).collect();
         assert_eq!(cx[live], (6, 1));
         cx.insert(rows, 2, 7);
@@ -233,7 +233,7 @@ fn bulk_edits_wake_once_per_pull_and_keep_per_key_readers_live() {
         let visits = Rc::new(Cell::new(0));
         let calls = visits.clone();
         let stats = rows
-            .incremental()
+            .incremental_iter()
             .inspect(move |_, _, _| calls.set(calls.get() + 1))
             .fold_with(cx, sum().fanout(count()));
         let key = cx.derive(move |cx| cx.get(rows, &255).copied());
@@ -274,9 +274,9 @@ fn bulk_edits_reach_independently_pulled_folds_maps_and_snapshots() {
         for k in 1..=3 {
             cx.insert(rows, k, i64::from(k));
         }
-        let total = rows.incremental().sum(cx);
-        let positives = rows.incremental().filter(|_, _, v| *v > 0).count(cx);
-        let doubled = cx.map(rows, |_, _, v| 2 * v).incremental().sum(cx);
+        let total = rows.incremental_iter().sum(cx);
+        let positives = rows.incremental_iter().filter(|_, _, v| *v > 0).count(cx);
+        let doubled = cx.map(rows, |_, _, v| 2 * v).incremental_iter().sum(cx);
         let snapshot = cx.derive(move |cx| cx.iter(rows).map(|(_, v)| v * v).sum::<i64>());
         assert_eq!(
             (cx[total], cx[positives], cx[doubled], cx[snapshot]),

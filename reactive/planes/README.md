@@ -173,7 +173,7 @@ that reads one entry runs again only for that entry.
 
 What you usually want of a collection is something computed from all of it: a
 total, a count, the first few in order. Computing it afresh for each change
-costs the whole collection. `incremental()` starts a *chain* whose result is
+costs the whole collection. `incremental_iter()` starts a *chain* whose result is
 kept up to date by what changed:
 
 ```rust
@@ -188,16 +188,16 @@ root(|cx| {
     cx.insert(items, 2, Item { shelf: "tea", price: 8, sold: false });
     cx.insert(items, 3, Item { shelf: "mugs", price: 12, sold: false });
 
-    let value = items.incremental()
+    let value = items.incremental_iter()
         .filter(|_, _, item| !item.sold)
         .map(|_, _, item| item.price)
         .sum(cx);
-    let dearest = items.incremental()
+    let dearest = items.incremental_iter()
         .sort_by_key(|_, _, item| std::cmp::Reverse(item.price))
         .map(|_, _, item| item.price)
         .take(2)
         .collect(cx);
-    let by_shelf = items.incremental()
+    let by_shelf = items.incremental_iter()
         .group_by(|_, _, item| item.shelf)
         .count(cx);
 

@@ -76,11 +76,11 @@ fn query(cx: &mut Cx, rows: Rows, w: Weights, n: usize, plan: Plan) -> Derived<u
         Plan::Scan => {
             cx.derive(move |cx| cx.iter(rows).map(|(k, v)| weight(cx, k, v)).sum::<u64>())
         }
-        Plan::MapFold => cx.map(rows, weight).incremental().sum(cx),
-        Plan::Fused => rows.incremental().map(weight).sum(cx),
-        Plan::Projected => rows.incremental().map(weight).collect(cx).incremental().sum(cx),
+        Plan::MapFold => cx.map(rows, weight).incremental_iter().sum(cx),
+        Plan::Fused => rows.incremental_iter().map(weight).sum(cx),
+        Plan::Projected => rows.incremental_iter().map(weight).collect(cx).incremental_iter().sum(cx),
         Plan::Factored | Plan::Adaptive => subtotals(cx, rows, n, matches!(plan, Plan::Adaptive))
-            .incremental()
+            .incremental_iter()
             .map(move |cx: &Cx, g: &usize, sum: &u64| *sum * cx[w[*g]])
             .sum(cx),
     }

@@ -46,7 +46,7 @@ impl Case {
         }
         let count = Rc::new(Cell::new(0));
         let calls = count.clone();
-        let root = rows.incremental().fold(&mut cx, Span::default(), move |a, b| {
+        let root = rows.incremental_iter().fold(&mut cx, Span::default(), move |a, b| {
             if COUNT {
                 calls.set(calls.get() + 1);
             }

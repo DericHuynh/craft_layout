@@ -16,7 +16,7 @@ fn every_subset_visits_only_the_exact_union_of_paths() {
         }
         let joins = Rc::new(Cell::new(0));
         let calls = joins.clone();
-        let sum = rows.incremental().fold(cx, 0, move |x, y| {
+        let sum = rows.incremental_iter().fold(cx, 0, move |x, y| {
             calls.set(calls.get() + 1);
             x + y
         });
@@ -45,11 +45,11 @@ fn every_subset_visits_only_the_exact_union_of_paths() {
 fn grow_remove_reinsert_filter_reorder_and_read_mid_transaction() {
     root(|cx| {
         let c = cx.keyed::<u32, String>();
-        let reduce = c.incremental().reduce(cx, cat);
+        let reduce = c.incremental_iter().reduce(cx, cat);
         let mapped = cx.map(c, |_, _: &u32, v: &String| v.to_uppercase());
-        let mapped_fold = mapped.incremental().fold(cx, String::new(), cat);
+        let mapped_fold = mapped.incremental_iter().fold(cx, String::new(), cat);
         let filtered = c
-            .incremental()
+            .incremental_iter()
             .filter(|_: &Cx, _, s: &String| s.starts_with('a'))
             .fold(cx, String::new(), cat);
         // The items of a fold: a letter and digits each.
@@ -149,7 +149,7 @@ fn bulk_edits_preserve_notifications_and_equality_cutoff() {
         for key in 1..=4 {
             cx.insert(rows, key, key);
         }
-        let product = rows.incremental().product(cx);
+        let product = rows.incremental_iter().product(cx);
         let calls = Rc::new(Cell::new(0));
         let observed = calls.clone();
         let reader = cx.derive(move |cx| {
@@ -197,7 +197,7 @@ fn sparse_map_updates_do_not_compare_unrelated_members() {
             Counted(if i == 4123 { v * cx[factor] } else { v }, counter.clone())
         });
         let sum = mapped
-            .incremental()
+            .incremental_iter()
             .reduce(cx, |a, b| Counted(a.0 + b.0, a.1.clone()));
         assert_eq!(cx[sum].as_ref().unwrap().0, 8193);
         comparisons.set(0);
@@ -219,9 +219,9 @@ fn independent_map_folds_follow_transitive_changes_and_slot_growth() {
             *v * cx[factors[(*k as usize + *v as usize) % 8]]
         });
         let nested = cx.map(weighted, |_, _: &u32, v: &i64| v + 1);
-        let sum = nested.incremental().sum(cx);
-        let fold = nested.incremental().fold(cx, 0, |a, b| a + b);
-        let most = nested.incremental().max(cx);
+        let sum = nested.incremental_iter().sum(cx);
+        let fold = nested.incremental_iter().fold(cx, 0, |a, b| a + b);
+        let most = nested.incremental_iter().max(cx);
         assert_eq!(cx[sum], 0);
         assert_eq!(cx[fold], 0);
         let mut seed = 27u32;
@@ -270,7 +270,7 @@ fn sparse_growth_repairs_the_old_left_spine() {
     root(|cx| {
         let rows = cx.keyed::<u32, String>();
         let selected = rows
-            .incremental()
+            .incremental_iter()
             .filter(|_: &Cx, _, v: &String| !v.is_empty())
             .reduce(cx, cat);
         cx.insert(rows, 0, "a".into());
@@ -296,7 +296,7 @@ fn map_fold_coalesces_dense_writes_and_keeps_independent_readers_current() {
             count.set(count.get() + 1);
             2 * v
         });
-        let sum = mapped.incremental().sum(cx);
+        let sum = mapped.incremental_iter().sum(cx);
         let observed = cx.derive(move |cx| cx[sum] + 1);
         assert_eq!(cx[observed], 1);
         for i in 0..129 {
@@ -316,7 +316,7 @@ fn map_fold_coalesces_dense_writes_and_keeps_independent_readers_current() {
             assert_eq!(cx[observed], 777);
             assert_eq!(calls.get(), 130);
         });
-        let other = mapped.incremental().max(cx);
+        let other = mapped.incremental_iter().max(cx);
         assert_eq!(cx[other], Some((64, 8)));
         cx.remove(rows, &64);
         cx.insert(rows, 128, 5);
@@ -337,7 +337,7 @@ fn replacing_tree_slots_keeps_stage_order_and_filtered_removals() {
         let log = Rc::new(std::cell::RefCell::new(Vec::new()));
         let visits = log.clone();
         let total = rows
-            .incremental()
+            .incremental_iter()
             .inspect(move |_, _, v| visits.borrow_mut().push(*v))
             .filter(|_, _, v| *v > 0)
             .reduce(cx, |x, y| x + y);
@@ -371,7 +371,7 @@ fn direct_tree_replacements_do_not_clone_previous_values() {
         let rows = cx.keyed::<u32, Item>();
         let clones = Rc::new(Cell::new(0));
         cx.insert(rows, 0, Item(1, clones.clone()));
-        let value = rows.incremental().reduce(cx, |a, _| a.clone());
+        let value = rows.incremental_iter().reduce(cx, |a, _| a.clone());
         assert_eq!(cx[value].as_ref().unwrap().0, 1);
         clones.set(0);
         cx.get_mut(rows, &0).unwrap().0 += 1;

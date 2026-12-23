@@ -164,18 +164,18 @@ fn entries<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq>(cx: &mut Cx<
     p
 }
 
-/// A chain over a map's members (`map.incremental()`): its sinks fold the
+/// A chain over a map's members (`map.incremental_iter()`): its sinks fold the
 /// members' values by differences.
 pub struct MapChain<Mp, M = Local> { map: Mp, _m: PhantomData<fn() -> M> }
 
 impl<K, W, H: Brand> Map<K, W, H> {
     /// Start a fold maintained from changes to the mapped members.
-    pub fn incremental<M: Mode>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
+    pub fn incremental_iter<M: Mode>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
 }
 
 impl<K, W, H: Brand> ProjectedMap<K, W, H> {
     /// Start a fold maintained from changes to the mapped members.
-    pub fn incremental<M: Mode>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
+    pub fn incremental_iter<M: Mode>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
 }
 
 impl<Mp, M: Mode> MapChain<Mp, M> {
@@ -270,7 +270,7 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
     ///     let prices = cx.keyed::<&str, i64>();
     ///     for (k, v) in [("tea", 3), ("cake", 5), ("pie", 4)] { cx.insert(prices, k, v); }
     ///     let taxed = cx.map(prices, |_, _, p| p * 2);
-    ///     let dearest = taxed.incremental().filter(|_, _, p| *p > 6).sort_by_key(|_, _, p| -*p).take(1).collect(cx);
+    ///     let dearest = taxed.incremental_iter().filter(|_, _, p| *p > 6).sort_by_key(|_, _, p| -*p).take(1).collect(cx);
     ///     assert_eq!(cx[dearest], [("cake", 10)]);
     ///     cx.insert(prices, "tea", 6);
     ///     assert_eq!(cx[dearest], [("tea", 12)]);

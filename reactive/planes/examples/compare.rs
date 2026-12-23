@@ -24,7 +24,7 @@ fn main() {
         let items = cx.keyed::<u32, u64>();
         for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
         let factor = cx.input(1u64);
-        let total = items.incremental().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+        let total = items.incremental_iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
         black_box(cx[total]);
     } => { for i in 0..100 { cx[factor] = 2 + i; black_box(cx[total]); } });
     bench!("shared cell read by 10,000 family members: write + sum (/member)", 10_000 * 100, |cx| {
@@ -97,7 +97,7 @@ fn main() {
     bench!("row mutation + fold + key reader", 1_000_000, |cx| {
         let rows = cx.keyed::<u32, u64>();
         for k in 0..100_000 { cx.insert(rows, k, 0); }
-        let total = rows.incremental().sum(cx);
+        let total = rows.incremental_iter().sum(cx);
         let one = cx.derive(move |cx| cx.get(rows, &500).copied());
         black_box(cx[total]);
     } => { for i in 0..1_000_000u64 { *cx.get_mut(rows, &((i % 1000) as u32)).unwrap() += 1; black_box((cx[total], cx[one])); } });

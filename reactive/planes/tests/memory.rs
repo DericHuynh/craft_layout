@@ -52,9 +52,9 @@ fn costs() {
     row("keyed entry, read by key in a derive",
         planes!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } for i in 0..n as u32 { let d = cx.derive(move |cx| cx.get(c, &i).copied()); black_box(cx[d]); } }));
     row("keyed entry under map + sum",
-        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); }));
+        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental_iter().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); }));
     row("keyed entry under map + sum, reading a cell",
-        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); let k = cx.input(3u64); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental().map(move |cx, _, &v| v * cx[k]).sum(cx); black_box(cx[s]); }));
+        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); let k = cx.input(3u64); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental_iter().map(move |cx, _, &v| v * cx[k]).sum(cx); black_box(cx[s]); }));
     row("family member u32 -> u64 (read)",
         planes!(n, cx, { let x = cx.input(2u64); let f = cx.family(move |cx, &k: &u32| cx[x] * k as u64); for i in 0..n as u32 { black_box(*cx.at(f, &i)); } }));
 }

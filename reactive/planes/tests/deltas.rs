@@ -80,7 +80,7 @@ fn a_tally_over_a_collect_follows_insertions() {
         let items = cx.keyed::<u32, (bool, u32)>();
         cx.insert(items, 1, (false, 10));
         cx.insert(items, 2, (false, 20));
-        let ranks = items.incremental().filter_map(|_: &Cx, _, v: &(bool, u32)| (!v.0).then_some(v.1)).collect(cx);
+        let ranks = items.incremental_iter().filter_map(|_: &Cx, _, v: &(bool, u32)| (!v.0).then_some(v.1)).collect(cx);
         let (st, sh) = (state.clone(), shown.clone());
         cx.effect(move |cx| {
             let mut st = st.borrow_mut();

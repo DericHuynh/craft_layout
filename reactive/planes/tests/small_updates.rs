@@ -14,7 +14,7 @@ fn an_unobserved_fold_can_gain_dependencies_and_then_observers() {
         cx.insert(table, 1, 3);
         let multiplier = cx.input(2_i64);
         let stats = table
-            .incremental()
+            .incremental_iter()
             .map(move |cx, _, &v| if v < 0 { -v * cx[multiplier] } else { v })
             .fold_with(cx, sum().fanout(count()));
         assert_eq!(cx[stats], (5, 2));

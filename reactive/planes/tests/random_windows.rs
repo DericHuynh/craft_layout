@@ -110,7 +110,7 @@ fn run(seed: u64) {
         // entry by key, or nothing.
         let read = move |cx: &Cx, n: u32, k: u32| match n % 4 { 0 => cx[half], 1 => cx.get(other, &k).copied().unwrap_or(1), 2 => cx[x], _ => 0 };
         let map = cx.map(rows, move |cx, k, v| { tick(); v + cx.get(other, k).copied().unwrap_or(0) });
-        let kept = rows.incremental().filter(move |cx, _, v| { tick(); *v >= cx[half] }).collect(cx);
+        let kept = rows.incremental_iter().filter(move |cx, _, v| { tick(); *v >= cx[half] }).collect(cx);
         let span = [6, 20][r.below(2) as usize];
         let mut chains = vec![];
         for i in 0..4 {
@@ -128,7 +128,7 @@ fn run(seed: u64) {
             let end = match r.below(8) { 0 => End::First, 1 => End::Last, 2 => End::Nth(r.below(4) as usize), 3 => End::Position(r.below(span) as u32), _ => End::Collect };
             let source = r.below(3);
             let make = |cx: &mut Cx| {
-                macro_rules! from { ($chain:ident => $sorted:expr) => { match source { 0 => { let $chain = rows.incremental(); $sorted } 1 => { let $chain = map.incremental(); $sorted } _ => { let $chain = kept.incremental(); $sorted } } } }
+                macro_rules! from { ($chain:ident => $sorted:expr) => { match source { 0 => { let $chain = rows.incremental_iter(); $sorted } 1 => { let $chain = map.incremental_iter(); $sorted } _ => { let $chain = kept.incremental_iter(); $sorted } } } }
                 let compare = |a: &i64, b: &i64| { tick(); (b / 3).cmp(&(a / 3)) };
                 let mut todo = &steps[..];
                 match sort {

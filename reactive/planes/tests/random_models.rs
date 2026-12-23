@@ -25,29 +25,29 @@ fn consumers(cx: &mut Cx, rows: Keyed<u32, Rec>, k: Input<i64>, out: &mut Vec<Ch
     macro_rules! ck { ($n:expr, $c:expr, $w:expr) => {{ let c = $c; out.push(Check { name: format!("{tag}{}", $n), get: Box::new(move |cx| s(&cx[c])), want: Box::new($w) }); }} }
     let mut on = |p: u64| r.below(100) < p;
     let p = 40;
-    if on(p) { ck!("sum", rows.incremental().map(|_, _, v: &Rec| v.a).sum(cx), |t, _| s(t.values().map(|v| v.a).sum::<i64>())); }
-    if on(p) { ck!("fsum", rows.incremental().map(|_, _, v: &Rec| v.a as f64 * 0.5).sum(cx), |t, _| s(t.values().map(|v| v.a as f64 * 0.5).sum::<f64>() + 0.0)); }
-    if on(p) { ck!("sumk", rows.incremental().map(move |cx, _, v: &Rec| v.a * cx[k]).sum(cx), |t, k| s(t.values().map(|v| v.a * k).sum::<i64>())); }
-    if on(p) { ck!("count", rows.incremental().filter(|_, _, v| v.inner.flag).count(cx), |t, _| s(t.values().filter(|v| v.inner.flag).count())); }
-    if on(p) { ck!("any", rows.incremental().any(cx, move |cx, _, v| v.a == cx[k]), |t, k| s(t.values().any(|v| v.a == k))); }
-    if on(p) { ck!("all", rows.incremental().all(cx, |_, _, v| v.a > 1), |t, _| s(t.values().all(|v| v.a > 1))); }
-    if on(p) { ck!("max", rows.incremental().filter_map(|_, _, v: &Rec| v.inner.flag.then_some(v.a)).max(cx), |t, _| s(t.iter().filter(|(_, v)| v.inner.flag).map(|(k, v)| (*k, v.a)).max_by_key(|&(k, a)| (a, k)))); }
-    if on(p) { ck!("min", rows.incremental().map(|_, _, v: &Rec| v.name.clone()).min(cx), |t, _| s(t.iter().map(|(k, v)| (*k, v.name.clone())).min_by_key(|(k, a)| (a.clone(), *k)))); }
-    if on(p) { ck!("sorted", rows.incremental().sort_by_key(|_, _, v| std::cmp::Reverse(v.inner.x)).map(|_, _, v: &Rec| v.inner.x).skip(1).take(3).collect(cx), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*k, v.inner.x)).collect(); v.sort_by_key(|&(k, x)| (std::cmp::Reverse(x), k)); s(v.into_iter().skip(1).take(3).collect::<Vec<_>>()) }); }
-    if on(p) { ck!("sortedk", rows.incremental().sort_by_key(move |cx, _, v| (v.a - cx[k]).abs()).filter(|_, k, _| k % 3 != 0).map(|_, _, v: &Rec| v.a).collect(cx), |t, k| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*k, v.a)).collect(); v.sort_by_key(|&(key, x)| ((x - k).abs(), key)); s(v.into_iter().filter(|v| v.0 % 3 != 0).collect::<Vec<_>>()) }); }
-    if on(p) { ck!("sortby", rows.incremental().map(|_, _, v: &Rec| (v.mid.m, v.a)).sort_by(|a, b| b.cmp(a)).rev().last(cx), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*k, (v.mid.m, v.a))).collect(); v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0))); s(v.first().cloned()) }); }
-    if on(p) { ck!("first", rows.incremental().filter(|_, _, v| v.a > 4).map(|_, _, v: &Rec| v.a).first(cx), |t, _| s(t.iter().filter(|v| v.1.a > 4).map(|(k, v)| (*k, v.a)).next())); }
-    if on(p) { ck!("last", rows.incremental().filter(|_, _, v| v.a > 4).map(|_, _, v: &Rec| v.a).last(cx), |t, _| s(t.iter().filter(|v| v.1.a > 4).map(|(k, v)| (*k, v.a)).last())); }
-    if on(p) { ck!("nth", rows.incremental().map(|_, _, v: &Rec| v.mid.deep.x).nth(cx, 2), |t, _| s(t.iter().map(|(k, v)| (*k, v.mid.deep.x)).nth(2))); }
-    if on(p) { ck!("pos", rows.incremental().filter(|_, _, v| v.inner.flag).position_of(cx, 3), |t, _| s(t.iter().filter(|v| v.1.inner.flag).position(|(k, _)| *k == 3))); }
-    if on(p) { ck!("fold", rows.incremental().filter(|_, _, v| v.inner.flag).map(|_, _, v: &Rec| BTreeSet::from([v.a])).fold(cx, BTreeSet::new(), |a, b| a | b), |t, _| s(t.values().filter(|v| v.inner.flag).map(|v| v.a).collect::<BTreeSet<_>>())); }
-    if on(p) { ck!("reduce", rows.incremental().map(|_, k, v: &Rec| (v.a, *k)).reduce(cx, |a, b| *a.max(b)), |t, _| s(t.iter().map(|(k, v)| (v.a, *k)).max())); }
-    if on(p) { ck!("product", rows.incremental().map(|_, _, v: &Rec| std::num::Wrapping(v.a)).product(cx), |t, _| s(t.values().map(|v| std::num::Wrapping(v.a)).product::<std::num::Wrapping<i64>>())); }
-    if on(p) { ck!("fanout", rows.incremental().map(|_, _, v: &Rec| v.a).fold_with(cx, craft_planes::reducers::Reducer::fanout(craft_planes::reducers::sum::<i64>(), craft_planes::reducers::count())), |t, _| s((t.values().map(|v| v.a).sum::<i64>(), t.len()))); }
+    if on(p) { ck!("sum", rows.incremental_iter().map(|_, _, v: &Rec| v.a).sum(cx), |t, _| s(t.values().map(|v| v.a).sum::<i64>())); }
+    if on(p) { ck!("fsum", rows.incremental_iter().map(|_, _, v: &Rec| v.a as f64 * 0.5).sum(cx), |t, _| s(t.values().map(|v| v.a as f64 * 0.5).sum::<f64>() + 0.0)); }
+    if on(p) { ck!("sumk", rows.incremental_iter().map(move |cx, _, v: &Rec| v.a * cx[k]).sum(cx), |t, k| s(t.values().map(|v| v.a * k).sum::<i64>())); }
+    if on(p) { ck!("count", rows.incremental_iter().filter(|_, _, v| v.inner.flag).count(cx), |t, _| s(t.values().filter(|v| v.inner.flag).count())); }
+    if on(p) { ck!("any", rows.incremental_iter().any(cx, move |cx, _, v| v.a == cx[k]), |t, k| s(t.values().any(|v| v.a == k))); }
+    if on(p) { ck!("all", rows.incremental_iter().all(cx, |_, _, v| v.a > 1), |t, _| s(t.values().all(|v| v.a > 1))); }
+    if on(p) { ck!("max", rows.incremental_iter().filter_map(|_, _, v: &Rec| v.inner.flag.then_some(v.a)).max(cx), |t, _| s(t.iter().filter(|(_, v)| v.inner.flag).map(|(k, v)| (*k, v.a)).max_by_key(|&(k, a)| (a, k)))); }
+    if on(p) { ck!("min", rows.incremental_iter().map(|_, _, v: &Rec| v.name.clone()).min(cx), |t, _| s(t.iter().map(|(k, v)| (*k, v.name.clone())).min_by_key(|(k, a)| (a.clone(), *k)))); }
+    if on(p) { ck!("sorted", rows.incremental_iter().sort_by_key(|_, _, v| std::cmp::Reverse(v.inner.x)).map(|_, _, v: &Rec| v.inner.x).skip(1).take(3).collect(cx), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*k, v.inner.x)).collect(); v.sort_by_key(|&(k, x)| (std::cmp::Reverse(x), k)); s(v.into_iter().skip(1).take(3).collect::<Vec<_>>()) }); }
+    if on(p) { ck!("sortedk", rows.incremental_iter().sort_by_key(move |cx, _, v| (v.a - cx[k]).abs()).filter(|_, k, _| k % 3 != 0).map(|_, _, v: &Rec| v.a).collect(cx), |t, k| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*k, v.a)).collect(); v.sort_by_key(|&(key, x)| ((x - k).abs(), key)); s(v.into_iter().filter(|v| v.0 % 3 != 0).collect::<Vec<_>>()) }); }
+    if on(p) { ck!("sortby", rows.incremental_iter().map(|_, _, v: &Rec| (v.mid.m, v.a)).sort_by(|a, b| b.cmp(a)).rev().last(cx), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*k, (v.mid.m, v.a))).collect(); v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0))); s(v.first().cloned()) }); }
+    if on(p) { ck!("first", rows.incremental_iter().filter(|_, _, v| v.a > 4).map(|_, _, v: &Rec| v.a).first(cx), |t, _| s(t.iter().filter(|v| v.1.a > 4).map(|(k, v)| (*k, v.a)).next())); }
+    if on(p) { ck!("last", rows.incremental_iter().filter(|_, _, v| v.a > 4).map(|_, _, v: &Rec| v.a).last(cx), |t, _| s(t.iter().filter(|v| v.1.a > 4).map(|(k, v)| (*k, v.a)).last())); }
+    if on(p) { ck!("nth", rows.incremental_iter().map(|_, _, v: &Rec| v.mid.deep.x).nth(cx, 2), |t, _| s(t.iter().map(|(k, v)| (*k, v.mid.deep.x)).nth(2))); }
+    if on(p) { ck!("pos", rows.incremental_iter().filter(|_, _, v| v.inner.flag).position_of(cx, 3), |t, _| s(t.iter().filter(|v| v.1.inner.flag).position(|(k, _)| *k == 3))); }
+    if on(p) { ck!("fold", rows.incremental_iter().filter(|_, _, v| v.inner.flag).map(|_, _, v: &Rec| BTreeSet::from([v.a])).fold(cx, BTreeSet::new(), |a, b| a | b), |t, _| s(t.values().filter(|v| v.inner.flag).map(|v| v.a).collect::<BTreeSet<_>>())); }
+    if on(p) { ck!("reduce", rows.incremental_iter().map(|_, k, v: &Rec| (v.a, *k)).reduce(cx, |a, b| *a.max(b)), |t, _| s(t.iter().map(|(k, v)| (v.a, *k)).max())); }
+    if on(p) { ck!("product", rows.incremental_iter().map(|_, _, v: &Rec| std::num::Wrapping(v.a)).product(cx), |t, _| s(t.values().map(|v| std::num::Wrapping(v.a)).product::<std::num::Wrapping<i64>>())); }
+    if on(p) { ck!("fanout", rows.incremental_iter().map(|_, _, v: &Rec| v.a).fold_with(cx, craft_planes::reducers::Reducer::fanout(craft_planes::reducers::sum::<i64>(), craft_planes::reducers::count())), |t, _| s((t.values().map(|v| v.a).sum::<i64>(), t.len()))); }
     if on(p) {
-        let c = rows.incremental().filter(move |cx, _, v| v.a >= cx[k]).map(|_, _, v: &Rec| v.inner.clone()).collect(cx);
-        ck!("collect-sum", c.incremental().map(|_, _, i: &Inner| i.x).sum(cx), |t, k| s(t.values().filter(|v| v.a >= k).map(|v| v.inner.x).sum::<u32>()));
-        let again = c.incremental().filter_map(|_, k, i: &Inner| i.flag.then_some(i.x + k)).collect(cx);
+        let c = rows.incremental_iter().filter(move |cx, _, v| v.a >= cx[k]).map(|_, _, v: &Rec| v.inner.clone()).collect(cx);
+        ck!("collect-sum", c.incremental_iter().map(|_, _, i: &Inner| i.x).sum(cx), |t, k| s(t.values().filter(|v| v.a >= k).map(|v| v.inner.x).sum::<u32>()));
+        let again = c.incremental_iter().filter_map(|_, k, i: &Inner| i.flag.then_some(i.x + k)).collect(cx);
         out.push(Check { name: format!("{tag}collect2"), get: Box::new(move |cx| s(cx.iter(again).map(|(k, v)| (*k, *v)).collect::<BTreeMap<_, _>>())), want: Box::new(|t, k| s(t.iter().filter(|(_, v)| v.a >= k && v.inner.flag).map(|(k, v)| (*k, v.inner.x + k)).collect::<BTreeMap<_, _>>())) });
         let n = cx.derive(move |cx| cx.len(c));
         ck!("collect-len", n, |t, k| s(t.values().filter(|v| v.a >= k).count()));
@@ -56,16 +56,16 @@ fn consumers(cx: &mut Cx, rows: Keyed<u32, Rec>, k: Input<i64>, out: &mut Vec<Ch
     }
     if on(p) {
         // stage reads an entry of a projection of the collection by key
-        let other = rows.incremental().map(|_, _, v: &Rec| v.a).collect(cx);
-        ck!("cross", rows.incremental().map(move |cx, key, v: &Rec| v.a + cx.get(other, &(key / 2)).copied().unwrap_or(0)).sum(cx), |t, _| s(t.iter().map(|(k, v)| v.a + t.get(&(k / 2)).map_or(0, |o| o.a)).sum::<i64>()));
+        let other = rows.incremental_iter().map(|_, _, v: &Rec| v.a).collect(cx);
+        ck!("cross", rows.incremental_iter().map(move |cx, key, v: &Rec| v.a + cx.get(other, &(key / 2)).copied().unwrap_or(0)).sum(cx), |t, _| s(t.iter().map(|(k, v)| v.a + t.get(&(k / 2)).map_or(0, |o| o.a)).sum::<i64>()));
     }
     if on(p) {
         let m = cx.map(rows, move |cx, key, v| v.a * cx[k] + *key as i64);
-        ck!("map-sum", m.incremental().sum(cx), |t, k| s(t.iter().map(|(key, v)| v.a * k + *key as i64).sum::<i64>()));
-        ck!("map-max", m.incremental().max(cx), |t, k| s(t.iter().map(|(key, v)| (*key, v.a * k + *key as i64)).max_by_key(|&(k, a)| (a, k))));
-        ck!("map-count", m.incremental().count(cx), |t, _| s(t.len()));
+        ck!("map-sum", m.incremental_iter().sum(cx), |t, k| s(t.iter().map(|(key, v)| v.a * k + *key as i64).sum::<i64>()));
+        ck!("map-max", m.incremental_iter().max(cx), |t, k| s(t.iter().map(|(key, v)| (*key, v.a * k + *key as i64)).max_by_key(|&(k, a)| (a, k))));
+        ck!("map-count", m.incremental_iter().count(cx), |t, _| s(t.len()));
         let mm = cx.map(m, move |cx, key, v| if v % 2 == 0 { *v } else { cx[k] + *key as i64 });
-        ck!("map-map-reduce", mm.incremental().reduce(cx, |a, b| *a.min(b)), |t, k| s(t.iter().map(|(key, v)| { let v = v.a * k + *key as i64; if v % 2 == 0 { v } else { k + *key as i64 } }).min()));
+        ck!("map-map-reduce", mm.incremental_iter().reduce(cx, |a, b| *a.min(b)), |t, k| s(t.iter().map(|(key, v)| { let v = v.a * k + *key as i64; if v % 2 == 0 { v } else { k + *key as i64 } }).min()));
         let g = cx.derive(move |cx| (cx.map_get(m, &1).copied(), cx.map_iter(mm).map(|e| *e.1).sum::<i64>()));
         ck!("map-reads", g, |t, k| { let f = |key: u32, v: &Rec| v.a * k + key as i64; s((t.get(&1).map(|v| f(1, v)), t.iter().map(|(key, v)| { let v = f(*key, v); if v % 2 == 0 { v } else { k + *key as i64 } }).sum::<i64>())) });
     }
@@ -74,9 +74,9 @@ fn consumers(cx: &mut Cx, rows: Keyed<u32, Rec>, k: Input<i64>, out: &mut Vec<Ch
             Some(keys) => for key in keys { match cx.get(rows, &key) { Some(v) => { d.set(key % 4 * 100 + key, v.a + 1); } None => d.remove(&(key % 4 * 100 + key)) } },
             None => d.reconcile(cx.iter(rows).map(|(k, v)| (k % 4 * 100 + k, v.a + 1))),
         });
-        ck!("proj-sum", shown.incremental().sum(cx), |t, _| s(t.values().map(|v| v.a + 1).sum::<i64>()));
+        ck!("proj-sum", shown.incremental_iter().sum(cx), |t, _| s(t.values().map(|v| v.a + 1).sum::<i64>()));
         let pm = cx.map(shown, |_, _, v| v * 2);
-        ck!("projmap-max", pm.incremental().max(cx), |t, _| s(t.iter().map(|(k, v)| (k % 4 * 100 + k, 2 * (v.a + 1))).max_by_key(|&(k, a)| (a, k))));
+        ck!("projmap-max", pm.incremental_iter().max(cx), |t, _| s(t.iter().map(|(k, v)| (k % 4 * 100 + k, 2 * (v.a + 1))).max_by_key(|&(k, a)| (a, k))));
         out.push(Check { name: format!("{tag}proj"), get: Box::new(move |cx| s(cx.keys_in_order(shown).into_iter().map(|k| (k, *cx.get(shown, &k).unwrap())).collect::<Vec<_>>())), want: Box::new(|t, _| s(t.iter().map(|(k, v)| (k % 4 * 100 + k, v.a + 1)).collect::<BTreeMap<_, _>>().into_iter().collect::<Vec<_>>())) });
     }
     if on(p) {

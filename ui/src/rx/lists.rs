@@ -539,7 +539,7 @@ impl<'b> Ui<'b> {
     /// entry: each change takes out the entry's old part and adds its new.
     pub fn sum<Q: Query<'b>, T: Copy + Default + PartialEq + core::ops::AddAssign + core::ops::SubAssign + 'static>(&mut self, source: Q, of: impl Fn(&Ctx<'b>, &Q::Value) -> T + 'b) -> Derived<'b, T> {
         let made = Made::here();
-        let parts = source.collection().incremental().filter_map(move |cx, k, v| source.kept(cx, k).then(|| made.run(cx, || of(cx, v)))).collect(&mut self.0);
+        let parts = source.collection().incremental_iter().filter_map(move |cx, k, v| source.kept(cx, k).then(|| made.run(cx, || of(cx, v)))).collect(&mut self.0);
         let tally = RefCell::new(Tally::<Q::Key, T, T>::new());
         self.derive(move |cx| {
             let mut tally = tally.borrow_mut();
@@ -554,7 +554,7 @@ impl<'b> Ui<'b> {
     /// order: the labels in use, the authors of open issues.
     pub fn distinct<Q: Query<'b>, D: Ord + Clone + 'static>(&mut self, source: Q, of: impl Fn(&Ctx<'b>, &Q::Value) -> D + 'b) -> Derived<'b, Vec<D>> {
         let made = Made::here();
-        let parts = source.collection().incremental().filter_map(move |cx, k, v| source.kept(cx, k).then(|| made.run(cx, || of(cx, v)))).collect(&mut self.0);
+        let parts = source.collection().incremental_iter().filter_map(move |cx, k, v| source.kept(cx, k).then(|| made.run(cx, || of(cx, v)))).collect(&mut self.0);
         let tally = RefCell::new(Tally::<Q::Key, D, BTreeMap<D, usize>>::new());
         self.derive(move |cx| {
             let mut tally = tally.borrow_mut();
@@ -569,7 +569,7 @@ impl<'b> Ui<'b> {
     /// board's columns by status), each group in `source`'s order.
     pub fn group_by<Q: Query<'b>, G: Ord + Clone + 'static>(&mut self, source: Q, by: impl Fn(&Ctx<'b>, &Q::Value) -> G + 'b) -> &'b Groups<'b, Q::Key, Q::Value, G, Q::Rank> {
         let made = Made::here();
-        let of = source.collection().incremental().filter_map(move |cx, k, v| source.rank(cx, k).map(|r| (made.run(cx, || by(cx, v)), r))).collect(&mut self.0);
+        let of = source.collection().incremental_iter().filter_map(move |cx, k, v| source.rank(cx, k).map(|r| (made.run(cx, || by(cx, v)), r))).collect(&mut self.0);
         self.alloc(Groups { source: source.collection(), of, tally: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) })
     }
     /// What `f` makes of each entry `source` keeps, per key, made again
@@ -577,20 +577,20 @@ impl<'b> Ui<'b> {
     /// `cx.get(made, &key)`, `cx.iter(made)`.
     pub fn map<Q: Query<'b>, W: Clone + PartialEq + 'static>(&mut self, source: Q, f: impl Fn(&Ctx<'b>, &Q::Value) -> W + 'b) -> Projection<'b, Q::Key, W> {
         let made = Made::here();
-        source.collection().incremental().filter_map(move |cx, k, v| source.kept(cx, k).then(|| made.run(cx, || f(cx, v)))).collect(&mut self.0)
+        source.collection().incremental_iter().filter_map(move |cx, k, v| source.kept(cx, k).then(|| made.run(cx, || f(cx, v)))).collect(&mut self.0)
     }
     /// Each entry `source` keeps with the entry of `other` that `key_of`
     /// names (an issue's assignee), per key: it follows that one entry of
     /// `other` alone. An entry whose key `other` lacks is left out.
     pub fn join<Q: Query<'b>, K2: Ord + Clone + 'static, W: Clone + PartialEq + 'static>(&mut self, source: Q, other: Keyed<'b, K2, W>, key_of: impl Fn(&Q::Value) -> K2 + 'b) -> Projection<'b, Q::Key, W> {
-        source.collection().incremental().filter_map(move |cx, k, v| if source.kept(cx, k) { cx.get(other, &key_of(v)).cloned() } else { None }).collect(&mut self.0)
+        source.collection().incremental_iter().filter_map(move |cx, k, v| if source.kept(cx, k) { cx.get(other, &key_of(v)).cloned() } else { None }).collect(&mut self.0)
     }
     /// A selection of `source` by one pick per entry, kept per changed
     /// entry: what every query comes to.
     fn ranked<K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>(&mut self, source: Keyed<'b, K, V>, pick: impl Fn(&Ctx<'b>, &K, &V) -> Option<S> + 'b) -> &'b Selection<'b, K, V, S> {
         let made = Made::here();
-        let ranks = source.incremental().filter_map(move |cx, k, v| made.run(cx, || pick(cx, k, v))).collect(&mut self.0);
-        let kept = ranks.incremental().filter_map(|_, _, _| Some(())).collect(&mut self.0);
+        let ranks = source.incremental_iter().filter_map(move |cx, k, v| made.run(cx, || pick(cx, k, v))).collect(&mut self.0);
+        let kept = ranks.incremental_iter().filter_map(|_, _, _| Some(())).collect(&mut self.0);
         self.alloc(Selection { source, ranks, kept, order: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) })
     }
 }

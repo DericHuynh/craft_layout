@@ -15,9 +15,9 @@ fn a_rule_a_stage_reads_panics_once() {
         let lit = fails.clone();
         let tax = cx.derive(move |cx| { let r = cx[rate]; if lit.get() { panic!("no rate") } r * 10 });
         let stage = move |cx: &Cx, _: &u32, v: &i64| v * cx[tax];
-        let sum = rows.incremental().map(stage).sum(cx);
-        let groups = rows.incremental().map(stage).group_by(|_, _, _| 0).sum(cx);
-        let most = rows.incremental().map(stage).max(cx);
+        let sum = rows.incremental_iter().map(stage).sum(cx);
+        let groups = rows.incremental_iter().map(stage).group_by(|_, _, _| 0).sum(cx);
+        let most = rows.incremental_iter().map(stage).max(cx);
         assert_eq!((cx[sum], cx.get(groups, &0).copied(), cx[most]), (30, Some(30), Some((2, 10))));
 
         cx.insert(rows, 0, 2);

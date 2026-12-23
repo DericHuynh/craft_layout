@@ -9,8 +9,8 @@ fn changing_members_at_word_boundaries_match_fresh_folds_after_every_pull() {
     root(|cx| {
         let rows = cx.keyed::<u32, i32>();
         let mapped = cx.map(rows, |_, _: &u32, x: &i32| i64::from(*x));
-        let total = mapped.incremental().sum(cx);
-        let pair = mapped.incremental().fold_with(cx, sum().fanout(count()));
+        let total = mapped.incremental_iter().sum(cx);
+        let pair = mapped.incremental_iter().fold_with(cx, sum().fanout(count()));
         let mut expected = [None; 193];
         assert_eq!(cx[total], 0);
         assert_eq!(cx[pair], (0, 0));
@@ -73,7 +73,7 @@ fn direct_chain_records_first_and_final_even_for_an_equal_return() {
         let calls = Rc::new(RefCell::new(Vec::new()));
         let log = calls.clone();
         let total = rows
-            .incremental()
+            .incremental_iter()
             .inspect(move |_, &k, &v| log.borrow_mut().push((k, v)))
             .sum(cx);
         assert_eq!(cx[total], 10);

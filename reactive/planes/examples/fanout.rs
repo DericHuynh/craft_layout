@@ -181,7 +181,7 @@ fn graph(
     }
     let chain = || {
         table
-            .incremental()
+            .incremental_iter()
             .map(|_: &Cx, _: &u32, r: &Row| parse(r))
             .filter(|_, _, x| *x > 0)
     };
@@ -325,7 +325,7 @@ fn observers() {
                 cx.insert(table, i as u32, row);
             }
             let stats = table
-                .incremental()
+                .incremental_iter()
                 .map(|_: &Cx, _: &u32, r: &Row| parse(r))
                 .filter(|_, _, x| *x > 0)
                 .fold_with(&mut cx, sum().fanout(count()));

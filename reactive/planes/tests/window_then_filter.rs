@@ -19,7 +19,7 @@ fn rows(cx: &mut Cx) -> Keyed<u32, u32> {
 fn those_of_the_first_three_that_pass() {
     root(|cx| {
         let rows = rows(cx);
-        let even = rows.incremental().sort_by_key(|_, _, v| *v).take(3).filter(|_, _, v| v % 2 == 0).collect(cx);
+        let even = rows.incremental_iter().sort_by_key(|_, _, v| *v).take(3).filter(|_, _, v| v % 2 == 0).collect(cx);
         assert_eq!(cx[even], [(8, 92)]);
         // One that fails moves in, and one that passes out.
         cx.insert(rows, 0, 1);
@@ -43,7 +43,7 @@ fn those_of_the_first_three_that_pass() {
 fn a_filter_map_after_a_skip() {
     root(|cx| {
         let rows = rows(cx);
-        let half = rows.incremental().skip(3).filter_map(|_, _, v| (v % 2 == 0).then_some(v / 2)).collect(cx);
+        let half = rows.incremental_iter().skip(3).filter_map(|_, _, v| (v % 2 == 0).then_some(v / 2)).collect(cx);
         assert_eq!(cx[half], [(4, 48), (6, 47), (8, 46)]);
         cx.remove(rows, &1);
         assert_eq!(cx[half], [(4, 48), (6, 47), (8, 46)]);
@@ -56,7 +56,7 @@ fn a_filter_map_after_a_skip() {
 fn filters_and_windows_by_turns() {
     root(|cx| {
         let rows = rows(cx);
-        let chain = || rows.incremental().sort_by_key(|_, _, v| *v).filter(|_, k, _| *k != 5).skip(2).filter(|_, _, v| v % 4 != 0).take(4).map(|_, _, v| v - 90).filter(|_, _, v| v % 3 != 0).rev();
+        let chain = || rows.incremental_iter().sort_by_key(|_, _, v| *v).filter(|_, k, _| *k != 5).skip(2).filter(|_, _, v| v % 4 != 0).take(4).map(|_, _, v| v - 90).filter(|_, _, v| v % 3 != 0).rev();
         // 93 to 100 without 95; without 96 100; four; less 90, without 3.
         let all = chain().collect(cx);
         let first = chain().first(cx);
@@ -75,7 +75,7 @@ fn a_window_or_none() {
     root(|cx| {
         let rows = rows(cx);
         for (short, want) in [(true, 1), (false, 5)] {
-            let sorted = rows.incremental().sort_by(|a, b| a.cmp(b));
+            let sorted = rows.incremental_iter().sort_by(|a, b| a.cmp(b));
             let sorted = if short { sorted.take(3) } else { sorted };
             let n = sorted.filter(|_, _, v| v % 2 == 0).collect(cx);
             assert_eq!(cx[n].len(), want);
@@ -90,9 +90,9 @@ fn it_reads_cells() {
         let rows = rows(cx);
         let by = cx.input(2);
         let more = cx.map(rows, |_, _, v| v + 1);
-        let kept = rows.incremental().filter(|_, k, _| *k > 1).collect(cx);
-        let m = more.incremental().take(4).filter(move |cx, _, v| v % cx[by] == 0).collect(cx);
-        let p = kept.incremental().rev().take(4).filter(move |cx, _, v| v % cx[by] == 0).last(cx);
+        let kept = rows.incremental_iter().filter(|_, k, _| *k > 1).collect(cx);
+        let m = more.incremental_iter().take(4).filter(move |cx, _, v| v % cx[by] == 0).collect(cx);
+        let p = kept.incremental_iter().rev().take(4).filter(move |cx, _, v| v % cx[by] == 0).last(cx);
         assert_eq!((cx[m].clone(), cx[p]), (vec![(1, 100), (3, 98)], Some((6, 94))));
         cx[by] = 9;
         assert_eq!((cx[m].clone(), cx[p]), (vec![(2, 99)], None));
@@ -109,7 +109,7 @@ fn closures_are_called_outside_the_window() {
         let rows = rows(cx);
         let (asked, passed) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let (a, p) = (asked.clone(), passed.clone());
-        let even = rows.incremental().take(3).filter(move |_, _, v| { a.set(a.get() + 1); v % 2 == 0 }).inspect(move |_, _, _| p.set(p.get() + 1)).collect(cx);
+        let even = rows.incremental_iter().take(3).filter(move |_, _, v| { a.set(a.get() + 1); v % 2 == 0 }).inspect(move |_, _, _| p.set(p.get() + 1)).collect(cx);
         assert_eq!(cx[even].len(), 2);
         assert_eq!((asked.get(), passed.get()), (10, 5));
         // Before and after.
@@ -125,7 +125,7 @@ fn a_panicking_filter() {
     root(|cx| {
         let rows = rows(cx);
         let bad = cx.input(false);
-        let even = rows.incremental().take(3).filter(move |cx, k, v| { assert!(!cx[bad] || *k != 8, "8"); v % 2 == 0 }).collect(cx);
+        let even = rows.incremental_iter().take(3).filter(move |cx, k, v| { assert!(!cx[bad] || *k != 8, "8"); v % 2 == 0 }).collect(cx);
         assert_eq!(cx[even], [(0, 100), (2, 98)]);
         cx.insert(rows, 0, 7);
         cx[bad] = true;
@@ -143,13 +143,13 @@ fn owned_borrowed_and_sent() {
     craft_planes::fresh(|cx| {
         let rows = cx.keyed::<usize, &str>();
         for (i, n) in names.iter().enumerate() { cx.insert(rows, i, n); }
-        let e = rows.incremental().sort_by_key(|_, _, n| core::cmp::Reverse(*n)).take(4).filter(|_, _, n| n.contains('e')).collect(cx);
+        let e = rows.incremental_iter().sort_by_key(|_, _, n| core::cmp::Reverse(*n)).take(4).filter(|_, _, n| n.contains('e')).collect(cx);
         assert_eq!(cx[e], [(4, "eel"), (1, "bee")]);
     });
     let mut cx = Cx::<Shared>::new();
     let rows = cx.keyed::<usize, String>();
     for (i, n) in names.iter().enumerate() { cx.insert(rows, i, n.clone()); }
-    let long = rows.incremental().sort_by(|a, b| b.cmp(a)).skip(1).filter_map(|_, _, n| (!n.contains('c')).then(|| n.repeat(2))).collect(&mut cx);
+    let long = rows.incremental_iter().sort_by(|a, b| b.cmp(a)).skip(1).filter_map(|_, _, n| (!n.contains('c')).then(|| n.repeat(2))).collect(&mut cx);
     assert_eq!(cx[long].len(), 3);
     std::thread::spawn(move || {
         cx.remove(rows, &4);
@@ -164,10 +164,10 @@ fn empty_and_wide() {
     root(|cx| {
         let rows = cx.keyed::<u32, ()>();
         let even = |_: &Cx, k: &u32, _: &()| k % 2 == 0;
-        let none = rows.incremental().skip(usize::MAX).filter(even).skip(usize::MAX).skip(usize::MAX).rev().collect(cx);
-        let all = rows.incremental().take(usize::MAX).filter(even).take(usize::MAX).rev().skip(1).filter(even).last(cx);
-        let far = rows.incremental().take(usize::MAX).filter(even).nth(cx, usize::MAX);
-        let nothing = rows.incremental().take(0).filter(even).first(cx);
+        let none = rows.incremental_iter().skip(usize::MAX).filter(even).skip(usize::MAX).skip(usize::MAX).rev().collect(cx);
+        let all = rows.incremental_iter().take(usize::MAX).filter(even).take(usize::MAX).rev().skip(1).filter(even).last(cx);
+        let far = rows.incremental_iter().take(usize::MAX).filter(even).nth(cx, usize::MAX);
+        let nothing = rows.incremental_iter().take(0).filter(even).first(cx);
         for _ in 0..3 {
             assert_eq!((cx[none].len(), cx[all], cx[far], cx[nothing]), (0, None, None, None));
             for k in 0..9 { cx.insert(rows, k, ()); }
@@ -186,7 +186,7 @@ fn closures_ask_for_missing_keys() {
         let rows = cx.keyed::<String, String>();
         for k in 0..20 { cx.insert(rows, name(k), name(k)); }
         let none = move |cx: &Cx, by: &str, k: &String| (0..8).all(|n| cx.get(rows, &format!("{by} {n} {k}")).is_none());
-        let shown = rows.incremental().sort_by_key(move |cx, k, v| (none(cx, "sort", k), v.clone())).skip(2)
+        let shown = rows.incremental_iter().sort_by_key(move |cx, k, v| (none(cx, "sort", k), v.clone())).skip(2)
             .filter(move |cx, k, v| none(cx, "filter", k) && !v.ends_with('3')).take(9)
             .filter_map(move |cx, k, v| (none(cx, "map", k) && !v.ends_with('5')).then(|| v.clone())).collect(cx);
         for i in 0..10 {
@@ -210,9 +210,9 @@ fn settled_on_threads() {
     let x = cx.input(1i64);
     let half = cx.derive(move |cx| cx[x] / 2);
     let more = cx.map(rows, move |cx, _, v| v + cx[half]);
-    let kept = more.incremental().filter(|_, _, v| v % 7 != 0).collect(&mut cx);
+    let kept = more.incremental_iter().filter(|_, _, v| v % 7 != 0).collect(&mut cx);
     let chains: Vec<_> = (0..12usize).map(|i| {
-        kept.incremental().sort_by_key(move |cx, _, v| (v * cx[half]) % 11).skip(i % 3).filter(move |cx, _, v| (v + cx[x]) % 3 != 0)
+        kept.incremental_iter().sort_by_key(move |cx, _, v| (v * cx[half]) % 11).skip(i % 3).filter(move |cx, _, v| (v + cx[x]) % 3 != 0)
             .take(6).filter_map(move |_, k, v| (v % (2 + i as i64) != 0).then_some(v * *k as i64)).rev().collect(&mut cx)
     }).collect();
     let mut model = BTreeMap::new();

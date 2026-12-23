@@ -12,9 +12,9 @@ fn an_untouched_entry_sharing_a_cell_is_folded_again() {
     root(|cx| {
         let rows = cx.keyed::<u32, i64>();
         for k in [2, 4, 5] { cx.insert(rows, k, k as i64); }
-        let twice = rows.incremental().map(|_, _, v| v * 2).collect(cx);
-        let sum = rows.incremental().map(move |cx, k, v| v + cx.get(twice, &(k / 2)).copied().unwrap_or(0)).sum(cx);
-        let shown = rows.incremental().map(move |cx, k, v| v + cx.get(twice, &(k / 2)).copied().unwrap_or(0)).collect(cx);
+        let twice = rows.incremental_iter().map(|_, _, v| v * 2).collect(cx);
+        let sum = rows.incremental_iter().map(move |cx, k, v| v + cx.get(twice, &(k / 2)).copied().unwrap_or(0)).sum(cx);
+        let shown = rows.incremental_iter().map(move |cx, k, v| v + cx.get(twice, &(k / 2)).copied().unwrap_or(0)).collect(cx);
         assert_eq!(cx[sum], 2 + (4 + 4) + (5 + 4));
         assert_eq!(cx.get(shown, &5), Some(&9));
         cx.transaction(|cx| { cx.insert(rows, 4, 40); cx.insert(rows, 2, 100); });
@@ -30,8 +30,8 @@ fn a_count_never_goes_below_zero() {
     root(|cx| {
         let rows = cx.keyed::<u32, i64>();
         for k in [2, 4] { cx.insert(rows, k, 0); }
-        let twice = rows.incremental().map(|_, _, v| v * 2).collect(cx);
-        let big = rows.incremental().filter(move |cx, k, _| cx.get(twice, &(k / 2)).is_some_and(|v| *v > 10)).count(cx);
+        let twice = rows.incremental_iter().map(|_, _, v| v * 2).collect(cx);
+        let big = rows.incremental_iter().filter(move |cx, k, _| cx.get(twice, &(k / 2)).is_some_and(|v| *v > 10)).count(cx);
         assert_eq!(cx[big], 0);
         cx.transaction(|cx| { cx.insert(rows, 4, 1); cx.insert(rows, 2, 100); });
         assert_eq!(cx[big], 1);
@@ -48,7 +48,7 @@ fn a_derived_cell_a_stage_reads() {
         for k in 0..3 { cx.insert(rows, k, 1); }
         let rate = cx.input(1i64);
         let double = cx.derive(move |cx| cx[rate] * 2);
-        let sum = rows.incremental().map(move |cx, _, v| v * cx[double]).sum(cx);
+        let sum = rows.incremental_iter().map(move |cx, _, v| v * cx[double]).sum(cx);
         assert_eq!(cx[sum], 6);
         cx.transaction(|cx| { cx[rate] = 10; cx.insert(rows, 0, 2); });
         assert_eq!(cx[sum], 80);
@@ -65,7 +65,7 @@ fn a_derived_cell_only_another_entry_reads() {
         cx.insert(rows, 1, 20);
         let rate = cx.input(1i64);
         let double = cx.derive(move |cx| cx[rate] * 2);
-        let sum = rows.incremental().map(move |cx, _, v| if *v > 10 { v * cx[double] } else { *v }).sum(cx);
+        let sum = rows.incremental_iter().map(move |cx, _, v| if *v > 10 { v * cx[double] } else { *v }).sum(cx);
         assert_eq!(cx[sum], 41);
         cx.transaction(|cx| { cx[rate] = 10; cx.insert(rows, 0, 2); });
         assert_eq!(cx[sum], 402);
@@ -79,7 +79,7 @@ fn a_member_per_entry() {
         let rows = cx.keyed::<u32, i64>();
         for k in 0..3 { cx.insert(rows, k, 1); }
         let double = cx.family(move |cx, k: &u32| cx.get(rows, k).expect("asked of entries there") * 2);
-        let sum = rows.incremental().map(move |cx, k, _| *cx.at(double, k)).sum(cx);
+        let sum = rows.incremental_iter().map(move |cx, k, _| *cx.at(double, k)).sum(cx);
         assert_eq!(cx[sum], 6);
         cx.insert(rows, 1, 5);
         assert_eq!(cx[sum], 14, "one entry written");

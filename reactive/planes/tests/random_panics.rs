@@ -57,25 +57,25 @@ fn run(seed: u64, kinds: u32) -> Result<(), String> {
         let mut checks: Vec<Check> = vec![];
         macro_rules! ck { ($p:expr, $n:expr, $g:expr, $w:expr) => { checks.push(Check { name: $n, get: Box::new($g), want: Box::new($w) }) } }
         let p = |r: &mut Rng| r.below(100) < 45;
-        if p(r) { let d = c.incremental().map(|_, _, v: &V| { tick(RULE); v.look() }).sum(cx); ck!(0, "sum", move |cx| s(cx[d]), |t, _| s(t.values().sum::<u32>())); }
-        if p(r) { let d = c.incremental().filter(move |cx, _, v: &V| { tick(RULE); v.look() > cx[k] }).count(cx); ck!(0, "count", move |cx| s(cx[d]), |t, k| s(t.values().filter(|v| **v > k).count())); }
-        if p(r) { let d = c.incremental().max(cx); ck!(0, "max", move |cx| s(cx[d].as_ref().map(|(k, v)| (v.look(), k.look()))), |t, _| s(t.iter().map(|(k, v)| (*v, *k)).max())); }
-        if p(r) { let d = c.incremental().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).take(3).collect(cx); ck!(0, "sort", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*v, *k)).collect(); v.sort(); v.truncate(3); s(v) }); }
-        if p(r) { let d = c.incremental().sort_by(|a, b| { tick(RULE); b.cmp(a) }).collect(cx); ck!(0, "sort_by", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*v, *k)).collect(); v.sort_by_key(|e| (std::cmp::Reverse(e.0), e.1)); s(v) }); }
-        if p(r) { let d = c.incremental().reduce(cx, |a, b| { tick(RULE); V::new(a.look().wrapping_mul(1) ^ b.look()) }); ck!(0, "reduce", move |cx| s(cx[d].as_ref().map(|v| v.look())), |t, _| s(t.values().copied().reduce(|a, b| a ^ b))); }
-        if p(r) { let d = c.incremental().filter_map(|_, _, v: &V| { tick(RULE); (v.look() % 2 == 0).then(|| v.clone()) }).fold(cx, V::new(0), |a, b| { tick(RULE); V::new(a.look() + b.look()) }); ck!(0, "fold", move |cx| s(cx[d].look()), |t, _| s(t.values().filter(|v| *v % 2 == 0).sum::<u32>())); }
-        if p(r) { let d = c.incremental().map(|_, _, v: &V| { tick(RULE); v.look() as f64 }).sum(cx); ck!(0, "fsum", move |cx| s(cx[d]), |t, _| s(t.values().map(|v| *v as f64).sum::<f64>() + 0.0)); }
-        if p(r) { let d = c.incremental().filter_map(move |cx, _, v: &V| { tick(RULE); (v.look() >= cx[k]).then(|| v.clone()) }).collect(cx);
+        if p(r) { let d = c.incremental_iter().map(|_, _, v: &V| { tick(RULE); v.look() }).sum(cx); ck!(0, "sum", move |cx| s(cx[d]), |t, _| s(t.values().sum::<u32>())); }
+        if p(r) { let d = c.incremental_iter().filter(move |cx, _, v: &V| { tick(RULE); v.look() > cx[k] }).count(cx); ck!(0, "count", move |cx| s(cx[d]), |t, k| s(t.values().filter(|v| **v > k).count())); }
+        if p(r) { let d = c.incremental_iter().max(cx); ck!(0, "max", move |cx| s(cx[d].as_ref().map(|(k, v)| (v.look(), k.look()))), |t, _| s(t.iter().map(|(k, v)| (*v, *k)).max())); }
+        if p(r) { let d = c.incremental_iter().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).take(3).collect(cx); ck!(0, "sort", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*v, *k)).collect(); v.sort(); v.truncate(3); s(v) }); }
+        if p(r) { let d = c.incremental_iter().sort_by(|a, b| { tick(RULE); b.cmp(a) }).collect(cx); ck!(0, "sort_by", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, _| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*v, *k)).collect(); v.sort_by_key(|e| (std::cmp::Reverse(e.0), e.1)); s(v) }); }
+        if p(r) { let d = c.incremental_iter().reduce(cx, |a, b| { tick(RULE); V::new(a.look().wrapping_mul(1) ^ b.look()) }); ck!(0, "reduce", move |cx| s(cx[d].as_ref().map(|v| v.look())), |t, _| s(t.values().copied().reduce(|a, b| a ^ b))); }
+        if p(r) { let d = c.incremental_iter().filter_map(|_, _, v: &V| { tick(RULE); (v.look() % 2 == 0).then(|| v.clone()) }).fold(cx, V::new(0), |a, b| { tick(RULE); V::new(a.look() + b.look()) }); ck!(0, "fold", move |cx| s(cx[d].look()), |t, _| s(t.values().filter(|v| *v % 2 == 0).sum::<u32>())); }
+        if p(r) { let d = c.incremental_iter().map(|_, _, v: &V| { tick(RULE); v.look() as f64 }).sum(cx); ck!(0, "fsum", move |cx| s(cx[d]), |t, _| s(t.values().map(|v| *v as f64).sum::<f64>() + 0.0)); }
+        if p(r) { let d = c.incremental_iter().filter_map(move |cx, _, v: &V| { tick(RULE); (v.look() >= cx[k]).then(|| v.clone()) }).collect(cx);
             ck!(0, "collect", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(k, v)| (k.look(), v.look())).collect(); v.sort(); s(v) }, |t, k| s(pairs(t, |_, v| (v >= k).then_some(v))));
-            let e = d.incremental().count(cx); ck!(0, "collect-count", move |cx| s(cx[e]), |t, k| s(t.values().filter(|v| **v >= k).count()));
-            let m = cx.map(d, |_, _, v: &V| { tick(RULE); V::new(v.look() * 3) }); let q = m.incremental().max(cx); ck!(0, "collect-map-max", move |cx| s(cx[q].as_ref().map(|(k, v)| (v.look(), k.look()))), |t, k| s(t.iter().filter(|e| *e.1 >= k).map(|(k, v)| (*v * 3, *k)).max())); }
+            let e = d.incremental_iter().count(cx); ck!(0, "collect-count", move |cx| s(cx[e]), |t, k| s(t.values().filter(|v| **v >= k).count()));
+            let m = cx.map(d, |_, _, v: &V| { tick(RULE); V::new(v.look() * 3) }); let q = m.incremental_iter().max(cx); ck!(0, "collect-map-max", move |cx| s(cx[q].as_ref().map(|(k, v)| (v.look(), k.look()))), |t, k| s(t.iter().filter(|e| *e.1 >= k).map(|(k, v)| (*v * 3, *k)).max())); }
         if p(r) { let m = cx.map(c, move |cx, _, v: &V| { tick(RULE); V::new(v.look() + cx[k]) });
-            let d = m.incremental().reduce(cx, |a, b| { tick(RULE); V::new(a.look() + b.look()) }); ck!(0, "map-reduce", move |cx| s(cx[d].as_ref().map(|v| v.look())), |t, k| s(t.values().map(|v| v + k).reduce(|a, b| a + b)));
-            let d = m.incremental().min(cx); ck!(0, "map-min", move |cx| s(cx[d].as_ref().map(|(k, v)| (v.look(), k.look()))), |t, k| s(t.iter().map(|(key, v)| (v + k, *key)).min()));
+            let d = m.incremental_iter().reduce(cx, |a, b| { tick(RULE); V::new(a.look() + b.look()) }); ck!(0, "map-reduce", move |cx| s(cx[d].as_ref().map(|v| v.look())), |t, k| s(t.values().map(|v| v + k).reduce(|a, b| a + b)));
+            let d = m.incremental_iter().min(cx); ck!(0, "map-min", move |cx| s(cx[d].as_ref().map(|(k, v)| (v.look(), k.look()))), |t, k| s(t.iter().map(|(key, v)| (v + k, *key)).min()));
             let mm = cx.map(m, |_, _, v: &V| { tick(RULE); v.clone() }); ck!(0, "map-map", move |cx| { let mut v: Vec<_> = cx.map_iter(mm).map(|(k, v)| (k.look(), v.look())).collect(); v.sort(); s(v) }, |t, k| s(pairs(t, |_, v| Some(v + k)))); }
         if p(r) { let d = cx.project(move |cx, out: &mut Draft<'_, K, V, _, _>| { tick(RULE); match out.changed(cx, c) { Some(ks) => for key in ks { tick(RULE); match cx.get(c, &key) { Some(v) => out.insert(key, V::new(v.look() + 1)), None => out.remove(&key) } }, None => out.reconcile(cx.iter(c).map(|(k, v)| (k.clone(), V::new(v.look() + 1)))) } });
             ck!(0, "project", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(k, v)| (k.look(), v.look())).collect(); v.sort(); s(v) }, |t, _| s(pairs(t, |_, v| Some(v + 1))));
-            let e = d.incremental().map(|_, _, v: &V| v.look()).sum(cx); ck!(0, "project-sum", move |cx| s(cx[e]), |t, _| s(t.values().map(|v| v + 1).sum::<u32>())); }
+            let e = d.incremental_iter().map(|_, _, v: &V| v.look()).sum(cx); ck!(0, "project-sum", move |cx| s(cx[e]), |t, _| s(t.values().map(|v| v + 1).sum::<u32>())); }
         if p(r) { let d: Vec<_> = (0..4u32).map(|i| { let key = K::new(i); cx.derive(move |cx| { tick(RULE); cx.get(c, &key).cloned() }) }).collect(); ck!(0, "get", move |cx| s(d.iter().map(|d| cx[*d].as_ref().map(|v| v.look())).collect::<Vec<_>>()), |t, _| s((0..4).map(|i| t.get(&i).copied()).collect::<Vec<_>>())); }
         if p(r) { let d = cx.derive(move |cx| { tick(RULE); let mut v: Vec<u32> = cx.keys(c).map(|k| k.look()).collect(); v.sort(); (v, cx.len(c)) }); ck!(0, "keys", move |cx| s(&cx[d]), |t, _| s((t.keys().copied().collect::<Vec<_>>(), t.len()))); }
         if p(r) { let f = cx.family(move |cx, key: &K| { tick(RULE); V::new(cx.get(c, key).map_or(100, |v| v.look())) }); let d = cx.derive(move |cx| { tick(RULE); (0..6u32).map(|i| cx.at(f, &K::new(i)).look()).collect::<Vec<_>>() }); ck!(0, "family", move |cx| s(&cx[d]), |t, _| s((0..6).map(|i| t.get(&i).copied().unwrap_or(100)).collect::<Vec<_>>())); 
@@ -86,27 +86,27 @@ fn run(seed: u64, kinds: u32) -> Result<(), String> {
         if p(r) {
             let by = move |cx: &Cx, _: &K, v: &V| { tick(RULE); K::new(v.look() % (cx[k] + 1)) };
             let grouped = |t: &T, k: u32| { let mut m = BTreeMap::<u32, Vec<(u32, u32)>>::new(); for (key, v) in t { m.entry(v % (k + 1)).or_default().push((*key, *v)); } m };
-            let d = c.incremental().group_by(by).count(cx);
+            let d = c.incremental_iter().group_by(by).count(cx);
             ck!(0, "group-count", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(g, n)| (g.look(), *n)).collect(); v.sort(); s(v) }, move |t, k| s(grouped(t, k).iter().map(|(g, i)| (*g, i.len())).collect::<Vec<_>>()));
-            let d = c.incremental().group_by(by).collect(cx);
+            let d = c.incremental_iter().group_by(by).collect(cx);
             ck!(0, "group-collect", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(g, i)| (g.look(), i.iter().map(|(k, v)| (k.look(), v.look())).collect::<Vec<_>>())).collect(); v.sort(); s(v) }, move |t, k| s(grouped(t, k).into_iter().collect::<Vec<_>>()));
 
-            let d = c.incremental().group_by(by).max(cx);
+            let d = c.incremental_iter().group_by(by).max(cx);
             ck!(0, "group-max", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(g, (k, v))| (g.look(), v.look(), k.look())).collect(); v.sort(); s(v) }, move |t, k| s(grouped(t, k).iter().map(|(g, i)| { let (v, k) = i.iter().map(|(k, v)| (*v, *k)).max().unwrap(); (*g, v, k) }).collect::<Vec<_>>()));
         }
         if p(r) {
             let m = cx.map(c, move |cx, _, v: &V| { tick(RULE); V::new(v.look() + cx[k]) });
-            let d = m.incremental().collect(cx); ck!(0, "map-collect", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(k, v)| (k.look(), v.look())).collect(); v.sort(); s(v) }, |t, k| s(pairs(t, |_, v| Some(v + k))));
-            let d = m.incremental().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).take(3).collect(cx);
+            let d = m.incremental_iter().collect(cx); ck!(0, "map-collect", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(k, v)| (k.look(), v.look())).collect(); v.sort(); s(v) }, |t, k| s(pairs(t, |_, v| Some(v + k))));
+            let d = m.incremental_iter().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).take(3).collect(cx);
             ck!(0, "map-sort", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, k| { let mut v: Vec<_> = t.iter().map(|(key, v)| (*v + k, *key)).collect(); v.sort(); v.truncate(3); s(v) });
         }
         // Filters after a window: what they leave out is in the order too.
         if p(r) {
             let sorted = |t: &T| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*v, *k)).collect(); v.sort(); v };
-            let d = c.incremental().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).skip(1).filter(move |cx, _, v| { tick(RULE); v.look() > cx[k] }).take(3).filter_map(|_, _, v| { tick(RULE); (v.look() % 3 != 0).then(|| v.clone()) }).collect(cx);
+            let d = c.incremental_iter().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).skip(1).filter(move |cx, _, v| { tick(RULE); v.look() > cx[k] }).take(3).filter_map(|_, _, v| { tick(RULE); (v.look() % 3 != 0).then(|| v.clone()) }).collect(cx);
             ck!(0, "cut", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), move |t, k| s(sorted(t).into_iter().skip(1).filter(|e| e.0 > k).take(3).filter(|e| e.0 % 3 != 0).collect::<Vec<_>>()));
             let m = cx.map(c, move |cx, _, v: &V| { tick(RULE); V::new(v.look() + cx[k]) });
-            let d = m.incremental().sort_by(|a, b| { tick(RULE); a.cmp(b) }).take(5).filter(|_, _, v| { tick(RULE); v.look() % 2 == 0 }).rev().skip(1).last(cx);
+            let d = m.incremental_iter().sort_by(|a, b| { tick(RULE); a.cmp(b) }).take(5).filter(|_, _, v| { tick(RULE); v.look() % 2 == 0 }).rev().skip(1).last(cx);
             ck!(0, "map-cut", move |cx| s(cx[d].as_ref().map(|(k, v)| (v.look(), k.look()))), move |t, k| s(sorted(t).into_iter().map(|e| (e.0 + k, e.1)).take(5).filter(|e| e.0 % 2 == 0).collect::<Vec<_>>().into_iter().rev().skip(1).last()));
         }
         // cells of V

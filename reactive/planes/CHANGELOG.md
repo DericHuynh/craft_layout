@@ -8,6 +8,8 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 
 ### To change in your code
 
+- **`incremental()` is `incremental_iter()`** on a collection, a family and a
+  scoped collection: it is what `iter` is, kept up to date.
 - **A handle whose cell has ended panics when used** in a default context,
   also once its place went to another cell. An input's or an entry's used to
   read the old value, or the next owner's. The same goes for a removed entry's
@@ -59,7 +61,7 @@ at 0.x a new minor version may break code. `craft_planes::host` and
 
 - `group_by`: a fold for each group, kept up to date by what changed.
 - `filter`, `sort_by_key`, `take`, `collect` and the other stages on a map's
-  `incremental()`.
+  `incremental_iter()`.
 - `cx.catch_cycle`: a loop in the data as an `Err` rather than a panic. The
   panic names the rules on the loop.
 - `cx.forget_when_unread` and `cx.forget_unread`: families keep only the

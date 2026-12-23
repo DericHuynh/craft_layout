@@ -12,9 +12,9 @@ fn fields_of_a_model_entry_and_writable() {
     root(|cx| {
         let rows = cx.keyed::<u32, Rec>();
         for k in 0..3 { cx.insert(rows, k, Rec { a: vec![k as i64], name: k.to_string(), ..Default::default() }); }
-        let sum = rows.incremental().map(|_, _, v| v.a.iter().sum::<i64>()).sum(cx);
-        let names = rows.incremental().sort_by(|a: &Rec, b: &Rec| b.name.cmp(&a.name)).map(|_, _, v| v.name.clone()).collect(cx);
-        let same = rows.incremental().filter(|_, _, v| !v.inner.flag).collect(cx);
+        let sum = rows.incremental_iter().map(|_, _, v| v.a.iter().sum::<i64>()).sum(cx);
+        let names = rows.incremental_iter().sort_by(|a: &Rec, b: &Rec| b.name.cmp(&a.name)).map(|_, _, v| v.name.clone()).collect(cx);
+        let same = rows.incremental_iter().filter(|_, _, v| !v.inner.flag).collect(cx);
         let c = cx.cells_of(rows, &1);
         let d = cx.derive(move |cx| format!("{}{}", cx[c.name], cx[c.inner.x]));
         for step in 0..4 {
@@ -66,10 +66,10 @@ fn collections_maps_and_choices() {
     root(|cx| {
         let rows = cx.keyed::<String, Box<u32>>();
         let pick = cx.input(1u32);
-        let kept = rows.incremental().filter(move |cx, _, v| **v >= cx[pick]).collect(cx);
+        let kept = rows.incremental_iter().filter(move |cx, _, v| **v >= cx[pick]).collect(cx);
         let m = cx.map(kept, |_, _, v| Box::new(**v * 2));
-        let total = m.incremental().fold(cx, Box::new(0), |a, b| Box::new(**a + **b));
-        let best = m.incremental().max(cx);
+        let total = m.incremental_iter().fold(cx, Box::new(0), |a, b| Box::new(**a + **b));
+        let best = m.incremental_iter().max(cx);
         let mem = cx.members(move |cx| cx.iter(kept).map(|e| e.0.clone()).collect::<std::collections::BTreeSet<_>>());
         let w = cx.which(move |cx| cx.iter(kept).map(|e| e.0.clone()).max().unwrap_or_default());
         let asks: Vec<_> = (0..4).map(|k| { let k = format!("k{k}"); cx.derive(move |cx| (mem.is(cx, &k), w.is(cx, &k), cx.get(kept, &k).cloned())) }).collect();
@@ -96,7 +96,7 @@ fn panicking_drops() {
     root(|cx| {
         let rows = cx.keyed::<P, P>();
         let f = cx.family(|_: &Cx, k: &P| k.clone());
-        let c = rows.incremental().collect(cx);
+        let c = rows.incremental_iter().collect(cx);
         let s = cx.state::<P>();
         for i in 0..20u32 {
             let p = |n: u32| P(Box::new(n));

@@ -67,7 +67,7 @@ fn a_cell_of_an_ended_scope_read_again() {
     let cx = &mut craft_planes::Cx::<craft_planes::Local, Later>::new();
     {
         let go = cx.input(0u32);
-        let (s, sum) = cx.scope(|cx| { let c = cx.keyed::<u32, u32>(); cx.insert(c, 1, 1); c.incremental().sum(cx) });
+        let (s, sum) = cx.scope(|cx| { let c = cx.keyed::<u32, u32>(); cx.insert(c, 1, 1); c.incremental_iter().sum(cx) });
         cx.effect(move |cx| cx[go], move |cx, n| if n == 1 { cx.dispose(s); });
         let seen = Rc::new(RefCell::new(Vec::new()));
         let tell = seen.clone();

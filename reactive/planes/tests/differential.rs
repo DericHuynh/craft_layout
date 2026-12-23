@@ -158,12 +158,12 @@ fn run_planes(p: &Program) -> Vec<Seen> {
         let factor = match cells[0] { H::I(h) => h, _ => unreachable!() };
         let items = cx.keyed::<u32, u64>();
         for &(k, v) in &p.keys { cx.insert(items, k, v); }
-        let sum = items.incremental().map(move |cx, &k, &v| v * cx[factor] + k as u64).sum(cx);
-        let even = items.incremental().filter(move |cx, _, &v| (v + cx[factor]) % 2 == 0).count(cx);
-        let max = items.incremental().map(move |cx, _, &v| v % (cx[factor] + 2)).max(cx);
-        let low = items.incremental().sort_by_key(move |cx, &k, &v| (v + cx[factor]) % 5 + k as u64 % 2).take(3).collect(cx);
-        let any = items.incremental().any(cx, move |cx, _, &v| v == cx[factor]);
-        let last = items.incremental().filter(|_, &k, _| k % 3 != 0).last(cx);
+        let sum = items.incremental_iter().map(move |cx, &k, &v| v * cx[factor] + k as u64).sum(cx);
+        let even = items.incremental_iter().filter(move |cx, _, &v| (v + cx[factor]) % 2 == 0).count(cx);
+        let max = items.incremental_iter().map(move |cx, _, &v| v % (cx[factor] + 2)).max(cx);
+        let low = items.incremental_iter().sort_by_key(move |cx, &k, &v| (v + cx[factor]) % 5 + k as u64 % 2).take(3).collect(cx);
+        let any = items.incremental_iter().any(cx, move |cx, _, &v| v == cx[factor]);
+        let last = items.incremental_iter().filter(|_, &k, _| k % 3 != 0).last(cx);
         let reads: Vec<_> = p.reads.iter().map(|&k| cx.derive(move |cx| cx.get(items, &k).copied())).collect();
         let shared = match cells[1] { H::I(h) => h, _ => unreachable!() };
         let family = cx.family(move |cx, &k: &u32| cx[shared] * 10 + k as u64);

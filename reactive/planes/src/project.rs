@@ -61,7 +61,7 @@ impl<B: Brand, H: Under<B>, K, V> Depend<B> for Projection<K, V, H> {
 impl<K, V, B: Brand> Projection<K, V, B> {
     /// Maintain a result over this projection, refreshing the producer
     /// before each evaluation. Use [`Cx::iter`] to read the current entries.
-    pub fn incremental<M: Mode>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed { id: self.id, stamp: self.stamp, _t: PhantomData }, producer(fam_of(self.id))) }
+    pub fn incremental_iter<M: Mode>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed { id: self.id, stamp: self.stamp, _t: PhantomData }, producer(fam_of(self.id))) }
 }
 
 /// The edits a projection's rule makes to its collection. A write of a

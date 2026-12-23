@@ -1,6 +1,6 @@
 # Collection pipelines
 
-Start a maintained chain with `items.incremental()` and change its order
+Start a maintained chain with `items.incremental_iter()` and change its order
 with `.sort_by_key(by)`. Use `cx.iter(items)` to read current entries with
 a Rust iterator. Design log entry 59 describes the original chain API.
 This plan covers the implementation and parallel execution.
@@ -88,7 +88,7 @@ Source ──batch of deltas──▶ Stage ∘ Stage ∘ … ──batch of del
 - **Sorting is a stage.** `sort_by(by)` keeps an `Order` and turns entry
   deltas into position deltas. `first`, `last`, `nth`, `position`,
   `take(n)` and windows are sinks after it. `sorted_iter(by)` becomes
-  `incremental().sort_by_key(by)`: one chain type, adapters before and after
+  `incremental_iter().sort_by_key(by)`: one chain type, adapters before and after
   sorting.
 - **`Build` is ownership only:** `fn own<P: Pipeline>(&mut self, p: P) -> &'h P::Out`.
   Root or scope is the one thing a builder decides. Sinks never touch
@@ -174,13 +174,13 @@ compile error.
 
 | Property | Values | Set by |
 |---|---|---|
-| Order | `KeyOrder` (default), `SortedBy<B>`, `Unordered` | `incremental()`, `.sort_by_key(b)`, `.sort_by(cmp)`, `.unordered()` |
+| Order | `KeyOrder` (default), `SortedBy<B>`, `Unordered` | `incremental_iter()`, `.sort_by_key(b)`, `.sort_by(cmp)`, `.unordered()` |
 | Execution | `Sequential` (default), `Parallel` | `.parallel()`, `.sequential()` |
 
 ```rust
-items.incremental().parallel().filter(..).sort_by_key(|_, _, t| t.due).take(20).collect(cx); // parallel, sorted window
-items.incremental().unordered().map(..).collect(cx);       // a bag: dense, swap-back removal
-items.incremental().parallel().filter(..).sequential().max(cx);
+items.incremental_iter().parallel().filter(..).sort_by_key(|_, _, t| t.due).take(20).collect(cx); // parallel, sorted window
+items.incremental_iter().unordered().map(..).collect(cx);       // a bag: dense, swap-back removal
+items.incremental_iter().parallel().filter(..).sequential().max(cx);
 ```
 
 **Stages pass properties through.** `map`, `filter` and `filter_map` keep
@@ -393,7 +393,7 @@ graph's marking and notification stay on one thread.
   which writes the graph) stops, and runs again sequentially after the
   phase. Results equal the sequential run's; only the order of edge
   recording differs, and it is not observable.
-- **Executors.** `incremental()` runs on the sequential executor. `par_iter()`
+- **Executors.** `incremental_iter()` runs on the sequential executor. `par_iter()`
   is the same pipeline on a parallel one, behind a `std`/`parallel`
   feature. No closure changes, only `Send + Sync` bounds on what crosses
   workers. On wasm without threads only the sequential executor exists.

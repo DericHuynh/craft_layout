@@ -18,7 +18,7 @@
 //! - [`root`], [`fresh`] and [`Cx::new`]: a context, which holds a graph.
 //! - [`Cx::input`], [`Cx::derive`], [`Cx::effect`], [`Cx::transaction`],
 //!   [`Cx::flush`]: single cells.
-//! - [`Cx::keyed`], [`Keyed::incremental`] and [`Chain`], [`Cx::map`],
+//! - [`Cx::keyed`], [`Keyed::incremental_iter`] and [`Chain`], [`Cx::map`],
 //!   [`Cx::project`]: collections, and results kept up to date by what
 //!   changed in them.
 //! - [`Cx::family`], [`Cx::which`]: a cell for each key.
@@ -963,7 +963,7 @@ struct Fam<M: Mode, B: Brand> {
     /// too): they wait here for a safe time, and only then are free.
     idle: Option<Box<idle::Idle<M, B>>>,
     /// What a change to the family as a whole reaches: sinks folding it
-    /// (`incremental().map(f).sum()`, told each entry's value before it changes)
+    /// (`incremental_iter().map(f).sum()`, told each entry's value before it changes)
     /// and its proxy. One list, so a write tests once.
     notify: Vec<Id>,
     /// The family as a whole, a cell (a slot of the graph's `Whole`
@@ -5440,7 +5440,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// comes last ([`keys_in_order`](Self::keys_in_order) goes by key). A
     /// projection's, in the order its rule first gave them: a run that keeps
     /// a key keeps its place. For a result maintained across edits, start
-    /// with [`Keyed::incremental`] or [`Projection::incremental`].
+    /// with [`Keyed::incremental_iter`] or [`Projection::incremental_iter`].
     ///
     /// ```
     /// craft_planes::root(|cx| {

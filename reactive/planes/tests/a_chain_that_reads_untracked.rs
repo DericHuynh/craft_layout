@@ -10,11 +10,11 @@ fn each_sink_goes_by_the_cell_as_it_is_when_it_runs() {
         let rows = cx.keyed::<u32, u32>();
         let x = cx.input(1u32);
         for i in 0..6 { cx.insert(rows, i, i); }
-        let sum = rows.incremental().filter(move |cx, _, v| *v >= *cx.untracked(x)).sum(cx);
-        let mapped = rows.incremental().map(move |cx, _, v| *v + cx.untracked(x)).sum(cx);
-        let count = rows.incremental().filter(move |cx, _, v| *v >= *cx.untracked(x)).count(cx);
-        let most = rows.incremental().map(move |cx, _, v| *v * cx.untracked(x)).max(cx);
-        let sorted = rows.incremental().sort_by_key(move |cx, _, v| (*v + 3 * cx.untracked(x)) % 7).collect(cx);
+        let sum = rows.incremental_iter().filter(move |cx, _, v| *v >= *cx.untracked(x)).sum(cx);
+        let mapped = rows.incremental_iter().map(move |cx, _, v| *v + cx.untracked(x)).sum(cx);
+        let count = rows.incremental_iter().filter(move |cx, _, v| *v >= *cx.untracked(x)).count(cx);
+        let most = rows.incremental_iter().map(move |cx, _, v| *v * cx.untracked(x)).max(cx);
+        let sorted = rows.incremental_iter().sort_by_key(move |cx, _, v| (*v + 3 * cx.untracked(x)) % 7).collect(cx);
         let all = move |cx: &mut Cx<Shared>| {
             #[cfg(feature = "std")]
             if threads > 0 { cx.settle_on(threads); }
@@ -46,7 +46,7 @@ fn a_stage_that_reads_untracked_late() {
     root(|cx| {
         let (rows, x) = (cx.keyed::<u32, u32>(), cx.input(1u32));
         for i in 0..4 { cx.insert(rows, i, i); }
-        let sum = rows.incremental().map(move |cx, _, v| if *v > 9 { *v + cx.untracked(x) } else { *v }).sum(cx);
+        let sum = rows.incremental_iter().map(move |cx, _, v| if *v > 9 { *v + cx.untracked(x) } else { *v }).sum(cx);
         assert_eq!(cx[sum], 6);
         cx.insert(rows, 0, 10);
         assert_eq!(cx[sum], 17);

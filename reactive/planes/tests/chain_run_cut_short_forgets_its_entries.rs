@@ -15,8 +15,8 @@ fn an_entry_whose_cell_answers_later() {
         let now = cx.derive(|_| async { 1i64 });
         let later = cx.derive(move |cx| { let g = cx[gate]; async move { match g { Some(g) => g, None => std::future::pending().await } } });
         for k in 0..3 { cx.insert(rows, k, (10, now)); }
-        let sum = rows.incremental().map(|cx, _, v| v.0 * cx[v.1]).sum(cx);
-        let shown = rows.incremental().map(|cx, _, v| v.0 * cx[v.1]).collect(cx);
+        let sum = rows.incremental_iter().map(|cx, _, v| v.0 * cx[v.1]).sum(cx);
+        let shown = rows.incremental_iter().map(|cx, _, v| v.0 * cx[v.1]).collect(cx);
         let total = cx.derive(move |cx| cx[sum]);
         assert_eq!(cx.try_read(|cx| cx[total]), Some(30));
         assert_eq!(cx.try_read(|cx| cx.iter(shown).count()), Some(3));
@@ -43,8 +43,8 @@ fn an_entry_gone_before_its_cell_answers() {
         let now = cx.derive(|_| async { 1i64 });
         let never = cx.derive(|_| std::future::pending::<i64>());
         for k in 0..3 { cx.insert(rows, k, (10, now)); }
-        let sum = rows.incremental().map(|cx, _, v| v.0 * cx[v.1]).sum(cx);
-        let shown = rows.incremental().map(|cx, _, v| v.0 * cx[v.1]).collect(cx);
+        let sum = rows.incremental_iter().map(|cx, _, v| v.0 * cx[v.1]).sum(cx);
+        let shown = rows.incremental_iter().map(|cx, _, v| v.0 * cx[v.1]).collect(cx);
         let total = cx.derive(move |cx| cx[sum]);
         let all = cx.derive(move |cx| { let mut v: Vec<i64> = cx.iter(shown).map(|(_, v)| *v).collect(); v.sort(); v });
         assert_eq!(cx.try_read(|cx| (cx[total], cx[all].clone())), Some((30, vec![10, 10, 10])));
@@ -69,7 +69,7 @@ fn a_stage_that_panics_once() {
         let rows = cx.keyed::<u32, i64>();
         for k in 0..3 { cx.insert(rows, k, 10); }
         let bad = cx.input(false);
-        let sum = rows.incremental().map(move |cx, k, v| { assert!(!(*k == 1 && cx.untrack(|cx| cx[bad])), "stage"); *v }).sum(cx);
+        let sum = rows.incremental_iter().map(move |cx, k, v| { assert!(!(*k == 1 && cx.untrack(|cx| cx[bad])), "stage"); *v }).sum(cx);
         assert_eq!(cx[sum], 30);
         cx[bad] = true;
         cx.transaction(|cx| for k in 0..3 { cx.insert(rows, k, 1); });

@@ -25,7 +25,7 @@ version consumes the entire input and has no short-circuit protocol.
 
 ## A live Craft dashboard
 
-Use `rows.incremental()` to maintain a result across edits. Use
+Use `rows.incremental_iter()` to maintain a result across edits. Use
 `cx.iter(rows)` for a Rust iterator over the current entries.
 
 ```rust
@@ -35,7 +35,7 @@ root(|cx| {
     let rows = cx.keyed::<u32, &'static str>();
     cx.insert(rows, 1, "3");
     cx.insert(rows, 2, "7");
-    let stats = rows.incremental()
+    let stats = rows.incremental_iter()
         .map(|_, _, s| s.parse::<i64>().unwrap())
         .filter(|_, _, x| *x > 0)
         .fold_with(cx, sum().fanout(count()));
@@ -66,7 +66,7 @@ For a stable transform this takes work proportional to changed slots,
 plus the usual graph and collection costs. A change to an external cell
 read by a chain stage can force a full rebuild. For per-row reactive
 dependencies, the same reducer works on
-`cx.map(rows, transform).incremental().fold_with(cx, reducer)`. That path caches
+`cx.map(rows, transform).incremental_iter().fold_with(cx, reducer)`. That path caches
 member contributions and costs extra memory per row.
 
 ## Explicit change streams

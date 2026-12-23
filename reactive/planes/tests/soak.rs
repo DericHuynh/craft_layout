@@ -46,12 +46,12 @@ fn memory_follows_what_there_is() {
     let rows = cx.keyed::<u64, Row>();
     let rate = cx.input(1i64);
     // Kept for the whole run, over the rows.
-    let total = rows.incremental().map(|_, _, r| r.price).sum(cx);
-    let weight = rows.incremental().map(|_, _, r| r.weight).sum(cx);
-    let cheap = rows.incremental().filter(|_, _, r| r.price < 50).collect(cx);
-    let top = rows.incremental().sort_by_key(|_, _, r| -r.price).take(3).collect(cx);
+    let total = rows.incremental_iter().map(|_, _, r| r.price).sum(cx);
+    let weight = rows.incremental_iter().map(|_, _, r| r.weight).sum(cx);
+    let cheap = rows.incremental_iter().filter(|_, _, r| r.price < 50).collect(cx);
+    let top = rows.incremental_iter().sort_by_key(|_, _, r| -r.price).take(3).collect(cx);
     let taxed = cx.map(rows, move |cx, _, r| r.price * cx[rate]);
-    let due = taxed.incremental().sum(cx);
+    let due = taxed.incremental_iter().sum(cx);
     // Per key asked for, and only while something asks.
     let label = cx.family(move |cx, k: &u64| cx.get(rows, k).map_or(String::new(), |r| format!("{} x{}", r.name, cx[rate])));
     cx.forget_when_unread(label);
@@ -93,7 +93,7 @@ fn memory_follows_what_there_is() {
                         Some(d) => cx.dispose(d),
                         None => { let (at, picked) = (s.at, s.picked); s.inner = Some(cx.scope_in(s.scope, |cx| {
                             let marks = cx.map(rows, move |cx, k, _| picked.is(cx, k));
-                            let n = marks.incremental().fold(cx, false, |a, b| *a | *b);
+                            let n = marks.incremental_iter().fold(cx, false, |a, b| *a | *b);
                             cx.effect(move |cx| (cx[n], cx.at(label, &cx[at]).len()), |_, _| {});
                         }).0); }
                     }
@@ -157,13 +157,13 @@ fn session(cx: &mut Cx, rng: &mut StdRng, rows: Keyed<u64, Row>, taxed: Map<u64,
     let (scope, (factor, at, picked)) = cx.scope(|cx| {
         let factor = cx.input(rng.random_range(0..5));
         let at = cx.input(0u64);
-        let mine = rows.incremental().filter(move |_, _, r| r.group == group).map(|_, _, r| r.price).sum(cx);
-        let few = cheap.incremental().count(cx);
+        let mine = rows.incremental_iter().filter(move |_, _, r| r.group == group).map(|_, _, r| r.price).sum(cx);
+        let few = cheap.incremental_iter().count(cx);
         let picked = cx.which(move |cx| cx[at]);
         // What only this session has, some never read.
         let notes = cx.keyed::<String, String>();
         for i in 0..rng.random_range(0..20) { cx.insert(notes, format!("note {i}"), "text".repeat(i)); }
-        let long = notes.incremental().filter(|_, _, t| t.len() > 20).count(cx);
+        let long = notes.incremental_iter().filter(|_, _, t| t.len() > 20).count(cx);
         let state = cx.state::<bool>();
         let draft = cx.writable(move |cx| cx.at(label, &cx[at]).clone());
         cx.map(taxed, move |cx, _, t| t * cx[factor]);

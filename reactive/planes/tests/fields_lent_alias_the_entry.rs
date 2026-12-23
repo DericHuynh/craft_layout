@@ -14,7 +14,7 @@ fn two_fields_written_at_once() {
     root(|cx| {
         let notes = cx.keyed::<u32, Note>();
         cx.insert(notes, 1, Note::default());
-        let tags = notes.incremental().map(|_, _, n| n.tags.len() as i64).sum(cx);
+        let tags = notes.incremental_iter().map(|_, _, n| n.tags.len() as i64).sum(cx);
         assert_eq!(cx[tags], 0);
         let note = cx.cells_of(notes, &1);
         let mut lent = cx.fields(note);

@@ -8,7 +8,7 @@ use craft_planes::root;
 fn a_new_key_in_a_removed_keys_slot() {
     root(|cx| {
         let rows = cx.keyed::<u32, String>();
-        let kept = rows.incremental().filter(|_, _, v| !v.is_empty()).count(cx);
+        let kept = rows.incremental_iter().filter(|_, _, v| !v.is_empty()).count(cx);
         for k in 0..12 {
             cx.insert(rows, k, k.to_string());
             if k > 1 { cx.remove(rows, &(k - 2)); }

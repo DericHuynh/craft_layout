@@ -59,12 +59,12 @@ fn no_kind_of_cell_loses_its_value() {
     none_left("a family", |cx, x, _| { let d = cx.family(move |cx, k: &u32| { let v = V::new(cx[x] + *k as i64); tick(); v }); Box::new(move |cx| for k in 0..3 { let _ = cx.at(d, &k); }) });
     none_left("a map", |cx, x, c| { let d = cx.map(c, move |cx, _: &u32, v: &i64| { let v = V::new(cx[x] + v); tick(); v }); Box::new(move |cx| { cx.map_iter(d).count(); }) });
     none_left("a projection", |cx, x, c| { let d = cx.project(move |cx, out: &mut Draft<'_, u32, V>| out.reconcile(cx.iter(c).map(|(k, v)| { tick(); (*k, V::new(cx[x] + v)) }))); Box::new(move |cx| { cx.iter(d).count(); }) });
-    none_left("a fold", |cx, x, c| { let d = c.incremental().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).reduce(cx, add); Box::new(move |cx| { let _ = &cx[d]; }) });
-    none_left("a max", |cx, x, c| { let d = c.incremental().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).max(cx); Box::new(move |cx| { let _ = &cx[d]; }) });
-    none_left("an order", |cx, x, c| { let d = c.incremental().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).sort_by_key(|_, _, v| v.0).collect(cx); Box::new(move |cx| { let _ = &cx[d]; }) });
-    none_left("a chain collected", |cx, x, c| { let d = c.incremental().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).collect(cx); Box::new(move |cx| { cx.iter(d).count(); }) });
-    none_left("groups", |cx, x, c| { let d = c.incremental().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).group_by(|_, k, _| k % 2).reduce(cx, add); Box::new(move |cx| { cx.iter(d).count(); }) });
-    none_left("a map's fold", |cx, x, c| { let m = cx.map(c, move |cx, _: &u32, v: &i64| { let v = V::new(cx[x] + v); tick(); v }); let d = m.incremental().reduce(cx, add); Box::new(move |cx| { let _ = &cx[d]; }) });
+    none_left("a fold", |cx, x, c| { let d = c.incremental_iter().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).reduce(cx, add); Box::new(move |cx| { let _ = &cx[d]; }) });
+    none_left("a max", |cx, x, c| { let d = c.incremental_iter().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).max(cx); Box::new(move |cx| { let _ = &cx[d]; }) });
+    none_left("an order", |cx, x, c| { let d = c.incremental_iter().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).sort_by_key(|_, _, v| v.0).collect(cx); Box::new(move |cx| { let _ = &cx[d]; }) });
+    none_left("a chain collected", |cx, x, c| { let d = c.incremental_iter().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).collect(cx); Box::new(move |cx| { cx.iter(d).count(); }) });
+    none_left("groups", |cx, x, c| { let d = c.incremental_iter().map(move |cx, _, v| { tick(); V::new(v + cx[x]) }).group_by(|_, k, _| k % 2).reduce(cx, add); Box::new(move |cx| { cx.iter(d).count(); }) });
+    none_left("a map's fold", |cx, x, c| { let m = cx.map(c, move |cx, _: &u32, v: &i64| { let v = V::new(cx[x] + v); tick(); v }); let d = m.incremental_iter().reduce(cx, add); Box::new(move |cx| { let _ = &cx[d]; }) });
     none_left("an async cell", |cx, x, _| { let d = cx.derive(move |cx| { let v = V::new(cx[x]); tick(); async move { tick(); v } }); Box::new(move |cx| { cx.try_read(|cx| { let _ = &cx[d]; }); }) });
 }
 

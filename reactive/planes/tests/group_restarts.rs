@@ -17,7 +17,7 @@ fn a_new_group_costs_itself() {
         let count = seen.clone();
         for k in 0..2_000 { cx.insert(rows, k, Money(0.1 * k as f64)); }
         // Ten items a group.
-        let sums = rows.incremental().map(move |_, _, v| { count.set(count.get() + 1); *v }).group_by(|_, k, _| k / 10).sum(cx);
+        let sums = rows.incremental_iter().map(move |_, _, v| { count.set(count.get() + 1); *v }).group_by(|_, k, _| k / 10).sum(cx);
         assert_eq!(cx.len(sums), 200);
         seen.set(0);
         // Twenty groups more, item by item.

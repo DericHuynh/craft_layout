@@ -180,7 +180,7 @@ fn a_collection_fold_can_be_named_and_observed_across_edits() {
     root(|cx| {
         let rows = cx.keyed::<u32, u32>();
         cx.insert(rows, 0, 8);
-        let total = rows.incremental().sum(cx);
+        let total = rows.incremental_iter().sum(cx);
         cx.label(total, "invoice total");
         assert_eq!(cx[total], 8);
         let start = cx.checkpoint();

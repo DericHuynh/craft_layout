@@ -14,7 +14,7 @@ fn a_collect() {
     root(|cx| {
         let c = cx.keyed::<String, String>();
         for k in 0..KEYS { cx.insert(c, name(k), name(k)); }
-        let out = c.incremental().map(move |cx: &Cx, k: &String, v: &String| {
+        let out = c.incremental_iter().map(move |cx: &Cx, k: &String, v: &String| {
             let (k, v) = (k.clone(), v.clone());
             (0..8).filter(|n| cx.get(c, &format!("missing {n} {k}")).is_some()).count() + v.len()
         }).collect(cx);
@@ -28,7 +28,7 @@ fn a_sum() {
     root(|cx| {
         let c = cx.keyed::<String, String>();
         for k in 0..KEYS { cx.insert(c, name(k), name(k)); }
-        let out = c.incremental().map(move |cx: &Cx, k: &String, v: &String| {
+        let out = c.incremental_iter().map(move |cx: &Cx, k: &String, v: &String| {
             let (k, v) = (k.clone(), v.clone());
             ((0..8).filter(|n| cx.get(c, &format!("missing {n} {k}")).is_some()).count() + v.len()) as u64
         }).sum(cx);

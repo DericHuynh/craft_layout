@@ -77,7 +77,7 @@ be reused after disposal.
 - **Maps.** `cx.map(collection, f)`: a value per entry, `f(cx, key,
   value)`, made when read and kept (`map_get`, `map_iter`,
   `depend_on`). Also over a projection (a `ProjectedMap`), a map, or a
-  family (a family). `map.incremental()` folds the members (`sum`, `count`,
+  family (a family). `map.incremental_iter()` folds the members (`sum`, `count`,
   `min`, `max`, `fold`, `reduce`, `product`) by differences
   (`src/map_fold.rs`). Each sink keeps its member subscriptions and pulls
   the new or invalidated slots on demand. A missing member has no value.
@@ -107,10 +107,10 @@ be reused after disposal.
   runs again only when that group's fold changes. A map's `collect`, and
   what follows it, is the same sink over the map's members.
 - **[Composable reducers](FANOUT.md)**. Use
-  `rows.incremental().fold_with(cx, sum().fanout(count()))` for one reactive
+  `rows.incremental_iter().fold_with(cx, sum().fanout(count()))` for one reactive
   result. Ordinary Rust iterators use `fold_with(reducer)`. Explicit
   old/new row streams use `reducer.maintain(transform)`.
-- **Chains** (`src/chain.rs`). `keyed.incremental()`, then stages (`map`,
+- **Chains** (`src/chain.rs`). `keyed.incremental_iter()`, then stages (`map`,
   `filter`, `filter_map`, `inspect`) composed into one call per entry,
   never stored; then a sink, one cell: `sum`, `count`, `any`, `all`,
   `min`, `max`, and in the keys' order or `sort_by_key`'s (stages may

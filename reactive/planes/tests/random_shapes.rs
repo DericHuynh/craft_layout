@@ -15,25 +15,25 @@ fn run<K: std::hash::Hash + Ord + Clone + std::fmt::Debug + Send + Sync + 'stati
         let pivot = cx.input(0i32); let mut pv = 0;
         let ks: Vec<K> = (0..6).map(|_| key(r)).collect();
         // sinks
-        let sum = c.incremental().map(move |_, _, v| num(v) as i8 as i64).sum(cx);
-        let small = c.incremental().map(move |_, _, v| (num(v) % 3) as i8).filter(move |cx, _, v| *v as i32 >= cx[pivot]).count(cx);
-        let min = c.incremental().min(cx); let max = c.incremental().max(cx);
-        let unit = c.incremental().map(|_, _, _| ()).collect(cx);
-        let units = unit.incremental().count(cx);
+        let sum = c.incremental_iter().map(move |_, _, v| num(v) as i8 as i64).sum(cx);
+        let small = c.incremental_iter().map(move |_, _, v| (num(v) % 3) as i8).filter(move |cx, _, v| *v as i32 >= cx[pivot]).count(cx);
+        let min = c.incremental_iter().min(cx); let max = c.incremental_iter().max(cx);
+        let unit = c.incremental_iter().map(|_, _, _| ()).collect(cx);
+        let units = unit.incremental_iter().count(cx);
         let copy = match dense {
             Some(n) => cx.project_dense(n, move |cx, out: &mut Draft<'_, K, V, _, _>| match out.changed(cx, c) { Some(ks) => for k in ks { match cx.get(c, &k) { Some(v) if num(v) >= 3 => out.insert(k, v.clone()), _ => out.remove(&k) } }, None => out.reconcile(cx.iter(c).filter(|e| num(e.1) >= 3).map(|(k, v)| (k.clone(), v.clone()))) }),
             None => cx.project(move |cx, out: &mut Draft<'_, K, V, _, _>| { let p = cx[pivot]; out.reconcile(cx.iter(c).filter(|e| num(e.1) >= p).map(|(k, v)| (k.clone(), v.clone()))) }),
         };
-        let kept = c.incremental().filter(move |cx, _, v| num(v) >= cx[pivot]).collect(cx);
-        let mirrored = kept.incremental().sort_by(|a: &V, b: &V| b.cmp(a)).skip(1).take(4).collect(cx);
-        let sorted = c.incremental().sort_by_key(move |_, _, v| num(v) / 4).rev().skip(1).take(5).collect(cx);
-        let place = c.incremental().sort_by_key(|_, _, v| v.clone()).position_of(cx, ks[0].clone());
-        let byk = c.incremental().unordered().collect(cx);
-        let last = c.incremental().last(cx); let third = c.incremental().nth(cx, 2);
+        let kept = c.incremental_iter().filter(move |cx, _, v| num(v) >= cx[pivot]).collect(cx);
+        let mirrored = kept.incremental_iter().sort_by(|a: &V, b: &V| b.cmp(a)).skip(1).take(4).collect(cx);
+        let sorted = c.incremental_iter().sort_by_key(move |_, _, v| num(v) / 4).rev().skip(1).take(5).collect(cx);
+        let place = c.incremental_iter().sort_by_key(|_, _, v| v.clone()).position_of(cx, ks[0].clone());
+        let byk = c.incremental_iter().unordered().collect(cx);
+        let last = c.incremental_iter().last(cx); let third = c.incremental_iter().nth(cx, 2);
         let m = cx.map(c, move |cx, _, v| (num(v) + cx[pivot], v.clone()));
         let mm = cx.map(m, |_, k: &K, v| (k.clone(), v.0));
-        let mfold = mm.incremental().fold(cx, (ks[0].clone(), 0), |a, b| (a.0.clone().max(b.0.clone()), a.1.wrapping_add(b.1)));
-        let mcount = m.incremental().count(cx);
+        let mfold = mm.incremental_iter().fold(cx, (ks[0].clone(), 0), |a, b| (a.0.clone().max(b.0.clone()), a.1.wrapping_add(b.1)));
+        let mcount = m.incremental_iter().count(cx);
         let gets: Vec<_> = ks.iter().map(|k| { let k = k.clone(); cx.derive(move |cx| (cx.get(c, &k).cloned(), cx.map_get(m, &k).map(|v| v.0), cx.get(kept, &k).is_some())) }).collect();
         let mem = cx.members(move |cx| cx.iter(kept).map(|e| e.0.clone()).collect::<BTreeSet<K>>());
         let pmem = cx.members(move |cx| { let mut s = PersistentSet::new(); for (k, _) in cx.iter(kept) { s.insert(k.clone()); } s });

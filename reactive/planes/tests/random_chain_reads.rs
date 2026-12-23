@@ -19,7 +19,7 @@ fn run(seed: u64) { root(|cx| {
     let b = cx.derive(move |cx| { tick(); cx[a] + cx[y] });
     let c = cx.derive(move |cx| { tick(); cx[y] % 2 });
     let p = cx.project(move |cx, out: &mut Draft<'_, u32, i64>| { tick(); let c = cx[c]; out.reconcile(cx.iter(notes).map(|(k, v)| (*k, v + c))) });
-    let sum_p = p.incremental().filter(move |cx, _, _| { tick(); cx[a] != 3 }).sum(cx);
+    let sum_p = p.incremental_iter().filter(move |cx, _, _| { tick(); cx[a] != 3 }).sum(cx);
     let map = cx.map(notes, move |cx, _, v| { tick(); v * 2 + cx[c] });
     let sel = cx.which(move |cx| { cx[a] as u32 });
     let mode = r.below(64);
@@ -27,8 +27,8 @@ fn run(seed: u64) { root(|cx| {
     let stage = move |cx: &Cx, k: &u32, v: &i64| { tick(); let mut t = *v; let n = (*v).rem_euclid(5) as u32;
         if on(0) { t += cx[b] } if on(1) { t += cx.get(p, &n).copied().unwrap_or(1) } if on(2) { t += cx[sum_p] } if on(3) { t += cx.map_get(map, &n).copied().unwrap_or(2) } if on(4) && sel.is(cx, k) { t += 100 } if on(5) { t += cx[c] } t };
     // Over the rows, or over what a chain made of them.
-    let made = rows.incremental().map(move |cx, _, v| { tick(); v + cx[c] }).collect(cx);
-    macro_rules! sinks { ($s:expr) => { ( $s.incremental().map(stage).sum(cx), $s.incremental().map(stage).group_by(|_, _, t| t.rem_euclid(3)).fold(cx, 0, |a, b| { tick(); a + b }), $s.incremental().map(stage).collect(cx), $s.incremental().map(stage).sort_by_key(|_, _, t| -*t).take(3).collect(cx), $s.incremental().map(stage).fold(cx, 0, |a, b| { tick(); a + b })) } }
+    let made = rows.incremental_iter().map(move |cx, _, v| { tick(); v + cx[c] }).collect(cx);
+    macro_rules! sinks { ($s:expr) => { ( $s.incremental_iter().map(stage).sum(cx), $s.incremental_iter().map(stage).group_by(|_, _, t| t.rem_euclid(3)).fold(cx, 0, |a, b| { tick(); a + b }), $s.incremental_iter().map(stage).collect(cx), $s.incremental_iter().map(stage).sort_by_key(|_, _, t| -*t).take(3).collect(cx), $s.incremental_iter().map(stage).fold(cx, 0, |a, b| { tick(); a + b })) } }
     let s = (sinks!(rows), sinks!(made));
     let extra = cx.derive(move |cx| (cx[b], cx.len(p), cx[sum_p], cx.map_iter(map).count()));
     for step in 0..60 {

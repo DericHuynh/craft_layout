@@ -158,7 +158,7 @@ fn projections() {
         cx.remove(c, &3);
         cx.insert(c, 2, 2);
         let cut = cx.input(0u32);
-        let shown = c.incremental().filter(move |cx, _, v| *v > cx[cut]).collect(cx);
+        let shown = c.incremental_iter().filter(move |cx, _, v| *v > cx[cut]).collect(cx);
         let whole = cx.project(move |cx, out| out.reconcile(cx.iter(c).filter(|e| *e.1 > cx[cut]).map(|(k, v)| (*k, *v))));
         let seen: Rc<RefCell<Vec<u32>>> = Rc::default();
         let was = seen.clone();
@@ -191,8 +191,8 @@ fn let_in_together() {
             for k in [9, 4, 7, 2, 5] { cx.insert(c, k, 0); }
             if reused { cx.remove(c, &4); cx.insert(c, 1, 0); cx.insert(c, 4, 0); }
             let mut order = keys(cx, c);
-            let shown = c.incremental().filter(|_, _, v| *v > 0).collect(cx);
-            let mapped = cx.map(c, |_, _, v| *v).incremental().filter(|_, _, v| *v > 0).collect(cx);
+            let shown = c.incremental_iter().filter(|_, _, v| *v > 0).collect(cx);
+            let mapped = cx.map(c, |_, _, v| *v).incremental_iter().filter(|_, _, v| *v > 0).collect(cx);
             assert_eq!((cx.len(shown), cx.len(mapped)), (0, 0));
             cx.transaction(|cx| { for k in [2, 5, 9, 4] { *cx.get_mut(c, &k).unwrap() = 1; } });
             let first: Vec<u32> = order.iter().filter(|k| [2, 5, 9, 4].contains(k)).copied().collect();
@@ -216,9 +216,9 @@ fn groups_and_a_maps_items() {
     root(|cx| {
         let c = cx.keyed::<u32, u32>();
         for (k, g) in [(1, 7), (2, 3), (3, 7)] { cx.insert(c, k, g); }
-        let groups = c.incremental().group_by(|_, _, g| *g).count(cx);
+        let groups = c.incremental_iter().group_by(|_, _, g| *g).count(cx);
         let m = cx.map(c, |_, _, g| g + 1);
-        let items = m.incremental().collect(cx);
+        let items = m.incremental_iter().collect(cx);
         assert_eq!((keys(cx, groups), keys(cx, items)), (vec![3, 7], vec![1, 2, 3]));
         cx.remove(c, &2);
         assert_eq!((keys(cx, groups), keys(cx, items)), (vec![7], vec![1, 3]));
@@ -232,11 +232,11 @@ fn groups_and_a_maps_items() {
         // Several at once, and one that left and is back.
         cx.transaction(|cx| { for k in [8, 5, 7] { cx.insert(c, k, 0); } cx.remove(c, &1); cx.remove(c, &9); for k in [6, 1, 4] { cx.insert(c, k, 0); } });
         assert_eq!(keys(cx, items), [1, 3, 2, 8, 5, 7, 6, 4]);
-        let again = m.incremental().filter(|_, k, _| k % 5 != 0).collect(cx);
+        let again = m.incremental_iter().filter(|_, k, _| k % 5 != 0).collect(cx);
         assert_eq!((keys(cx, c), keys(cx, again)), (vec![3, 2, 8, 5, 7, 6, 1, 4], vec![3, 2, 8, 7, 6, 1, 4]));
         // The same over a projection.
-        let some = c.incremental().filter(|_, k, _| *k != 2).collect(cx);
-        let over = cx.map(some, |_, k, v: &u32| k + v).incremental().collect(cx);
+        let some = c.incremental_iter().filter(|_, k, _| *k != 2).collect(cx);
+        let over = cx.map(some, |_, k, v: &u32| k + v).incremental_iter().collect(cx);
         assert_eq!(keys(cx, over), [3, 8, 5, 7, 6, 1, 4]);
         cx.transaction(|cx| { for k in [20, 12, 15] { cx.insert(c, k, 0); } cx.remove(c, &8); });
         assert_eq!((keys(cx, some), keys(cx, over)), (vec![3, 5, 7, 6, 1, 4, 20, 12, 15], vec![3, 5, 7, 6, 1, 4, 20, 12, 15]));
@@ -390,20 +390,20 @@ fn run(seed: u64) {
         // Asks for keys that are not there as it goes.
         let ask = cx.input(0u32);
         let asked = on(r).then(|| cx.derive(move |cx| { tick(); let mut l = vec![]; for (k, _) in cx.iter(c) { if k.0 % 5 == cx[ask] % 5 { cx.get(c, &K((k.0 + cx[ask]) % 200)); } l.push(k.0); } l }));
-        let sum = on(r).then(|| c.incremental().map(|_, _, v: &V| { tick(); v.n }).sum(cx));
-        let top = on(r).then(|| c.incremental().sort_by_key(|_, _, v: &V| { tick(); v.n }).take(3).collect(cx));
+        let sum = on(r).then(|| c.incremental_iter().map(|_, _, v: &V| { tick(); v.n }).sum(cx));
+        let top = on(r).then(|| c.incremental_iter().sort_by_key(|_, _, v: &V| { tick(); v.n }).take(3).collect(cx));
         let shown = cx.optimistic(move |cx| cx.keys(c).map(|k| k.0).collect::<Vec<_>>());
         let above = |t: &[(u32, u32)], low: u32| t.iter().filter(|e| e.1 > low).map(|e| e.0).collect::<Vec<_>>();
         let mut outs: Vec<Out> = vec![];
         let mut out = |name, p, want, any| outs.push(Out { ran: false, name, p, had: vec![], want, any });
-        if on(r) { out("collect", c.incremental().filter(move |cx, _, v: &V| { tick(); v.n > cx[low] }).collect(cx), Box::new(above), false); }
+        if on(r) { out("collect", c.incremental_iter().filter(move |cx, _, v: &V| { tick(); v.n > cx[low] }).collect(cx), Box::new(above), false); }
         if on(r) { out("reconcile", cx.project(move |cx, out| { tick(); out.reconcile(cx.iter(c).filter(|e| e.1.n > cx[low]).map(|(k, v)| (k.clone(), v.clone()))) }), Box::new(above), false); }
         if on(r) { out("changed", cx.project(move |cx, out: &mut Draft<'_, K, V, _, _>| match out.changed(cx, c) {
             Some(l) => for k in l { match cx.get(c, &k) { Some(v) => out.insert(k, v.clone()), None => out.remove(&k) } },
             None => out.reconcile(cx.iter(c).map(|(k, v)| (k.clone(), v.clone()))),
         }), Box::new(|t, _| t.iter().map(|e| e.0).collect()), true); }
-        if on(r) { out("groups", c.incremental().group_by(|_, _, v: &V| { tick(); K(v.n % 6) }).fold(cx, V { n: 0 }, |a, b| { tick(); V { n: a.n + b.n } }), Box::new(|t, _| { let mut l: Vec<u32> = t.iter().map(|e| e.1 % 6).collect(); l.sort(); l.dedup(); l }), false); }
-        if on(r) { out("a map's", m.incremental().map(|_, _, n: &u32| V { n: *n }).collect(cx), Box::new(|t, _| t.iter().map(|e| e.0).collect()), false); }
+        if on(r) { out("groups", c.incremental_iter().group_by(|_, _, v: &V| { tick(); K(v.n % 6) }).fold(cx, V { n: 0 }, |a, b| { tick(); V { n: a.n + b.n } }), Box::new(|t, _| { let mut l: Vec<u32> = t.iter().map(|e| e.1 % 6).collect(); l.sort(); l.dedup(); l }), false); }
+        if on(r) { out("a map's", m.incremental_iter().map(|_, _, n: &u32| V { n: *n }).collect(cx), Box::new(|t, _| t.iter().map(|e| e.0).collect()), false); }
         let mut actions = vec![];
         for step in 0..50 {
             let at = format!("seed {seed} step {step}");

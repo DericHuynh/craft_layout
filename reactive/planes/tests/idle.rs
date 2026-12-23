@@ -119,7 +119,7 @@ fn a_cell_of_each_kind() {
         let rows = cx.keyed::<u32, u64>();
         for k in 0..3 { cx.insert(rows, k, k as u64); }
         let twice = cx.map(rows, |_, _, v| v * 2);
-        let kept = rows.incremental().filter(|_, _, v| *v > 0).collect(cx);
+        let kept = rows.incremental_iter().filter(|_, _, v| *v > 0).collect(cx);
         assert!(cx.cell_of(rows, &7).is_none() && cx.cell_of(kept, &0).is_none());
         let one = cx.cell_of(rows, &1).unwrap();
         let shown = cx.derive(move |cx| cx.map_get(twice, &1).copied().unwrap_or(0) + cx.get(kept, &2).copied().unwrap_or(0));

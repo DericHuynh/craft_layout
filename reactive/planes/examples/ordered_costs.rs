@@ -11,7 +11,7 @@ fn main() {
             let rows = cx.keyed_dense::<u32, u64>(|i| *i);
             let calls = Rc::new(Cell::new(0usize));
             let count = calls.clone();
-            let total = rows.incremental().fold(&mut cx, 0, move |a, b| {
+            let total = rows.incremental_iter().fold(&mut cx, 0, move |a, b| {
                 count.set(count.get() + 1);
                 a + b
             });

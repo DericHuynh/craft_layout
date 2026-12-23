@@ -50,12 +50,12 @@ fn a_collection_alone() {
 fn under_sinks_read_each_time() {
     root(|cx| {
         let c = cx.keyed();
-        let sum = c.incremental().sum(cx);
-        let all = c.incremental().sort_by_key(|_, k, _| *k).collect(cx);
+        let sum = c.incremental_iter().sum(cx);
+        let all = c.incremental_iter().sort_by_key(|_, k, _| *k).collect(cx);
         let map = cx.map(c, |_, _, v| v * 2);
         let over = cx.map(map, |_, _, v| v + 1);
-        let doubled = over.incremental().sum(cx);
-        let most = map.incremental().max(cx);
+        let doubled = over.incremental_iter().sum(cx);
+        let most = map.incremental_iter().max(cx);
         let grew = growth(cx, N / 4, |cx, i| {
             turn(cx, c, i);
             let n = 10.min(i + 1);
@@ -74,10 +74,10 @@ fn under_sinks_read_once() {
     root(|cx| {
         let c = cx.keyed();
         for i in 0..10 { cx.insert(c, 1 << 40 | i, 1); }
-        let sum = c.incremental().sum(cx);
-        let all = c.incremental().collect(cx);
+        let sum = c.incremental_iter().sum(cx);
+        let all = c.incremental_iter().collect(cx);
         let map = cx.map(c, |_, _, v| v * 2);
-        let doubled = map.incremental().sum(cx);
+        let doubled = map.incremental_iter().sum(cx);
         assert_eq!((cx[sum], cx[doubled], cx.iter(all).count()), (10, 20, 10));
         let grew = growth(cx, N, |cx, i| turn(cx, c, i));
         assert!(grew < 4 * LITTLE, "{grew} bytes for {N} keys");
@@ -93,19 +93,19 @@ fn under_each_sink_of_a_projection() {
     type Read = Box<dyn Fn(&Cx) -> u64>;
     type Make = fn(&mut Cx, craft_planes::Projection<u64, u64>) -> Read;
     let sinks: [(&str, Make); 7] = [
-        ("count", |cx, p| { let n = p.incremental().count(cx); Box::new(move |cx| cx[n] as u64) }),
-        ("sum", |cx, p| { let n = p.incremental().sum(cx); Box::new(move |cx| cx[n]) }),
-        ("max", |cx, p| { let n = p.incremental().max(cx); Box::new(move |cx| cx[n].map_or(0, |m| m.1)) }),
-        ("collect", |cx, p| { let q = p.incremental().map(|_, _, v| v + 1).collect(cx); Box::new(move |cx| cx.len(q) as u64) }),
-        ("sorted", |cx, p| { let q = p.incremental().sort_by_key(|_, _, v| *v).take(3).collect(cx); Box::new(move |cx| cx[q].len() as u64) }),
-        ("map, sum", |cx, p| { let m = cx.map(p, |_, _, v| v + 1); let n = m.incremental().sum(cx); Box::new(move |cx| cx[n]) }),
-        ("map of a map, max", |cx, p| { let m = cx.map(p, |_, _, v| v + 1); let m = cx.map(m, |_, _, v| v + 1); let n = m.incremental().max(cx); Box::new(move |cx| cx[n].map_or(0, |m| m.1)) }),
+        ("count", |cx, p| { let n = p.incremental_iter().count(cx); Box::new(move |cx| cx[n] as u64) }),
+        ("sum", |cx, p| { let n = p.incremental_iter().sum(cx); Box::new(move |cx| cx[n]) }),
+        ("max", |cx, p| { let n = p.incremental_iter().max(cx); Box::new(move |cx| cx[n].map_or(0, |m| m.1)) }),
+        ("collect", |cx, p| { let q = p.incremental_iter().map(|_, _, v| v + 1).collect(cx); Box::new(move |cx| cx.len(q) as u64) }),
+        ("sorted", |cx, p| { let q = p.incremental_iter().sort_by_key(|_, _, v| *v).take(3).collect(cx); Box::new(move |cx| cx[q].len() as u64) }),
+        ("map, sum", |cx, p| { let m = cx.map(p, |_, _, v| v + 1); let n = m.incremental_iter().sum(cx); Box::new(move |cx| cx[n]) }),
+        ("map of a map, max", |cx, p| { let m = cx.map(p, |_, _, v| v + 1); let m = cx.map(m, |_, _, v| v + 1); let n = m.incremental_iter().max(cx); Box::new(move |cx| cx[n].map_or(0, |m| m.1)) }),
     ];
     let mut grown = vec![];
     for (name, make) in sinks {
         root(|cx| {
             let c = cx.keyed();
-            let even = c.incremental().filter(|_, _, v| v % 2 == 0).collect(cx);
+            let even = c.incremental_iter().filter(|_, _, v| v % 2 == 0).collect(cx);
             let read = make(cx, even);
             let grew = growth(cx, N / 4, |cx, i| { turn(cx, c, i); read(cx); });
             if grew >= LITTLE { grown.push((name, grew)); }
@@ -123,16 +123,16 @@ fn a_projections_slot_changes_keys_under_a_fold() {
     type Read = Box<dyn Fn(&Cx) -> Option<(u64, u64)>>;
     type Make = fn(&mut Cx, craft_planes::Projection<u64, u64>) -> Read;
     let folds: [(&str, Make); 3] = [
-        ("max", |cx, p| { let m = p.incremental().max(cx); Box::new(move |cx| cx[m]) }),
-        ("map, max", |cx, p| { let m = cx.map(p, |_, _, v| *v); let m = m.incremental().max(cx); Box::new(move |cx| cx[m]) }),
-        ("sorted", |cx, p| { let t = p.incremental().sort_by_key(|_, k, v| std::cmp::Reverse((*v, *k))).take(1).collect(cx); Box::new(move |cx| cx[t].first().copied()) }),
+        ("max", |cx, p| { let m = p.incremental_iter().max(cx); Box::new(move |cx| cx[m]) }),
+        ("map, max", |cx, p| { let m = cx.map(p, |_, _, v| *v); let m = m.incremental_iter().max(cx); Box::new(move |cx| cx[m]) }),
+        ("sorted", |cx, p| { let t = p.incremental_iter().sort_by_key(|_, k, v| std::cmp::Reverse((*v, *k))).take(1).collect(cx); Box::new(move |cx| cx[t].first().copied()) }),
     ];
     for (name, make) in folds {
         for seed in 0..40 {
             let mut rng = StdRng::seed_from_u64(seed);
             root(|cx| {
                 let c = cx.keyed::<u64, u64>();
-                let p = c.incremental().filter(|_, _, v| v % 3 != 0).collect(cx);
+                let p = c.incremental_iter().filter(|_, _, v| v % 3 != 0).collect(cx);
                 let most = make(cx, p);
                 let mut now = BTreeMap::new();
                 for step in 0..100 {
@@ -223,21 +223,21 @@ fn every_consumer_against_one_from_scratch() {
             let mut order = Vec::<u64>::new();
             let c = cx.keyed::<u64, u64>();
             let k = cx.input(3u64);
-            let sum = c.incremental().map(move |cx, _, v| v * cx[k]).sum(cx);
-            let odd = c.incremental().filter(|_, _, v| v % 2 == 1).count(cx);
-            let most = c.incremental().max(cx);
-            let folded = c.incremental().sort_by_key(|_, _, v| *v).take(5).collect(cx);
-            let by_key = c.incremental().filter(move |cx, _, v| *v > cx[k]).collect(cx);
+            let sum = c.incremental_iter().map(move |cx, _, v| v * cx[k]).sum(cx);
+            let odd = c.incremental_iter().filter(|_, _, v| v % 2 == 1).count(cx);
+            let most = c.incremental_iter().max(cx);
+            let folded = c.incremental_iter().sort_by_key(|_, _, v| *v).take(5).collect(cx);
+            let by_key = c.incremental_iter().filter(move |cx, _, v| *v > cx[k]).collect(cx);
             let map = cx.map(c, move |cx, _, v| v * cx[k]);
             let over = cx.map(map, |_, key, v| v + key);
-            let over_sum = over.incremental().sum(cx);
-            let over_max = over.incremental().max(cx);
+            let over_sum = over.incremental_iter().sum(cx);
+            let over_max = over.incremental_iter().max(cx);
             let shown = cx.project(move |cx, out| match out.changed(cx, c) {
                 Some(keys) => for key in keys { match cx.get(c, &key) { Some(v) => out.insert(key, v + 1), None => out.remove(&key) } },
                 None => out.reconcile(cx.iter(c).map(|(key, v)| (*key, v + 1))),
             });
             let shown_map = cx.map(shown, |_, _, v| v * 2);
-            let shown_sum = shown_map.incremental().sum(cx);
+            let shown_sum = shown_map.incremental_iter().sum(cx);
             let watched: Vec<_> = (0..6u64).map(|key| (key, cx.derive(move |cx| cx.get(c, &key).copied()), cx.derive(move |cx| cx.map_get(over, &key).copied()))).collect();
             let told = Rc::new(RefCell::new(BTreeMap::new()));
             let tell = told.clone();

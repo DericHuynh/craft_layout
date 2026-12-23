@@ -1,4 +1,4 @@
-//! Chains over a collection (FAMILIES.md step D): `keyed.incremental()`, stages
+//! Chains over a collection (FAMILIES.md step D): `keyed.incremental_iter()`, stages
 //! composed into one call per entry (`map`, `filter`, `filter_map`,
 //! `inspect`: virtual, nothing stored), and a sink folding the stages'
 //! items by differences: `sum`, `count`, `any`, `all`, `min`, `max`, and
@@ -18,7 +18,7 @@ use core::cmp::Ordering;
 use core::ops::Mul;
 use crate::sort_by::SortedBy;
 
-/// `keyed.incremental()` and the stages after it: a collection and what each
+/// `keyed.incremental_iter()` and the stages after it: a collection and what each
 /// entry goes through, composed (`M`: the context's mode, inferred).
 /// `from`: the collection's producer (a projection's), or `NONE`.
 /// `mapped`: what makes the collection first, of a map's chain (`c` is then
@@ -35,13 +35,13 @@ impl<K, V, B: Brand> Keyed<K, V, B> {
     ///     let rows = cx.keyed::<u32, i64>();
     ///     cx.insert(rows, 1, 3);
     ///     let snapshot: i64 = cx.iter(rows).map(|(_, v)| *v).sum();
-    ///     let total = rows.incremental().sum(cx);
+    ///     let total = rows.incremental_iter().sum(cx);
     ///     cx.insert(rows, 2, 7);
     ///     assert_eq!(snapshot, 3);
     ///     assert_eq!(cx[total], 10);
     /// });
     /// ```
-    pub fn incremental<M: Mode>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
+    pub fn incremental_iter<M: Mode>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
 }
 
 impl<K, V, B: Brand, M: Mode> Chain<K, V, Same, B, M> {
@@ -693,11 +693,11 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     ///     cx.insert(tasks, 1, ("Ana", 3));
     ///     cx.insert(tasks, 2, ("Bo", 5));
     ///     cx.insert(tasks, 3, ("Ana", 4));
-    ///     let hours = tasks.incremental()
+    ///     let hours = tasks.incremental_iter()
     ///         .group_by(|_, _, task| task.0)
     ///         .collect(cx);
     ///     assert_eq!(cx.get(hours, &"Ana").unwrap().len(), 2);
-    ///     let busy = tasks.incremental().group_by(|_, _, task| task.0).count(cx);
+    ///     let busy = tasks.incremental_iter().group_by(|_, _, task| task.0).count(cx);
     ///     cx.insert(tasks, 3, ("Bo", 4));
     ///     assert_eq!((cx.get(busy, &"Ana"), cx.get(busy, &"Bo")), (Some(&1), Some(&2)));
     /// });
@@ -832,7 +832,7 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
     /// craft_planes::root(|cx| {
     ///     let rows = cx.keyed::<u32, u32>();
     ///     for (k, v) in [(1, 8), (2, 5), (3, 6), (4, 7)] { cx.insert(rows, k, v); }
-    ///     let sorted = || rows.incremental().sort_by_key(|_, _, v| *v);
+    ///     let sorted = || rows.incremental_iter().sort_by_key(|_, _, v| *v);
     ///     let even_of_two = sorted().take(2).filter(|_, _, v| v % 2 == 0).collect(cx);
     ///     let two_even = sorted().filter(|_, _, v| v % 2 == 0).take(2).collect(cx);
     ///     assert_eq!(cx[even_of_two], [(3, 6)]);

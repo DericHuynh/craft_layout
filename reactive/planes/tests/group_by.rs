@@ -25,7 +25,7 @@ fn groups_match_a_fresh_grouping() {
             let rows = cx.keyed::<u32, i64>();
             let width = cx.input(4i64);
             let least = cx.input(-50i64);
-            let kept = move || rows.incremental().filter(move |cx, _, v| *v >= cx[least]);
+            let kept = move || rows.incremental_iter().filter(move |cx, _, v| *v >= cx[least]);
             macro_rules! by { () => { kept().group_by(move |cx, _, v| v.rem_euclid(cx[width])) } }
             let sum = by!().sum(cx);
             let floats = kept().map(|_, _, v| if *v == 13 { f64::INFINITY } else { *v as f64 * 0.1 }).group_by(|_, k, _| k % 3).sum(cx);
@@ -35,8 +35,8 @@ fn groups_match_a_fresh_grouping() {
             let reduce = by!().reduce(cx, |a, b| *a.max(b));
             let lists = by!().collect(cx);
             // On from there: how many groups are of each size.
-            let sizes = count.incremental().group_by(|_, _, n| *n).count(cx);
-            let ranked = sum.incremental().sort_by_key(|_, _, s| -*s).take(2).collect(cx);
+            let sizes = count.incremental_iter().group_by(|_, _, n| *n).count(cx);
+            let ranked = sum.incremental_iter().sort_by_key(|_, _, s| -*s).take(2).collect(cx);
             let mut model = BTreeMap::new();
             for step in 0..60 {
                 for _ in 0..rng.below(4) {
@@ -95,15 +95,15 @@ fn a_maps_chains_match_its_members() {
             let rows = cx.keyed::<u32, i64>();
             let scale = cx.input(2i64);
             let extra = cx.keyed::<u32, i64>();
-            let made = rows.incremental().filter(|_, _, v| v % 2 == 0).collect(cx);
+            let made = rows.incremental_iter().filter(|_, _, v| v % 2 == 0).collect(cx);
             let plain = cx.map(rows, move |cx, k, v| v * cx[scale] + cx.get(extra, k).copied().unwrap_or(0));
             let over = cx.map(made, move |cx, k, v| v * cx[scale] + cx.get(extra, k).copied().unwrap_or(0));
             macro_rules! sinks { ($m:expr) => { (
-                $m.incremental().collect(cx),
-                $m.incremental().filter(|_, _, v| *v > 0).sort_by_key(|_, _, v| -*v).take(3).collect(cx),
-                $m.incremental().group_by(|_, _, v| v.rem_euclid(3)).sum(cx),
-                $m.incremental().map(|_, _, v| v + 1).sum(cx),
-                $m.incremental().take(2).collect(cx),
+                $m.incremental_iter().collect(cx),
+                $m.incremental_iter().filter(|_, _, v| *v > 0).sort_by_key(|_, _, v| -*v).take(3).collect(cx),
+                $m.incremental_iter().group_by(|_, _, v| v.rem_euclid(3)).sum(cx),
+                $m.incremental_iter().map(|_, _, v| v + 1).sum(cx),
+                $m.incremental_iter().take(2).collect(cx),
             ) } }
             let a = sinks!(plain);
             let b = sinks!(over);
@@ -147,7 +147,7 @@ fn a_group_wakes_its_own_readers() {
     root(|cx| {
         let rows = cx.keyed::<u32, i64>();
         for k in 0..9 { cx.insert(rows, k, k as i64); }
-        let sums = rows.incremental().group_by(|_, k, _| k % 3).sum(cx);
+        let sums = rows.incremental_iter().group_by(|_, k, _| k % 3).sum(cx);
         let runs = std::rc::Rc::new(std::cell::Cell::new(0));
         let ran = runs.clone();
         let one = cx.derive(move |cx| { ran.set(ran.get() + 1); cx.get(sums, &1).copied() });
@@ -171,7 +171,7 @@ fn a_scopes_groups_end_with_it() {
         let mut most = 0;
         for round in 0..if cfg!(miri) { 5 } else { 200 } {
             let (scope, first) = cx.scope(|cx| {
-                let g = twice.incremental().filter(|_, k, _| k % 2 == 0).group_by(|_, k, _| k % 4).sum(cx);
+                let g = twice.incremental_iter().filter(|_, k, _| k % 2 == 0).group_by(|_, k, _| k % 4).sum(cx);
                 assert_eq!(cx.get(g, &0), Some(&(2 * (4 + 8 + 12 + 16))));
                 // (Made last: its place is past the ones above.)
                 format!("{:?}", cx.input(0)).len()
@@ -199,10 +199,10 @@ fn groups_settle_on_threads() {
         let scale = cx.input(1i64);
         for k in 0..300 { cx.insert(rows, k, k as i64); }
         let scaled = cx.map(rows, move |cx, _, v| v * cx[scale]);
-        let sums = scaled.incremental().group_by(|_, _, v| v.rem_euclid(7)).sum(&mut cx);
-        let largest = rows.incremental().group_by(|_, k, _| k % 5).max(&mut cx);
+        let sums = scaled.incremental_iter().group_by(|_, _, v| v.rem_euclid(7)).sum(&mut cx);
+        let largest = rows.incremental_iter().group_by(|_, k, _| k % 5).max(&mut cx);
         let far = cx.map(sums, |_, g, s| g + s);
-        let total = far.incremental().filter(|_, _, v| v % 2 == 0).sum(&mut cx);
+        let total = far.incremental_iter().filter(|_, _, v| v % 2 == 0).sum(&mut cx);
         let seen = Arc::new(Mutex::new((0, Vec::new())));
         let to = seen.clone();
         cx.effect(move |cx| (cx[total], (0..5).map(|g| cx.get(largest, &g).copied()).collect::<Vec<_>>()), move |_, v| *to.lock().unwrap() = v);

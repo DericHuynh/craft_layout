@@ -18,7 +18,7 @@ fn a_sum_hears_of_an_entry_again() {
     root(|cx| {
         let rows = cx.keyed::<u32, V>();
         for k in 0..3 { cx.insert(rows, k, V(1)); }
-        let sum = rows.incremental().map(|_, _, v| v.0).sum(cx);
+        let sum = rows.incremental_iter().map(|_, _, v| v.0).sum(cx);
         assert_eq!(cx[sum], 3);
         CLONE.set(true);
         assert!(catch_unwind(AssertUnwindSafe(|| cx.insert(rows, 0, V(10)))).is_err());

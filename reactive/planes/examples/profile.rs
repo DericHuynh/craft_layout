@@ -54,7 +54,7 @@ fn main() {
             let c = cx.keyed::<u32, u64>();
             for k in 0..10_000 { cx.insert(c, k, k as u64); }
             if which.ends_with("left") { cx.remove(c, &0); cx.insert(c, 10_000, 0); }
-            let p = if which.starts_with("map") { cx.map(c, |_, _, v| *v).incremental().filter(|_, _, v| *v != 7).collect(cx) } else { c.incremental().filter(|_, _, v| *v != 7).collect(cx) };
+            let p = if which.starts_with("map") { cx.map(c, |_, _, v| *v).incremental_iter().filter(|_, _, v| *v != 7).collect(cx) } else { c.incremental_iter().filter(|_, _, v| *v != 7).collect(cx) };
             for i in 0..10_000u32 {
                 cx.transaction(|cx| for j in 0..10 { *cx.get_mut(c, &((i / 2 + j * 7) % 9_000 + 1)).unwrap() = if j < 2 && i % 2 == 0 { 7 } else { (i + 8) as u64 }; });
                 black_box(cx.len(p));
@@ -80,15 +80,15 @@ fn main() {
         // A fold over a map (step D) against a rule summing the map: one
         // weight of 100 changes, its 100 members rerun; the fold applies
         // their differences, the rule sums all 10,000 again.
-        "mapfold" | "mapsum" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let ws: Vec<_> = (0..100u64).map(|i| cx.input(i)).collect(); let w2 = ws.clone(); let m = cx.map(c, move |cx, k: &u32, v: &u64| v * cx[w2[*k as usize % 100]]); let s = if which == "mapfold" { m.incremental().sum(cx) } else { cx.derive(move |cx| cx.map_iter(m).map(|(_, v)| *v).sum::<u64>()) }; black_box(cx[s]); for r in 0..200u64 { cx[ws[(r % 100) as usize]] = r + 1000; black_box(cx[s]); } }
-        "sum" => { let c = cx.keyed::<u32, u64>(); for k in 0..1000 { cx.insert(c, k, k as u64); } let s = c.incremental().sum(cx); black_box(cx[s]); for i in 0..200_000u32 { let k = i % 1000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx[s]); } }
-        "msum" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let a = cx.input(1u64); let s = c.incremental().map(move |cx: &craft_planes::Cx, _: &u32, v: &u64| v * cx[a]).sum(cx); for r in 0..20 { cx[a] = r + 2; black_box(cx[s]); } for i in 0..100_000u32 { let k = i % 10_000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx[s]); } }
+        "mapfold" | "mapsum" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let ws: Vec<_> = (0..100u64).map(|i| cx.input(i)).collect(); let w2 = ws.clone(); let m = cx.map(c, move |cx, k: &u32, v: &u64| v * cx[w2[*k as usize % 100]]); let s = if which == "mapfold" { m.incremental_iter().sum(cx) } else { cx.derive(move |cx| cx.map_iter(m).map(|(_, v)| *v).sum::<u64>()) }; black_box(cx[s]); for r in 0..200u64 { cx[ws[(r % 100) as usize]] = r + 1000; black_box(cx[s]); } }
+        "sum" => { let c = cx.keyed::<u32, u64>(); for k in 0..1000 { cx.insert(c, k, k as u64); } let s = c.incremental_iter().sum(cx); black_box(cx[s]); for i in 0..200_000u32 { let k = i % 1000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx[s]); } }
+        "msum" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let a = cx.input(1u64); let s = c.incremental_iter().map(move |cx: &craft_planes::Cx, _: &u32, v: &u64| v * cx[a]).sum(cx); for r in 0..20 { cx[a] = r + 2; black_box(cx[s]); } for i in 0..100_000u32 { let k = i % 10_000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx[s]); } }
         // The ten least of 1,000 entries, read after each write: of all, of
         // the even ones, and the even ones of the ten.
         "top" | "filtertop" | "topfilter" => {
             let c = cx.keyed::<u32, u32>();
             for k in 0..1000 { cx.insert(c, k, k); }
-            let sorted = c.incremental().sort_by_key(|_, _, v: &u32| *v);
+            let sorted = c.incremental_iter().sort_by_key(|_, _, v: &u32| *v);
             let s = match which.as_str() {
                 "top" => sorted.take(10).collect(cx),
                 "filtertop" => sorted.filter(|_, _, v| v % 2 == 0).take(10).collect(cx),

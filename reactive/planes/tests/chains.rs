@@ -31,7 +31,7 @@ fn stages_compose_and_read_cells() {
         for k in 0..10 { cx.insert(items, k, k); }
         let factor = cx.input(2u32);
         let r = runs.clone();
-        let total = items.incremental()
+        let total = items.incremental_iter()
             .map(move |cx: &Cx, _: &u32, &v: &u32| { r.set(r.get() + 1); v * cx[factor] })
             .filter(|_, &k, _| k % 2 == 0)
             .filter_map(|_, _, &v| (v != 8).then_some(v + 1))
@@ -55,13 +55,13 @@ fn counts_sums_and_extremes() {
     root(|cx| {
         let items = cx.keyed::<u32, i64>();
         for (k, v) in [(1, 5), (2, -3), (3, 5), (4, 0)] { cx.insert(items, k, v); }
-        let count = items.incremental().count(cx);
-        let pos = items.incremental().filter(|_: &Cx, _, &v| v > 0).count(cx);
-        let sum = items.incremental().sum(cx);
-        let max = items.incremental().max(cx);
-        let min = items.incremental().map(|_: &Cx, _, &v: &i64| v.abs()).min(cx);
-        let any_neg = items.incremental().any(cx, |_, _, &v| v < 0);
-        let all_small = items.incremental().all(cx, |_, _, &v| v < 9);
+        let count = items.incremental_iter().count(cx);
+        let pos = items.incremental_iter().filter(|_: &Cx, _, &v| v > 0).count(cx);
+        let sum = items.incremental_iter().sum(cx);
+        let max = items.incremental_iter().max(cx);
+        let min = items.incremental_iter().map(|_: &Cx, _, &v: &i64| v.abs()).min(cx);
+        let any_neg = items.incremental_iter().any(cx, |_, _, &v| v < 0);
+        let all_small = items.incremental_iter().all(cx, |_, _, &v| v < 9);
         assert_eq!((cx[count], cx[pos], cx[sum], cx[max], cx[min]), (4, 2, 7, Some((3, 5)), Some((4, 0))));
         assert_eq!((cx[any_neg], cx[all_small]), (true, true));
         cx.remove(items, &1);
@@ -84,8 +84,8 @@ fn sinks_in_a_scope() {
         for k in 0..20 { cx.insert(items, k, k * 7 % 13); }
         for _ in 0..10 {
             let (child, (sum, first)) = cx.scope(|cx| {
-                let sum = items.incremental().sum(cx);
-                let first = items.incremental().sort_by_key(|_: &Cx, _, &v: &u32| v).first(cx);
+                let sum = items.incremental_iter().sum(cx);
+                let first = items.incremental_iter().sort_by_key(|_: &Cx, _, &v: &u32| v).first(cx);
                 (cx[sum], cx[first])
             });
             assert_eq!(sum, cx.iter(items).map(|(_, v)| *v).sum::<u32>());
@@ -105,7 +105,7 @@ fn ordered_sinks_match_a_sort_from_scratch() {
         root(|cx| {
             let items = cx.keyed::<u32, u32>();
             let shift = cx.input(0u32);
-            macro_rules! sorted { () => { items.incremental().sort_by_key(move |cx: &Cx, _: &u32, &v: &u32| (v + cx[shift]) % 7) } }
+            macro_rules! sorted { () => { items.incremental_iter().sort_by_key(move |cx: &Cx, _: &u32, &v: &u32| (v + cx[shift]) % 7) } }
             let first = sorted!().first(cx);
             let last = sorted!().last(cx);
             let top = sorted!().take(4).collect(cx);
@@ -115,25 +115,25 @@ fn ordered_sinks_match_a_sort_from_scratch() {
             let third = sorted!().nth(cx, 2);
             let where5 = sorted!().position_of(cx, 5);
             // Sorted after a stage: by the stage's item.
-            let by_double = items.incremental().map(|_: &Cx, _, &v: &u32| v * 2).sort_by_key(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
+            let by_double = items.incremental_iter().map(|_: &Cx, _, &v: &u32| v * 2).sort_by_key(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
             // Key order.
-            let lowest_key = items.incremental().first(cx);
-            let highest_key = items.incremental().last(cx);
-            let keys3 = items.incremental().take(3).collect(cx);
-            let skip2 = items.incremental().skip(2).collect(cx);
-            let key_last = items.incremental().filter(|_: &Cx, _, &v: &u32| v % 2 == 0).last(cx);
-            let key_where = items.incremental().position_of(cx, 7);
+            let lowest_key = items.incremental_iter().first(cx);
+            let highest_key = items.incremental_iter().last(cx);
+            let keys3 = items.incremental_iter().take(3).collect(cx);
+            let skip2 = items.incremental_iter().skip(2).collect(cx);
+            let key_last = items.incremental_iter().filter(|_: &Cx, _, &v: &u32| v % 2 == 0).last(cx);
+            let key_where = items.incremental_iter().position_of(cx, 7);
             // Unordered: a bag, and extremes by value.
-            let bag = items.incremental().unordered().collect(cx);
-            let odd_bag = items.incremental().filter(|_: &Cx, _, &v: &u32| v % 2 == 1).unordered().collect(cx);
-            let any_max = items.incremental().unordered().max(cx);
-            let any_min = items.incremental().map(|_: &Cx, _, &v: &u32| v / 3).unordered().min(cx);
+            let bag = items.incremental_iter().unordered().collect(cx);
+            let odd_bag = items.incremental_iter().filter(|_: &Cx, _, &v: &u32| v % 2 == 1).unordered().collect(cx);
+            let any_max = items.incremental_iter().unordered().max(cx);
+            let any_min = items.incremental_iter().map(|_: &Cx, _, &v: &u32| v / 3).unordered().min(cx);
             // A comparator (descending), stages after it; folds by a tree.
-            let by_cmp = items.incremental().sort_by(|a: &u32, b: &u32| b.cmp(a)).filter(|_, &k, _| k % 4 != 1).take(4).collect(cx);
-            let cmp_last = items.incremental().sort_by(|a: &u32, b: &u32| (a % 3).cmp(&(b % 3))).last(cx);
-            let product = items.incremental().map(|_: &Cx, _, &v: &u32| (v % 4 + 1) as u64).product(cx);
-            let folded = items.incremental().fold(cx, 0u32, |a, b| *a.max(b));
-            let reduced = items.incremental().map(move |cx: &Cx, &k: &u32, &v: &u32| (v + cx[shift]) * 100 + k).reduce(cx, |a, b| *a.min(b));
+            let by_cmp = items.incremental_iter().sort_by(|a: &u32, b: &u32| b.cmp(a)).filter(|_, &k, _| k % 4 != 1).take(4).collect(cx);
+            let cmp_last = items.incremental_iter().sort_by(|a: &u32, b: &u32| (a % 3).cmp(&(b % 3))).last(cx);
+            let product = items.incremental_iter().map(|_: &Cx, _, &v: &u32| (v % 4 + 1) as u64).product(cx);
+            let folded = items.incremental_iter().fold(cx, 0u32, |a, b| *a.max(b));
+            let reduced = items.incremental_iter().map(move |cx: &Cx, &k: &u32, &v: &u32| (v + cx[shift]) * 100 + k).reduce(cx, |a, b| *a.min(b));
             let mut model = BTreeMap::new();
             for _ in 0..if cfg!(miri) { 40 } else { 800 } {
                 let k = rng.below(30) as u32;
@@ -195,7 +195,7 @@ fn a_take_window_changes_only_when_its_items_do() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..100 { cx.insert(items, k, k); }
-        let low3 = items.incremental().sort_by_key(|_: &Cx, _, &v: &u32| v).take(3).collect(cx);
+        let low3 = items.incremental_iter().sort_by_key(|_: &Cx, _, &v: &u32| v).take(3).collect(cx);
         let r = runs.clone();
         let keys = cx.derive(move |cx| { r.set(r.get() + 1); cx[low3].iter().map(|&(k, _)| k).collect::<Vec<_>>() });
         assert_eq!(cx[keys], [0, 1, 2]);
@@ -219,7 +219,7 @@ fn inspect_and_effects() {
         let (s1, s2) = (seen.clone(), shown.clone());
         let items = cx.keyed::<u32, u32>();
         for k in 0..4 { cx.insert(items, k, k * 10); }
-        let big = items.incremental().inspect(move |_: &Cx, &k, _| s1.borrow_mut().push(k)).filter(|_, _, &v| v >= 20).sum(cx);
+        let big = items.incremental_iter().inspect(move |_: &Cx, &k, _| s1.borrow_mut().push(k)).filter(|_, _, &v| v >= 20).sum(cx);
         cx.effect(move |cx| cx[big], move |_, v| s2.borrow_mut().push(v));
         cx.flush();
         assert_eq!(*seen.borrow(), [0, 1, 2, 3]);
@@ -239,8 +239,8 @@ fn chains_in_a_shared_context() {
     let items = cx.keyed::<u32, u64>();
     for k in 0..100 { cx.insert(items, k, k as u64); }
     let a = cx.input(2u64);
-    let s = items.incremental().map(move |cx: &Cx<craft_planes::Shared>, _, &v: &u64| v * cx[a]).sum(&mut cx);
-    let top = items.incremental().sort_by_key(|_: &Cx<craft_planes::Shared>, _, &v: &u64| std::cmp::Reverse(v)).take(2).collect(&mut cx);
+    let s = items.incremental_iter().map(move |cx: &Cx<craft_planes::Shared>, _, &v: &u64| v * cx[a]).sum(&mut cx);
+    let top = items.incremental_iter().sort_by_key(|_: &Cx<craft_planes::Shared>, _, &v: &u64| std::cmp::Reverse(v)).take(2).collect(&mut cx);
     assert_eq!(cx[s], 9900);
     assert_eq!(cx[top], [(99, 99), (98, 98)]);
     let cx = std::thread::spawn(move || { let mut cx = cx; cx[a] = 1; assert_eq!(cx[s], 4950); cx }).join().unwrap();

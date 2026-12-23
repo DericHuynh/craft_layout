@@ -49,7 +49,7 @@ fn build(seed: u64, n_in: usize, n_der: usize, n_eff: usize) -> Twin {
     let fam = cx.family(move |cx, k: &u64| s(n(&cx[first]) % 5 + k));
     let keyed = cx.keyed::<u64, String>();
     for k in 0..3 { cx.insert(keyed, k * 2, s(k)); }
-    let total = keyed.incremental().map(|_: &Cx<Shared>, _, v| n(v)).sum(&mut cx);
+    let total = keyed.incremental_iter().map(|_: &Cx<Shared>, _, v| n(v)).sum(&mut cx);
     let mut derived: Vec<Derived<String>> = Vec::new();
     for _ in 0..n_der {
         let deps: Vec<Src> = (0..r.random_range(1..4)).map(|_| match r.random_range(0..12) {

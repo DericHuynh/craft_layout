@@ -15,7 +15,7 @@
 //! assert_eq!(live.apply([(Some("7"), Some("-2"))]), (3, 1));
 //! ```
 //!
-//! For a Craft collection use `rows.incremental().map(...).fold_with(cx, reducer)`.
+//! For a Craft collection use `rows.incremental_iter().map(...).fold_with(cx, reducer)`.
 //! The graph supplies old/new items and publishes one derived value. Ordinary
 //! transaction reads still see prior writes. Effects run after the batch.
 

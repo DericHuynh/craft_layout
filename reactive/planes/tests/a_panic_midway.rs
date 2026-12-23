@@ -37,9 +37,9 @@ fn a_write_whose_clone_panics_leaves_no_cell_half_told() {
         let c = cx.keyed::<u32, V>();
         for k in 0..3 { cx.insert(c, k, V(k)); }
         let m = cx.map(c, |_, _, v: &V| v.0 * 2);
-        let max = m.incremental().max(cx);
+        let max = m.incremental_iter().max(cx);
         let most = cx.derive(move |cx| cx[max]);
-        let count = c.incremental().filter(|_, _, v| v.0 > 0).count(cx);
+        let count = c.incremental_iter().filter(|_, _, v| v.0 > 0).count(cx);
         assert_eq!((cx[most], cx[count]), (Some((2, 4)), 2));
         BAD.set(true);
         assert!(catch_unwind(AssertUnwindSafe(|| cx.insert(c, 1, V(9)))).is_err());

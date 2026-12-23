@@ -37,12 +37,12 @@ macro_rules! everything {
         let x = $cx.input($n);
         let c = $cx.keyed::<u64, u64>();
         for i in 0..5 { $cx.insert(c, i, $n + i); }
-        let sum = c.incremental().map(move |cx, _, v| v + cx[x]).sum($cx);
-        let sorted = c.incremental().sort_by_key(|_, _, v| *v).collect($cx);
-        let kept = c.incremental().filter(|_, _, v| v % 2 == 0).collect($cx);
+        let sum = c.incremental_iter().map(move |cx, _, v| v + cx[x]).sum($cx);
+        let sorted = c.incremental_iter().sort_by_key(|_, _, v| *v).collect($cx);
+        let kept = c.incremental_iter().filter(|_, _, v| v % 2 == 0).collect($cx);
         let map = $cx.map(c, move |cx, _, v| v * cx[x]);
         let over = $cx.map(map, |_, _, v| v + 1);
-        let folded = over.incremental().sum($cx);
+        let folded = over.incremental_iter().sum($cx);
         let shown = $cx.project(move |cx, out| match out.changed(cx, c) {
             Some(keys) => for k in keys { match cx.get(c, &k) { Some(&v) => out.insert(k, v), None => out.remove(&k) } },
             None => out.reconcile(cx.iter(c).map(|(k, v)| (*k, *v))),
@@ -51,7 +51,7 @@ macro_rules! everything {
         let selected = $cx.which(move |cx| cx[x] % 5);
         let notes = $cx.keyed::<u32, Note>();
         for i in 0..3 { $cx.insert(notes, i, Note { title: "a".repeat(i as usize), size: $n }); }
-        let sizes = notes.incremental().map(|_, _, n: &Note| n.size).sum($cx);
+        let sizes = notes.incremental_iter().map(|_, _, n: &Note| n.size).sum($cx);
         let note = $cx.cells_of(notes, &1);
         $cx[note.size] = 7;
         let bound = $cx.bindings::<u64, Rc<Cell<u64>>>(|_, to, v| to.set(*v));
@@ -125,7 +125,7 @@ fn many_at_once_then_none() {
 fn ending_a_scope_costs_its_own() {
     let time = |others: usize| root(|cx| {
         let held: Vec<Keyed<u32, u32>> = (0..others).map(|_| cx.keyed()).collect();
-        let turn = |cx: &mut Cx| { let (s, _) = cx.scope(|cx| { let c = cx.keyed::<u32, u64>(); cx.insert(c, 1, 1); let sum = c.incremental().sum(cx); cx[sum] }); cx.dispose(s); };
+        let turn = |cx: &mut Cx| { let (s, _) = cx.scope(|cx| { let c = cx.keyed::<u32, u64>(); cx.insert(c, 1, 1); let sum = c.incremental_iter().sum(cx); cx[sum] }); cx.dispose(s); };
         for _ in 0..100 { turn(cx); }
         let best = (0..20).map(|_| { let t = std::time::Instant::now(); for _ in 0..50 { turn(cx); } t.elapsed() }).min().unwrap();
         assert_eq!(held.len(), others);
@@ -146,9 +146,9 @@ fn a_survivor_follows_the_next_owner_of_a_place() {
         let twice = cx.derive(move |cx| cx[x] * 2);
         let c = cx.keyed();
         cx.insert(c, 1, 10);
-        let sum = c.incremental().sum(cx);
+        let sum = c.incremental_iter().sum(cx);
         let fam = cx.family(move |cx, k: &u64| cx[x] + k);
-        let shown = c.incremental().map(|_, _, v| v + 1).collect(cx);
+        let shown = c.incremental_iter().map(|_, _, v| v + 1).collect(cx);
         Made { x, twice, c, sum, fam, shown }
     }
     root(|cx| {
@@ -196,9 +196,9 @@ fn a_survivor_sees_a_collection_emptied() {
         let near = cx.derive(move |cx| cx[y] / 10);
         let of_one = cx.derive(move |cx| { let _ = cx[near]; cx.get(c, &69).copied() });
         let all = cx.derive(move |cx| cx.iter(c).count());
-        let sum = c.incremental().sum(cx);
+        let sum = c.incremental_iter().sum(cx);
         let map = cx.map(c, |_, _, v| v + 1);
-        let folded = map.incremental().sum(cx);
+        let folded = map.incremental_iter().sum(cx);
         assert_eq!((cx[of_one], cx[all], cx[sum], cx[folded]), (Some(69), 70, 2415, 2485));
         cx.dispose(s);
         cx[y] = 2;
@@ -220,7 +220,7 @@ fn a_scope_ended_in_a_round() {
         let (s, (c, sum, fam)) = cx.scope(|cx| {
             let c = cx.keyed::<u32, Rc<u32>>();
             for i in 0..100 { cx.insert(c, i, Rc::new(i)); }
-            let sum = c.incremental().map(|_, _, v| **v).sum(cx);
+            let sum = c.incremental_iter().map(|_, _, v| **v).sum(cx);
             (c, sum, cx.family(|_, k: &u32| Rc::new(*k)))
         });
         let seen = Rc::new(RefCell::new(Vec::new()));
@@ -295,7 +295,7 @@ fn a_field_of_a_later_entry_reaches_a_sum() {
     root(|cx| {
         let c = cx.keyed::<u32, Note>();
         for i in 0..4 { cx.insert(c, i, Note { title: "x".repeat(i as usize), size: 1000 + i as u64 }); }
-        let sum = c.incremental().map(|_, _, n: &Note| n.size + n.title.len() as u64).sum(cx);
+        let sum = c.incremental_iter().map(|_, _, n: &Note| n.size + n.title.len() as u64).sum(cx);
         assert_eq!(cx[sum], 4006 + 6);
         for i in 0..4 { let cells = cx.cells_of(c, &i); cx[cells.size] = 1; cx[cells.title].push('!'); }
         assert_eq!(cx[sum], 4 + 6 + 4);
@@ -327,15 +327,15 @@ fn random_scopes_against_their_contents() {
                             let c = cx.keyed::<u64, u64>();
                             for i in 0..n { cx.insert(c, i, i); }
                             let map = cx.map(c, move |cx, _, v| v * cx[k]);
-                            let sum = map.incremental().sum(cx);
+                            let sum = map.incremental_iter().sum(cx);
                             let fam = cx.family(move |cx, key: &u64| cx.get(c, key).copied().unwrap_or(1000) + cx[k]);
-                            let shown = c.incremental().filter(move |cx, _, v| *v > cx[k]).collect(cx);
+                            let shown = c.incremental_iter().filter(move |cx, _, v| *v > cx[k]).collect(cx);
                             (c, sum, fam, shown)
                         });
                         if rng.below(4) == 0 {
-                            let sum = c.incremental().sum(cx);
+                            let sum = c.incremental_iter().sum(cx);
                             let map = cx.map(c, |_, _, v| v + 1);
-                            over.push((sum, map.incremental().sum(cx), Some(c)));
+                            over.push((sum, map.incremental_iter().sum(cx), Some(c)));
                         }
                         live.push((s, c, sum, fam, shown, (0..n).map(|i| (i, i)).collect()));
                     }
@@ -393,12 +393,12 @@ fn sinks_over_an_outside_collection_leave_nothing() {
         let shared = cx.map(c, |_, _, v| v + 1);
         let left = left(400, |n| {
             let (s, _) = cx.scope(|cx| {
-                let sum = c.incremental().sum(cx);
+                let sum = c.incremental_iter().sum(cx);
                 let map = cx.map(c, |_, _, v| v * 2);
                 let over = cx.map(shared, |_, _, v| v * 2);
-                let folded = map.incremental().sum(cx);
-                let deep = over.incremental().max(cx);
-                let shown = c.incremental().filter(|_, _, v| v % 2 == 0).collect(cx);
+                let folded = map.incremental_iter().sum(cx);
+                let deep = over.incremental_iter().max(cx);
+                let shown = c.incremental_iter().filter(|_, _, v| v % 2 == 0).collect(cx);
                 let which = cx.which(move |cx| cx[chosen]);
                 let members = cx.members_of(set);
                 let family = cx.family(move |cx, k: &u64| cx.get(c, k).copied());
@@ -432,9 +432,9 @@ fn handles_of_an_ended_scope_are_refused() {
             let write = cx.writable(move |cx| cx[x].len());
             let c = cx.keyed::<u64, u64>();
             cx.insert(c, 1, 1);
-            let sum = c.incremental().sum(cx);
+            let sum = c.incremental_iter().sum(cx);
             let map = cx.map(c, |_, _, v| v + 1);
-            let shown = c.incremental().collect(cx);
+            let shown = c.incremental_iter().collect(cx);
             let family = cx.family(move |cx, k: &u64| cx[x].len() as u64 + k);
             let notes = cx.keyed::<u32, Note>();
             cx.insert(notes, 1, Note { title: "a".into(), size: 1 });
@@ -463,7 +463,7 @@ fn handles_of_an_ended_scope_are_refused() {
             refused("get", || { cx.get(c, &1); });
             refused("iter", || { cx.iter(c).count(); });
             refused("sum", || { let _ = cx[sum]; });
-            refused("sink over", || { let _ = c.incremental().sum(cx); });
+            refused("sink over", || { let _ = c.incremental_iter().sum(cx); });
             refused("map", || { cx.map_get(map, &1); });
             refused("shown", || { cx.iter(shown).count(); });
             refused("family", || { cx.at(family, &1); });
@@ -492,9 +492,9 @@ fn another_contexts_collection_is_refused() {
     let c = one.keyed::<u64, String>();
     one.insert(c, 1, "one".into());
     let _ = two.keyed::<u64, u64>();
-    refused(&mut || { let _ = c.incremental().map(|_, _, s| s.len()).sum(&mut two); });
-    refused(&mut || { let _ = c.incremental().collect(&mut two); });
-    refused(&mut || { let _ = c.incremental().sort_by_key(|_, _, s| s.len()).collect(&mut two); });
+    refused(&mut || { let _ = c.incremental_iter().map(|_, _, s| s.len()).sum(&mut two); });
+    refused(&mut || { let _ = c.incremental_iter().collect(&mut two); });
+    refused(&mut || { let _ = c.incremental_iter().sort_by_key(|_, _, s| s.len()).collect(&mut two); });
     let b = one.bindings::<u64, ()>(|_, _, _| ());
     refused(&mut || two.fence(b));
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| two.is_alive(c))).is_err());

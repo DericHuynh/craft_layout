@@ -45,7 +45,7 @@ fn a_map_folded_outside() {
         let c = cx.keyed::<usize, usize>();
         for i in 0..n { cx.insert(c, i, i); }
         let (s, map) = cx.scope(|cx| cx.map(c, |_, _, v| v + 1));
-        let sum = map.incremental().sum(cx);
+        let sum = map.incremental_iter().sum(cx);
         let _ = cx[sum];
         s
     });

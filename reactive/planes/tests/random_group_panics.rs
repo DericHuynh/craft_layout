@@ -52,7 +52,7 @@ fn run(seed: u64) {
         let mut checks: Vec<Check> = vec![];
         let map = cx.map(rows, |_, _, v: &V| { tick(RULE); V::new(v.look()) });
         macro_rules! all { ($s:expr) => {{
-            macro_rules! by { () => { $s.incremental().filter(|_, _, v: &V| { tick(RULE); v.look() % 5 != 4 }).group_by(move |cx, _, v: &V| { tick(RULE); G::new((v.look() + cx[w]) % 4) }) } }
+            macro_rules! by { () => { $s.incremental_iter().filter(|_, _, v: &V| { tick(RULE); v.look() % 5 != 4 }).group_by(move |cx, _, v: &V| { tick(RULE); G::new((v.look() + cx[w]) % 4) }) } }
             macro_rules! g { ($n:literal, $h:expr, $got:expr, $want:expr) => {{ let h = $h; checks.push(($n, Box::new(move |cx, m, w| { let got: BTreeMap<u32, _> = cx.iter(h).map(|(g, v)| (g.look(), $got(v))).collect(); same(got, groups(m, w).iter().map(|(g, l)| (*g, $want(l))).collect()) }))) }} }
             type L = Vec<(u32, u32)>;
             g!("count", by!().count(cx), |v: &usize| *v, |l: &L| l.len());
@@ -62,14 +62,14 @@ fn run(seed: u64) {
             g!("reduce", by!().reduce(cx, |a, b| { tick(RULE); V::new(a.look() ^ b.look()) }), |v: &V| v.look(), |l: &L| l.iter().map(|e| e.1).fold(0, |a, b| a ^ b));
             g!("collect", by!().collect(cx), |v: &Vec<(u32, V)>| v.iter().map(|e| (e.0, e.1.look())).collect::<Vec<_>>(), |l: &L| l.clone());
             let lists = by!().fold(cx, V::new(0), |a, b| V::new(a.look() + b.look()));
-            let on = lists.incremental().sort_by_key(|_, g, v| { tick(RULE); V::new(1000 - v.look()) }).map(|_, _, v| V::new(v.look() + 1)).take(3).collect(cx);
-            let on2 = lists.incremental().sort_by(|a, b| b.cmp(a)).skip(1).collect(cx);
+            let on = lists.incremental_iter().sort_by_key(|_, g, v| { tick(RULE); V::new(1000 - v.look()) }).map(|_, _, v| V::new(v.look() + 1)).take(3).collect(cx);
+            let on2 = lists.incremental_iter().sort_by(|a, b| b.cmp(a)).skip(1).collect(cx);
             checks.push(("on", Box::new(move |cx, m, w| { let mut l: Vec<_> = groups(m, w).iter().map(|(g, l)| (*g, l.iter().map(|e| e.1).sum::<u32>())).collect(); l.sort_by_key(|e| (1000 - e.1, e.0));
                 same(cx[on2].iter().map(|e| (e.0.look(), e.1.look())).collect::<Vec<_>>(), l.iter().skip(1).copied().collect())?;
                 same(cx[on].iter().map(|e| (e.0.look(), e.1.look())).collect::<Vec<_>>(), l.into_iter().take(3).map(|e| (e.0, e.1 + 1)).collect()) })));
         }} }
         all!(rows); all!(map);
-        let c = map.incremental().collect(cx);
+        let c = map.incremental_iter().collect(cx);
         checks.push(("map collect", Box::new(move |cx, m, _| same(cx.iter(c).map(|(k, v)| (*k, v.look())).collect::<M>(), m.clone()))));
         for step in 0..60 {
             for _ in 0..r.below(4) {

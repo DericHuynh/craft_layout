@@ -9,7 +9,7 @@ notification, equality cutoff and effect delivery.
 let rows = cx.keyed::<u32, i64>();
 cx.insert(rows, 1, 10);
 cx.insert(rows, 2, 20);
-let total = rows.incremental().fold(cx, 0, |a, b| a + b);
+let total = rows.incremental_iter().fold(cx, 0, |a, b| a + b);
 assert_eq!(cx[total], 30);
 cx.transaction(|cx| {
     cx.update_keys(rows, &[1, 2, 2], |_, value| *value += 1);

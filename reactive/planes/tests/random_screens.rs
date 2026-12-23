@@ -33,7 +33,7 @@ fn screen(cx: &mut Cx, i: usize, sh: Rc<Shared>, ends: Input<Vec<usize>>, t: &T,
     let m = cx.model(t.m.clone());
     let c = cx.keyed::<u32, Rec>();
     let forget = r.below(2) == 0;
-    let sum = c.incremental().map(|_, _, v| v.a + v.inner.x).sum(cx);
+    let sum = c.incremental_iter().map(|_, _, v| v.a + v.inner.x).sum(cx);
     let p = cx.project(move |cx, out: &mut Draft<u32, u32>| match out.changed(cx, c) {
         None => { let all: Vec<_> = cx.iter(c).map(|(k, v)| (*k, v.inner.y)).collect(); out.reconcile(all) }
         Some(ks) => for k in ks { match cx.get(c, &k) { Some(v) => out.insert(k, v.inner.y), None => out.remove(&k) } }
@@ -41,7 +41,7 @@ fn screen(cx: &mut Cx, i: usize, sh: Rc<Shared>, ends: Input<Vec<usize>>, t: &T,
     let fam = cx.family(move |cx, k: &u32| cx[a] + k + cx[m.n]);
     if forget { cx.forget_when_unread(fam); }
     let wh = cx.which(move |cx| cx[a] % 5);
-    let col = c.incremental().filter(|_, _, v| v.a % 2 == 0).map(move |cx, k, v| v.a + k + cx[m.a]).collect(cx);
+    let col = c.incremental_iter().filter(|_, _, v| v.a % 2 == 0).map(move |cx, k, v| v.a + k + cx[m.a]).collect(cx);
     let map = cx.map(c, move |cx, k, v| v.n + k + cx[a]);
     let kill = cx.handler(move |cx, v: &u32| { cx[a] = *v; cx.dispose(scope); });
     let d = cx.derive(move |cx| cx[m.inner.x] + cx[sum]);
