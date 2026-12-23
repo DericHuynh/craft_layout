@@ -488,7 +488,7 @@ mod resizable {
                 s("click:@Navigator width", "The handle has its name"),
                 s("key:Right", "And still moves").check(C::text("#Ids::Value", "Resized 1 times")),
             ],
-            code_says(&[".label(\"Navigator width\")"]),
+            code_says(&[".label(\"Navigator width\")", "cx[width] = sizes[0]"]),
         ].concat());
     }
 }

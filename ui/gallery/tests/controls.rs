@@ -8,7 +8,8 @@
 //!   (`ArgControl::when`);
 //! - the code follows it: what changes the component changes its code;
 //! - every call in the code exists: a method of the type it is called on,
-//!   taking as many arguments, by ui/API_INVENTORY.md and the sources.
+//!   taking as many arguments, by ui/API_INVENTORY.md and the sources; and
+//!   what it declares stands where a declaration can.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -603,6 +604,10 @@ fn every_call_in_the_code_exists() {
     for (code, place) in found().iter().flat_map(|(_, f)| &f.codes) {
         for call in calls(code) {
             if let Some(fault) = api.fault(&call) { faults.entry(fault).or_insert_with(|| place.clone()); }
+        }
+        // A closure without braces is one expression.
+        if code.lines().zip(code.lines().skip(1)).any(|(line, next)| line.ends_with('|') && next.trim_start().starts_with("let ")) {
+            faults.entry("a declaration where an expression goes".into()).or_insert_with(|| place.clone());
         }
     }
     let faults: Vec<String> = faults.iter().map(|(fault, place)| format!("{fault} ({place})")).collect();

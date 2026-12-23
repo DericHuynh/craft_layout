@@ -576,7 +576,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             1 | 3 => return format!("Tree::new(focused, |cx| cx[files].clone()).label(\"Files\")\n    .checkboxes()\n    .empty(\"No files\"){off}{}", if cx[demo] == 3 { "\nButton::new(\"Before files\").outline()\n    .on_click(|cx| cx.task(sleep(2000.0), |cx, _| cx[files] = loaded()))" } else { "" }),
             2 => return format!("Tree::new(focused, |_| Vec::new()).label(\"Files\")\n    .checkboxes()\n    .empty_view(|_| column().child(docs_link).child(examples_link).into()){off}"),
             4 => return format!("Tree::new(focused, |cx| folders(cx)).label(\"Files\")\n    .row_controls(|_, _| View::empty())\n    .on_expand(|cx, folder| add_children(cx, folder)){off}\n// A folder not loaded yet: TreeItem::new(\"Library\", \"Library\").lazy()"),
-            5 => return format!("Tree::new(focused, |_| files()).label(\"Files\")\n    .checkboxes()\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection){off}"),
+            5 => return format!("Tree::new(focused, |_| files()).label(\"Files\")\n    .checkboxes()\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection){off}\n// The second: TreeItem::new(\"License\", \"License\").disabled(true)"),
             kind @ 6..=7 => return format!("Tree::new(focused, |_| {}).label(\"Files\")\n    .loading_rows(|cx, parent| match parent {{\n        _ if !cx[loading] => None,\n        None => Some(\"Loading more files\".into()),\n        Some(&\"Examples\") => Some(\"Loading more examples\".into()),\n        _ => None,\n    }})\n    .empty(\"No files\")", if kind == 7 { "vec![]" } else { "files()" }),
             kind @ 8..=12 => return format!("{}Tree::new(focused, |_| files()).label(\"Files\")\n    .row_href(|file| destination(file)){}",
                 match kind { 8 => "", 9 | 11 => "let selected = cx.input(None::<&str>);\n", _ => "let selected = cx.input(Vec::<&str>::new());\n" },
@@ -619,7 +619,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             code += ["", "", "\n.tab_keys()", "\n.tab_keys().focus_children()", "\n.tab_keys().focus_children().arrows_from_controls()", "\n.focus_children()"][cx[controls] as usize];
         }
         if !cx[long] && cx[moves] { code += "\n.drag_and_drop(DragAndDrop::new()\n    .draggable(|_, key| !is_folder(key))\n    .on_move(|cx, e| move_files(cx, &e.keys, &e.target)))"; }
-        if !cx[long] && cx[lazy] { code += "\n.loading(|cx, key| key == \"remote\" && cx[fetching])\n.on_expand(|cx, key| fetch_children(cx, key))"; }
+        if !cx[long] && cx[lazy] { code += "\n.loading(|cx, key| *key == \"remote\" && cx[fetching])\n.on_expand(|cx, key| fetch_children(cx, key))"; }
         code
     });
     let plain = move |cx: &rx::Ctx<'b>| !cx[drag_selection] && cx[demo] == 0;

@@ -529,6 +529,12 @@ mod kbd {
             s("key:End", "Go to their end"),
             s("key:Backspace", "Take off the last key"),
             s("type:k", "Type another").check(C::contains("#Ids::Subject", "K")),
+            s("click:#Ids::CodeTab", "Open the code").check(C::contains("#Ids::CodeBlock", "Kbd::new(Text::data(shortcut!(\"mod-shift-k\").symbols()))")),
+            s("click:#Ids::ControlsTab", "Back to the controls"),
+            s("click:#Arg::Keys", "Put the caret in the keys"),
+            s("key:End", "Go to their end"),
+            s("type:-zq", "What is no shortcut shows as it is").check(C::contains("#Ids::Subject", "mod-shift-k-zq")),
+            s("click:#Ids::CodeTab", "Open the code").check(C::contains("#Ids::CodeBlock", "Kbd::new(Text::data(\"mod-shift-k-zq\"))")),
         ]);
     }
 
@@ -537,7 +543,7 @@ mod kbd {
     fn keys_one_by_one() {
         play(Story::Kbd, [
             vec![s("click:#Arg::Combo", "A cap for each key").check(C::checked("#Arg::Combo", true)).check(C::contains("#Ids::Subject", "P"))],
-            code_says(&["Kbd::combo(", ".caps())"]),
+            code_says(&["Kbd::combo(", ".caps().into_iter().map(Text::data))"]),
         ].concat());
     }
 }

@@ -328,7 +328,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     })).into();
     let code = cx.derive(move |cx| {
         let (p, affixes, multiline, tab_types, labelled) = args(cx);
-        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).label(\"Text field\").placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
+        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).label(\"Text field\").placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(Text::data(\".com\"))" } else { "" },
             if multiline { "\n    .multiline(4)" } else { "" }, if tab_types { "\n    .tab_types()" } else { "" }, if labelled { "\n    .labelled_by(Section::Billing)" } else { "" })
     });
     Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes).when(move |cx| cx[multiline]), bool_arg(labelled, Arg::LabelledBy)] }

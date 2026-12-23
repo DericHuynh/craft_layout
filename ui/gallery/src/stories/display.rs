@@ -253,10 +253,13 @@ fn kbd<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         };
         rx::div().id(Ids::Subject).child(kbd).into()
     });
-    let code = cx.derive(move |cx| if cx[combo] {
-        format!("Kbd::combo(shortcut!({}).caps())", quoted(&cx[keys]))
-    } else {
-        format!("Kbd::new(shortcut!({}).symbols())", quoted(&cx[keys]))
+    let code = cx.derive(move |cx| {
+        let written = quoted(&cx[keys]);
+        match (craft_ui::keymap::Shortcut::parse(&cx[keys]), cx[combo]) {
+            (Ok(_), true) => format!("Kbd::combo(shortcut!({written}).caps().into_iter().map(Text::data))"),
+            (Ok(_), false) => format!("Kbd::new(Text::data(shortcut!({written}).symbols()))"),
+            _ => format!("Kbd::new(Text::data({written}))"),
+        }
     });
     Parts { canvas, code, controls: alloc::vec![text_arg(keys, Arg::Keys), bool_arg(combo, Arg::Combo)] }
 }
@@ -532,7 +535,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         match cx[sample] {
             0 => {}
             7 => return String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .column(|c| fruit_column(c).row_header().span_columns(fruit_span))\n    .column(|c| bin_column(c).span_columns(bin_span))\n    .column(aisle_column)\n    .column(cost_column)"),
-            8 => return String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .select_on_press_up().mac_keys(false)"),
+            8 => return String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| Msg::Row(fruit.name))\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .select_on_press_up().mac_keys(false)"),
             9 => return String::from("Table::new(stock).label(\"Fruit inventory\")\n    .column(|c| c.text(\"Minimum stock\", |_, _| \"8\")\n        .width(px(64.0)).width_range(px(48.0), px(92.0)))\n    .column(|c| c.text(\"Maximum stock\", |_, _| \"16\")\n        .width(px(64.0)).width_range(px(48.0), px(100.0)))"),
             10 => return String::from("Table::new(files).label(\"Files\").selection(chosen)\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header())\n    .column(|c| c.view(\"Actions\", |cx, _| open_permission_dialogs(cx)))"),
             11 => return String::from("Table::new(files).label(\"Files\").selection(chosen).tab_keys()\n    .row_label(|_, file| *file)\n    .column(|c| c.text(\"Name\", |_, file| *file))\n    .column(|c| c.view(\"Tags\", |_, _|\n        TagGroup::new(|_| vec![\"Adventure\", \"Puzzle\"]).label(\"Games tags\").into()))"),
@@ -573,8 +576,9 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             17 => return String::from("Table::new(invoices).label(\"Invoices\")\n    .column(|c| title_column(c).row_header().flex(1.0).span_columns(title_span))\n    .column(|c| status_column(c).wrap())\n    .column(|c| method_column(c).wrap())\n    .column(|c| price_column(c).align(Align::End))\n    .footer(TableRows::new(|_| vec![TOTAL]).label(\"Invoice totals\").font_semibold())"),
             18 => return String::from("Table::new(invoices).label(\"Invoices\").selection(selected)\n    .column(|c| title_column(c).row_header().flex(1.0).span_columns(title_span))\n    .column(|c| method_column(c).wrap())\n    .column(|c| price_column(c).align(Align::End))\n    .body(TableRows::new(|_| vec![OVERDUE, 2, 6]).label(\"Overdue\"))\n    .body(TableRows::new(|_| vec![PENDING, 1, 4]).label(\"Pending\"))\n    .body(TableRows::new(|_| vec![PAID, 0, 3, 5]).label(\"Paid\"))\n    .footer(TableRows::new(|_| vec![TOTAL]).label(\"Invoice totals\").font_semibold())"),
             sample => {
-                let mut code = String::from(match sample { 4 => "let chosen = cx.input(Some(1));\n", _ if cx[empty] => "let fruit = cx.filter(fruit, |_, _| false);\n", _ => "" });
-                code += "Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| Msg::Row(fruit.name))";
+                let mut code = String::from(match sample { 4 => "let chosen = cx.input(Some(1));\n", _ if cx[empty] => "let none = cx.filter(fruit, |_, _| false);\n", _ => "" });
+                code += if cx[empty] && sample != 4 { "Table::new(none)" } else { "Table::new(fruit)" };
+                code += ".label(\"Fruit inventory\")\n    .row_label(|_, fruit| Msg::Row(fruit.name))";
                 code += if sample == 2 { "\n    .column(|c| c.text(\"Fruit\", |_, fruit| Msg::NamedFruit(fruit.name)).sort_by_key(|fruit| fruit.name))" } else { "\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))" };
                 code += "\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))";
                 if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }

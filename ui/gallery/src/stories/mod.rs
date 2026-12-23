@@ -1283,11 +1283,13 @@ fn directed<'c>(rtl: bool, view: rx::View<'c>) {
     env::provide(env::Layout, rules, move |_| view)
 }
 
-/// The code that lays `code` out right to left, when `rtl`.
+/// The code that lays `code` out right to left, when `rtl`. What `code`
+/// declares first stays before it.
 fn directed_code(rtl: bool, code: String) -> String {
     if !rtl { return code }
-    let inner = code.replace('\n', "\n    ");
-    format!("let rtl = LayoutDefaults {{ dir: Dir::Rtl, ..layout_defaults() }};\nenv::provide(env::Layout, rtl, |_|\n    {inner}\n)")
+    let at: usize = code.split_inclusive('\n').take_while(|line| line.starts_with("let ")).map(str::len).sum();
+    let (declared, inner) = code.split_at(at);
+    format!("{declared}let rtl = LayoutDefaults {{ dir: Dir::Rtl, ..layout_defaults() }};\nenv::provide(env::Layout, rtl, |_|\n    {}\n)", inner.replace('\n', "\n    "))
 }
 
 

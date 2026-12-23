@@ -349,7 +349,7 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if !cx[label].is_empty() { s += &format!("\n    .label({})", quoted(&cx[label])); }
         s += &format!("\n    .with_size(Size::{:?})", RESIZABLE_SIZES[cx[size] as usize]);
         let axis = if cx[vertical] { "height" } else { "width" };
-        s + &format!("\n    .panel(navigator.{axis}(112.0).constrain(80.0..=240.0))\n    .panel(editor)\n    .on_resize(|cx, sizes| cx[navigator] = sizes[0])")
+        s + &format!("\n    .panel(navigator.{axis}(112.0).constrain(80.0..=240.0))\n    .panel(editor)\n    .on_resize(|cx, sizes| cx[width] = sizes[0])")
     });
     Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), text_arg(label, Arg::Label), choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium])] }
 }

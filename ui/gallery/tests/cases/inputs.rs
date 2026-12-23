@@ -602,7 +602,7 @@ mod text_field {
                 s("click:#Ids::Subject", "Press the field"),
                 s("type:ada", "What is typed goes between them").check(C::shows("ada")),
             ],
-            code_says(&[".prefix(", ".suffix("]),
+            code_says(&[".prefix(icon(", ".suffix(Text::data("]),
         ].concat());
     }
 
