@@ -422,7 +422,20 @@ impl<'c> Nested<'c> for Ctx<'c> {
 }
 
 /// A context of scope `'c` read as one of an enclosing scope `'b`'s: for
-/// a rule `'b` keeps (`dyn Fn(&Ctx<'b>) -> T`) run from inside it.
+/// a rule `'b` keeps (`dyn Fn(&Ctx<'b>) -> T`) run from inside it. To read
+/// alone: the scope being built is still `'c`'s, and gives no name here.
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// use craft_ui::rx::{Row, outer, show};
+/// let _ = Harness::rx(9.0, 9.0, |cx| {
+///     let on = cx.input(true);
+///     column().child(show(move |cx| cx[on]).then(move |Row { cx, .. }| {
+///         let _ = outer(&***cx).this();
+///         text(|_| Text::data("shown")).into()
+///     })).into()
+/// });
+/// ```
 pub fn outer<'a, 'b: 'c, 'c>(cx: &'a Ctx<'c>) -> &'a Ctx<'b> {
     // SAFETY: shared, the context only reads; `'b`'s handles hold in `'c`.
     unsafe { &*(cx as *const Ctx<'c> as *const Ctx<'b>) }

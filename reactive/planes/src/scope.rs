@@ -225,6 +225,10 @@ impl<M: Mode, B: Persistent> Cx<M, B> {
     /// });
     /// ```
     pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R { self.in_owner(ROOT, f) }
+
+    /// The scope being built (in a build closure), to make children under
+    /// it later; `None` at the root.
+    pub fn this(&self) -> Option<Scope<B>> { self.this_scope() }
 }
 
 // For every brand: a scope's id is of its scope's brand (never widened), so
@@ -388,6 +392,18 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
         (Child(child), out)
     }
 
+    /// The scope being built (in a build closure), to make children under
+    /// it later; `None` at the root. By `&mut`, which only the scope's own
+    /// code has: a rule is run from the scopes inside its own too, with one
+    /// of them being built, whose name is not to be had as its own's.
+    ///
+    /// ```compile_fail
+    /// craft_planes::fresh(|cx| {
+    ///     cx.derive(|cx| cx.this().is_some());
+    /// });
+    /// ```
+    pub fn this(&mut self) -> Option<Scope<Fresh<'r, 's, 'p, A>>> { self.this_scope() }
+
     /// A value owned by the scope being built (at the root: by the
     /// context), handed out for the scope's lifetime: a closure or object
     /// its closures share. It is dropped when the scope ends (after its
@@ -485,9 +501,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if sc.building != ROOT { sc.recs[sc.building as usize].fams.push(f); }
     }
 
-    /// The scope being built (in a build closure), to make children under
-    /// it later; `None` at the root.
-    pub fn this(&self) -> Option<Scope<B>> {
+    /// The scope being built, typed by this context's brand; `None` at the
+    /// root.
+    fn this_scope(&self) -> Option<Scope<B>> {
         let sc = &self.gr().sc;
         (sc.building != ROOT).then(|| Scope { index: sc.building, generation: sc.recs[sc.building as usize].generation, stamp: B::stamp(self.root_id(), 0) })
     }
@@ -1248,7 +1264,7 @@ impl<B: Brand> Cx<Local, B> {
         return self.open(parent, build).0;
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
         self.open(parent, |cx| {
-            let owner = cx.this().unwrap();
+            let owner = cx.this_scope().unwrap();
             let site = hot::Boundary::default();
             let probe = site.clone();
             let active = core::cell::Cell::new(None);

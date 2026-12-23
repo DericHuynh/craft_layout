@@ -128,7 +128,8 @@ fn disposing_a_live_frame_cannot_redirect_writes_into_the_root() {
     fresh(|cx| {
         cx.scope(|cx| {
             let old = cx.input(1u32);
-            cx.dispose(cx.this().unwrap());
+            let this = cx.this().unwrap();
+            cx.dispose(this);
             let current = cx.at_root(|root| root.input(2u32));
             let rejected = catch_unwind(AssertUnwindSafe(|| cx[old] = 3));
             assert!(rejected.is_err());
@@ -163,7 +164,8 @@ fn self_disposal_cannot_resubscribe_a_detached_family() {
             let family = cx.family(move |cx, key: &u32| cx[source] + key);
             let values = cx.keyed::<u32, u32>();
             assert_eq!(*cx.at(family, &1), 43);
-            cx.dispose(cx.this().unwrap());
+            let this = cx.this().unwrap();
+            cx.dispose(this);
             assert!(catch_unwind(AssertUnwindSafe(|| cx.insert(values, 2, 3))).is_err());
             assert!(catch_unwind(AssertUnwindSafe(|| *cx.at(family, &2))).is_err());
         });
@@ -177,7 +179,8 @@ fn a_disposed_state_cannot_change_the_next_slots_default() {
     fresh(|cx| {
         cx.scope(|cx| {
             let old = cx.state::<u32>();
-            cx.dispose(cx.this().unwrap());
+            let this = cx.this().unwrap();
+            cx.dispose(this);
             assert!(catch_unwind(AssertUnwindSafe(|| cx.set(old, 3))).is_err());
             assert!(catch_unwind(AssertUnwindSafe(|| cx[old])).is_err());
         });
@@ -204,7 +207,8 @@ fn fields_of_a_detached_collection_cannot_access_the_old_storage() {
             );
             let row = cx.cells_of(values, &1);
             assert_eq!(cx[row.title], "Hello");
-            cx.dispose(cx.this().unwrap());
+            let this = cx.this().unwrap();
+            cx.dispose(this);
             assert!(catch_unwind(AssertUnwindSafe(|| cx[row.title].clone())).is_err());
         });
     });

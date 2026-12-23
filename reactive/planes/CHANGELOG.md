@@ -47,6 +47,10 @@ at 0.x a new minor version may break code. `craft_planes::host` and
   same place.
 - **A disposed scope drops its inputs' values at once**, not when their
   places are used again.
+- **`cx.this()` takes `&mut cx` in a fresh context**, which a rule has not: one
+  read from a scope inside its own was given that scope's name typed as its
+  own's, and what was made by it could be read after its end. To end the
+  scope being built, `let this = cx.this().unwrap(); cx.dispose(this);`.
 - **`cx.changed_since` answers `None`** (start afresh) after many removals, as
   it did after many changes.
 - **`flush_in` computes what effects read**, not every cell, and may deliver

@@ -352,7 +352,7 @@ fn transaction_adapters_publish_in_the_owning_component() {
                 Button::new(Text::untranslated("fail"))
                     .id(Id::Stop)
                     .on_click(move |cx| {
-                        let scoped = |cx: &Ctx<'_>| cx.this().is_some();
+                        let scoped = |cx: &mut Ctx<'_>| cx.this().is_some();
                         let owner = scoped(cx);
                         cx.transaction(try_staged(
                             async move |mut tx| {
