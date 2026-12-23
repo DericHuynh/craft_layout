@@ -166,7 +166,7 @@ fn past_a_deferring_limit_effects_wait_for_the_next_flush() {
         let r = runs.clone();
         cx.effect(move |cx| cx[x], move |cx, v| { r.set(r.get() + 1); cx[x] = v + 1 });
         let shown = Rc::new(std::cell::Cell::new(0u64));
-        let family = cx.bindings(|_: &mut craft_planes::Cx, target: &mut Rc<std::cell::Cell<u64>>, v: &u64| target.set(*v));
+        let family = cx.bindings(|_: &craft_planes::Cx, target: &mut Rc<std::cell::Cell<u64>>, v: &u64| target.set(*v));
         // Binding flushes too (a transaction): one deferral already.
         cx.bind(family, shown.clone(), move |cx| cx[x]);
         assert!(cx.take_deferred());

@@ -40,7 +40,7 @@ type SharedPlace<M, B, T, D> = (SharedFn<M, B, T, D>, u32, u64);
 /// bindings share.
 struct BindCol<M: Mode, B: Brand, T, D> {
     fam: core::cell::Cell<u32>,
-    deliver: fn(&mut Cx<M, B>, &mut D, &T),
+    deliver: fn(&Cx<M, B>, &mut D, &T),
     around: fn(&D, &mut dyn FnMut()),
     rules: Chunks<(Rule<M, B, T>, D)>,
     vals: Chunks<MaybeUninit<T>>,
@@ -153,9 +153,10 @@ impl<'r, 's, 'p, T, D, A: crate::Around> SharedCompute<T, D, Fresh<'r, 's, 'p, A
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A family of bindings delivering `T` to targets `D` through
-    /// `deliver(cx, target, value)`.
+    /// `deliver(cx, target, value)`: `cx` to read alone, as the flush
+    /// delivers from the root, not in the family's scope.
     #[doc(hidden)]
-    pub fn bindings<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&mut Cx<M, B>, &mut D, &T)) -> Bindings<T, D, B> {
+    pub fn bindings<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&Cx<M, B>, &mut D, &T)) -> Bindings<T, D, B> {
         self.bindings_around(deliver, |_, f| f())
     }
 
@@ -163,7 +164,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// the family's computes share runs there once (a host enters the
     /// contexts a binding was built under, kept in its target).
     #[doc(hidden)]
-    pub fn bindings_around<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&mut Cx<M, B>, &mut D, &T), around: fn(&D, &mut dyn FnMut())) -> Bindings<T, D, B> {
+    pub fn bindings_around<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&Cx<M, B>, &mut D, &T), around: fn(&D, &mut dyn FnMut())) -> Bindings<T, D, B> {
         self.before_write();
         let col: Box<dyn Ops<M, B> + '_> = Box::new(BindCol::<M, B, T, D> { fam: core::cell::Cell::new(0), deliver, around, rules: Chunks::new(), vals: Chunks::new(), shared: core::cell::UnsafeCell::new(Vec::new()) });
         let fam = self.new_fam(Kind::Effect, col);

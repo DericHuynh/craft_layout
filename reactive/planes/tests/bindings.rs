@@ -12,7 +12,7 @@ type Log = Rc<RefCell<BTreeMap<u32, Vec<u64>>>>;
 /// A target: where its deliveries are logged.
 struct Target { id: u32, log: Log }
 
-fn deliver(_: &mut Cx, target: &mut Target, value: &u64) { target.log.borrow_mut().entry(target.id).or_default().push(*value); }
+fn deliver(_: &Cx, target: &mut Target, value: &u64) { target.log.borrow_mut().entry(target.id).or_default().push(*value); }
 
 /// A compute.
 fn rule<F: Fn(&Cx) -> u64 + Copy>(f: F) -> F { f }

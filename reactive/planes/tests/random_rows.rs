@@ -37,7 +37,7 @@ fn run(seed: u64, panics: bool) -> Result<(), String> {
         cx.effect(move |cx| cx[echo] + 1, move |_, v| e2.set(v));
         let table = cx.row_table();
         // Two sites (kept, not), a third made late.
-        let deliver = |_: &mut Cx, d: &mut D, v: &Val| { d.last = Some(*v.0); d.log.borrow_mut().insert(d.id, *v.0); *d.times.borrow_mut().entry(d.id).or_default() += 1; };
+        let deliver = |_: &Cx, d: &mut D, v: &Val| { d.last = Some(*v.0); d.log.borrow_mut().insert(d.id, *v.0); *d.times.borrow_mut().entry(d.id).or_default() += 1; };
         let k1 = keys.clone();
         let s1 = cx.site::<Val, D>(table, true, move |cx, row, _| { tick(); let k = k1.borrow()[&row]; Val::new(cx.get(rows, &k).copied().unwrap_or(-1) * 2 + cx[mk]) }, deliver);
         let k2 = keys.clone();

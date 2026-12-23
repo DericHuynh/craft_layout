@@ -29,7 +29,7 @@ struct SiteCol<M: Mode, B: Brand, T, D> {
     fam: core::cell::Cell<u32>,
     table: u32,
     compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T>,
-    deliver: Box<dyn Fn(&mut Cx<M, B>, &mut D, &T)>,
+    deliver: Box<dyn Fn(&Cx<M, B>, &mut D, &T)>,
     targets: Chunks<MaybeUninit<D>>,
     keep: bool,
     vals: Chunks<MaybeUninit<T>>,
@@ -152,23 +152,31 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A site of `table`: members computing `compute(cx, row, target)`,
     /// delivered by `deliver(cx, target, value)` when they change (each
     /// time they run, unless `keep`: a delivery that compares for itself
-    /// keeps no copy of the value).
+    /// keeps no copy of the value). A delivery reads `cx` alone: the flush
+    /// runs it from the root, not in the scope of the site.
+    ///
+    /// ```compile_fail
+    /// craft_planes::fresh(|cx| {
+    ///     let table = cx.row_table();
+    ///     cx.site(table, true, |_, _, _: &u32| 0, |cx: &mut craft_planes::Cx<_, _>, _, _| { cx.input(0); });
+    /// });
+    /// ```
     #[doc(hidden)]
     pub fn site<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(
         &mut self,
         table: RowTable<B>,
         keep: bool,
         compute: impl Fn(&Cx<M, B>, u32, &D) -> T + Holds<M> + Outlives<B>,
-        deliver: impl Fn(&mut Cx<M, B>, &mut D, &T) + Holds<M> + Outlives<B>,
+        deliver: impl Fn(&Cx<M, B>, &mut D, &T) + Holds<M> + Outlives<B>,
     ) -> Site<T, D, B> {
         self.check_at(table.stamp, id(table.fam, WHOLE));
         self.before_write();
         let compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_> = { let around = B::Around::here(); Box::new(move |cx, row, target| B::rule(&around, cx, || hot::call(|| compute(cx, row, target)))) };
-        let deliver: Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_> = Box::new(move |cx, target, value| hot::call(|| deliver(cx, target, value)));
+        let deliver: Box<dyn Fn(&Cx<M, B>, &mut D, &T) + '_> = Box::new(move |cx, target, value| hot::call(|| deliver(cx, target, value)));
         // SAFETY: they outlive the brand (`Outlives<B>`); only the bound
         // changes.
         let compute = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_>, Box<dyn Fn(&Cx<M, B>, u32, &D) -> T>>(compute) };
-        let deliver = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_>, Box<dyn Fn(&mut Cx<M, B>, &mut D, &T)>>(deliver) };
+        let deliver = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>, &mut D, &T) + '_>, Box<dyn Fn(&Cx<M, B>, &mut D, &T)>>(deliver) };
         let col: Box<dyn Ops<M, B> + '_> = Box::new(SiteCol::<M, B, T, D> {
             fam: core::cell::Cell::new(0), table: table.fam, compute, deliver, targets: Chunks::new(), keep, vals: Chunks::new(),
             stash: Chunks::new(), held: core::cell::UnsafeCell::new(Plane::default()),

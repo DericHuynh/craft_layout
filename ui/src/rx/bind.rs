@@ -193,7 +193,7 @@ pub(super) fn uninstall() { FAMILIES.with(|f| f.set(None)); }
 pub(super) fn families() -> Families { FAMILIES.with(|f| f.get()).expect("the root is running") }
 
 /// A built text: its words, its runs' colors, its message key.
-fn deliver_text(_: &mut Ctx<'static>, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
+fn deliver_text(_: &Ctx<'static>, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
     let target = &mut at.to;
     send_text(target.el, target.own.as_ref(), &mut target.had, text);
 }
@@ -278,7 +278,7 @@ impl<'b> Ui<'b> {
     /// A site of template rows `table` (`rows` its id for `Item`): its
     /// compute runs as its row's, under the contexts of this scope;
     /// `deliver` sends a value (each run, unless `keep`).
-    pub(super) fn site<T: PartialEq + 'static, D: Target + 'static>(&mut self, table: Table<'b>, rows: u32, keep: bool, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b, deliver: impl Fn(&mut Ctx<'b>, &mut D, &T) + 'b) -> SiteOf<'b, T, D> {
+    pub(super) fn site<T: PartialEq + 'static, D: Target + 'static>(&mut self, table: Table<'b>, rows: u32, keep: bool, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b, deliver: impl Fn(&Ctx<'b>, &mut D, &T) + 'b) -> SiteOf<'b, T, D> {
         self.0.site(table, keep, move |cx, slot, at: &D| {
             let _within = crate::blame::Within::new(at.el(), D::WHAT);
             super::template::in_row(super::template::Row::new(rows, slot), || compute(cx, at))

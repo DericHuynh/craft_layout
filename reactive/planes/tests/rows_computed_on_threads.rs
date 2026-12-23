@@ -16,7 +16,7 @@ fn rows_computed_on_threads() {
         let c = cx.keyed::<u32, u32>();
         for i in 0..N { cx.insert(c, i, 0); }
         let table = cx.row_table();
-        let site = cx.site(table, false, move |cx: &Cx<Shared>, _, (k, _): &(u32, Arc<AtomicU32>)| cx.get(c, k).copied().unwrap(), |_: &mut Cx<Shared>, (_, shows), v| shows.store(*v, Relaxed));
+        let site = cx.site(table, false, move |cx: &Cx<Shared>, _, (k, _): &(u32, Arc<AtomicU32>)| cx.get(c, k).copied().unwrap(), |_: &Cx<Shared>, (_, shows), v| shows.store(*v, Relaxed));
         let shows: Vec<_> = (0..N).map(|k| {
             let shows = Arc::new(AtomicU32::new(u32::MAX));
             let row = cx.add_row(table, |cx| { cx.get(c, &k); });
