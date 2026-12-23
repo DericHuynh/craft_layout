@@ -24,7 +24,6 @@ use craft_ui_gallery::testing::{C, s, story_page};
 /// Controls that this test cannot see at work, and why.
 const UNSEEN: &[(Story, &str, &str)] = &[
     (Story::Shortcuts, "Mac keys", "for the whole thread, so for both of the pages compared; tests/cases/actions.rs has it"),
-    (Story::Form, "email box validation", "shows in a submit that this box holds back and the others do not; tests/cases/inputs.rs has it"),
     (Story::ContextMenu, "Mac keys", "as for Shortcuts; tests/cases/overlays.rs has it"),
 ];
 
