@@ -1,20 +1,22 @@
 //! A Fresh allocation must outlive references in the graph and on the stack.
 use craft_planes::fresh;
-use std::cell::RefCell;
+use std::{cell::RefCell, rc::Rc};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-type Log = RefCell<Vec<&'static str>>;
+type Log = Rc<RefCell<Vec<&'static str>>>;
 
-struct Mark<'a>(&'static str, &'a Log);
+struct Mark(&'static str, Log);
 
-impl Drop for Mark<'_> {
+fn named(name: &'static str, log: &Log) -> Mark { Mark(name, log.clone()) }
+
+impl Drop for Mark {
     fn drop(&mut self) {
         self.1.borrow_mut().push(self.0);
     }
 }
 
 // The external log lets a regression fail without dereferencing freed memory.
-struct Capture<'a>(Mark<'a>, &'a Mark<'a>);
+struct Capture<'a>(Mark, &'a Mark);
 
 impl Capture<'_> {
     fn touch(&self) {
@@ -28,11 +30,12 @@ fn cleanups_and_cell_captures_drop_before_reverse_order_allocations() {
     fresh(|cx| {
         let (scope, ()) = cx.scope(|cx| {
             cx.on_cleanup(move |_| log.borrow_mut().push("cleanup"));
-            let first = cx.alloc(Mark("first", log));
-            cx.alloc(Capture(Mark("second", log), first));
-            let value = Capture(Mark("derived", log), first);
+            let first = cx.alloc_owned(named("first", log));
+            // A host's, which may borrow of the scope: it reads nothing here.
+            unsafe { cx.__alloc_first(Capture(named("second", log), first)) };
+            let value = Capture(named("derived", log), first);
             cx.derive(move |_| value.touch());
-            let value = Capture(Mark("effect", log), first);
+            let value = Capture(named("effect", log), first);
             cx.effect(|_| (), move |_, ()| value.touch());
         });
         cx.flush();
@@ -50,9 +53,9 @@ fn self_disposal_pins_build_and_enter_but_not_unrelated_children() {
     fresh(|cx| {
         let (child, ()) = cx.scope(|cx| {
             let me = cx.this().unwrap();
-            let mark = cx.alloc(Mark("build", log));
+            let mark = cx.alloc_owned(named("build", log));
             let (other, ()) = cx.scope(|cx| {
-                cx.alloc(Mark("other", log));
+                cx.alloc_owned(named("other", log));
             });
             cx.dispose(other);
             assert_eq!(*log.borrow(), ["other"]);
@@ -77,10 +80,10 @@ fn handler_can_end_its_parent_without_losing_borrowed_captures() {
     fresh(|cx| {
         let (_, handler) = cx.scope(|cx| {
             let parent = cx.this().unwrap();
-            let outer = cx.alloc(Mark("parent", log));
+            let outer = cx.alloc_owned(named("parent", log));
             let (_, h) = cx.scope(|cx| {
-                let inner = cx.alloc(Mark("child", log));
-                let capture = Capture(Mark("handler", log), outer);
+                let inner = cx.alloc_owned(named("child", log));
+                let capture = Capture(named("handler", log), outer);
                 cx.handler(move |cx, _: &()| {
                     cx.enter_outer(parent, |cx| cx.dispose(parent)).unwrap();
                     assert!(log.borrow().is_empty());
@@ -111,7 +114,7 @@ fn unwinding_restores_owner_and_drops_self_disposed_callback_first() {
                 .is_err()
             );
             assert!(cx.this().is_some());
-            let capture = Capture(Mark("capture", log), cx.alloc(Mark("owner", log)));
+            let capture = Capture(named("capture", log), cx.alloc_owned(named("owner", log)));
             cx.handler(move |cx, _: &()| {
                 capture.touch();
                 cx.dispose(me);
@@ -130,7 +133,7 @@ fn unwinding_restores_owner_and_drops_self_disposed_callback_first() {
         );
         assert!(cx.this().is_none());
         let (next, ()) = cx.scope(|cx| {
-            cx.alloc(Mark("next", log));
+            cx.alloc_owned(named("next", log));
         });
         cx.dispose(next);
         assert_eq!(*log.borrow(), ["capture", "owner", "next"]);
@@ -143,11 +146,11 @@ fn late_registrations_cannot_attach_to_a_reused_slot() {
     fresh(|cx| {
         cx.scope(|cx| {
             let me = cx.this().unwrap();
-            let value = cx.alloc(Mark("original", log));
+            let value = cx.alloc_owned(named("original", log));
             cx.dispose(me);
             let (other, ()) = cx.at_root(|cx| {
                 cx.scope(|cx| {
-                    cx.alloc(Mark("other", log));
+                    cx.alloc_owned(named("other", log));
                 })
             });
             assert!(
@@ -160,13 +163,13 @@ fn late_registrations_cannot_attach_to_a_reused_slot() {
             );
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
-                    cx.alloc(Mark("rejected", log));
+                    cx.alloc_owned(named("rejected", log));
                 }))
                 .is_err()
             );
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
-                    let capture = Capture(Mark("derived", log), value);
+                    let capture = Capture(named("derived", log), value);
                     cx.derive(move |_| capture.touch());
                 }))
                 .is_err()

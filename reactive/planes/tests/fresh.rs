@@ -103,14 +103,14 @@ fn fresh_scopes() {
 /// dropped once when the scope ends (at the root, with the context).
 #[test]
 fn alloc_lives_with_its_scope() {
-    use std::cell::Cell;
-    struct Counted<'a>(u64, &'a Cell<u32>);
-    impl Drop for Counted<'_> { fn drop(&mut self) { self.1.set(self.1.get() + 1) } }
-    let dropped = Cell::new(0);
+    use std::{cell::Cell, rc::Rc};
+    struct Counted(u64, Rc<Cell<u32>>);
+    impl Drop for Counted { fn drop(&mut self) { self.1.set(self.1.get() + 1) } }
+    let dropped = Rc::new(Cell::new(0));
     craft_planes::fresh(|cx| {
         let x = cx.input(2u64);
         let (child, v) = cx.scope(|cx| {
-            let shared = cx.alloc(Counted(10, &dropped));
+            let shared = cx.alloc_owned(Counted(10, dropped.clone()));
             let a = cx.derive(move |cx| cx[x] * shared.0);
             let b = cx.derive(move |cx| cx[x] + shared.0);
             (cx[a], cx[b])
@@ -119,7 +119,7 @@ fn alloc_lives_with_its_scope() {
         assert_eq!(dropped.get(), 0);
         cx.dispose(child);
         assert_eq!(dropped.get(), 1, "dropped with its scope");
-        let _root = cx.alloc(Counted(1, &dropped));
+        let _root = cx.alloc_owned(Counted(1, dropped.clone()));
     });
     assert_eq!(dropped.get(), 2, "the root's with the context");
 }

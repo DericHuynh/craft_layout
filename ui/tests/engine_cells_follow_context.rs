@@ -14,24 +14,24 @@ impl EnvKey for Density {
 
 /// Makes cells under a provided 3, shown by a rule outside it, before and
 /// after `change`.
-fn shown(make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Box<dyn Fn(&Ctx<'b>) -> u32 + 'b> + 'static) -> [Vec<String>; 2] { shown_after(0.0, make) }
+fn shown(make: impl 'static + for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> &'b dyn Fn(&Ctx<'b>) -> u32) -> [Vec<String>; 2] { shown_after(0.0, make) }
 
 /// The same, `ms` after the change.
-fn shown_after(ms: f64, make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Box<dyn Fn(&Ctx<'b>) -> u32 + 'b> + 'static) -> [Vec<String>; 2] {
+fn shown_after(ms: f64, make: impl 'static + for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> &'b dyn Fn(&Ctx<'b>) -> u32) -> [Vec<String>; 2] {
     let change = HostCell::new(0u32);
     let given = change.clone();
     let mut app = Harness::rx(300.0, 200.0, move |cx| {
         let n = cx.input(0u32);
         cx.effect(move |cx| given.get(cx), move |cx, v| cx[n] = v);
-        let read = &*cx.alloc(RefCell::new(None));
+        let read = &*cx.alloc(Cell::new(None));
         let ready = cx.input(false);
         column()
             .child(env::provide(Density, 3, move |cx| {
-                *read.borrow_mut() = Some(make(cx, n));
+                read.set(Some(make(cx, n)));
                 cx[ready] = true;
                 text(|_| Text::data("inner"))
             }))
-            .child(text(move |cx| Text::data(if cx[ready] { read.borrow().as_ref().unwrap()(cx).to_string() } else { "none".into() })))
+            .child(text(move |cx| Text::data(if cx[ready] { read.get().unwrap()(cx).to_string() } else { "none".into() })))
             .into()
     });
     let before = app.texts();
@@ -44,23 +44,23 @@ fn shown_after(ms: f64, make: impl for<'b> Fn(&mut Ui<'b>, Input<'b, u32>) -> Bo
 fn density(cx: &Ctx<'_>) -> u32 { env::get(cx, Density) }
 
 #[test]
-fn a_derived_cell() { assert_eq!(shown(|cx, n| { let d = cx.derive(move |cx| cx[n] + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_derived_cell() { assert_eq!(shown(|cx, n| { let d = cx.derive(move |cx| cx[n] + density(cx)); cx.alloc(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
-fn a_writable_cell() { assert_eq!(shown(|cx, n| { let d = cx.writable(move |cx| cx[n] + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_writable_cell() { assert_eq!(shown(|cx, n| { let d = cx.writable(move |cx| cx[n] + density(cx)); cx.alloc(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
-fn a_cell_made_in_place() { assert_eq!(shown(|cx, n| { let d = cx.derive_in_place(0, move |cx, out| { *out = cx[n] + density(cx); true }); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_cell_made_in_place() { assert_eq!(shown(|cx, n| { let d = cx.derive_in_place(0, move |cx, out| { *out = cx[n] + density(cx); true }); cx.alloc(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
-fn a_family() { assert_eq!(shown(|cx, n| { let d = cx.family(move |cx, _: &u32| cx[n] + density(cx)); Box::new(move |cx| *cx.at(d, &0)) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_family() { assert_eq!(shown(|cx, n| { let d = cx.family(move |cx, _: &u32| cx[n] + density(cx)); cx.alloc(move |cx| *cx.at(d, &0)) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
-fn a_recursive_family() { assert_eq!(shown(|cx, n| { let d = cx.recursive_family(move |cx, _, _: &u32| cx[n] + density(cx)); Box::new(move |cx| *cx.at(d, &0)) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_recursive_family() { assert_eq!(shown(|cx, n| { let d = cx.recursive_family(move |cx, _, _: &u32| cx[n] + density(cx)); cx.alloc(move |cx| *cx.at(d, &0)) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
-fn a_projection() { assert_eq!(shown(|cx, n| { let d = cx.project(move |cx, out| { out.insert(0u32, cx[n] + density(cx)); }); Box::new(move |cx| cx.get(d, &0).copied().unwrap_or(0)) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_projection() { assert_eq!(shown(|cx, n| { let d = cx.project(move |cx, out| { out.insert(0u32, cx[n] + density(cx)); }); cx.alloc(move |cx| cx.get(d, &0).copied().unwrap_or(0)) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
 fn what_an_effect_told_of_a_change_reads() {
     assert_eq!(shown(|cx, n| {
         let d = cx.input(0u32);
         cx.on_change(n, move |cx| { let v = cx[n] + density(cx); cx[d] = v; });
-        Box::new(move |cx| cx[d])
+        cx.alloc(move |cx| cx[d])
     }), [["inner", "0"], ["inner", "13"]])
 }
 
@@ -111,16 +111,16 @@ fn a_component_that_panics_leaves_no_context() { after_a_panic(|_| panic!("a com
 // What the engine's own methods make, through `Ui`'s `Deref`, and what
 // runs long after it was made.
 #[test]
-fn a_catchs_fallback() { assert_eq!(shown(|cx, n| { let d = cx.catch(move |cx| Err::<u32, u32>(cx[n]), |cx, e| *e + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_catchs_fallback() { assert_eq!(shown(|cx, n| { let d = cx.catch(move |cx| Err::<u32, u32>(cx[n]), |cx, e| *e + density(cx)); cx.alloc(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
-fn a_loadings_fallback() { assert_eq!(shown(|cx, n| { let d = cx.when_ready(move |_| None, move |cx| cx[n] + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+fn a_loadings_fallback() { assert_eq!(shown(|cx, n| { let d = cx.when_ready(move |_| None, move |cx| cx[n] + density(cx)); cx.alloc(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
 #[test]
 fn a_chains_stages() {
     assert_eq!(shown(|cx, n| {
         let k = cx.keyed::<u32, u32>();
         cx.insert(k, 0, 0);
         let d = k.incremental_iter().filter(|cx, _, _| density(cx) == 3).map(move |cx, _, v| *v + cx[n] + density(cx)).sum(cx);
-        Box::new(move |cx| cx[d])
+        cx.alloc(move |cx| cx[d])
     }), [["inner", "3"], ["inner", "13"]]);
 }
 #[test]
@@ -129,11 +129,11 @@ fn a_chains_collection() {
         let k = cx.keyed::<u32, u32>();
         cx.insert(k, 0, 0);
         let d = k.incremental_iter().filter_map(move |cx, _, v| Some(*v + cx[n] + density(cx))).collect(cx);
-        Box::new(move |cx| cx.get(d, &0).copied().unwrap_or(0))
+        cx.alloc(move |cx| cx.get(d, &0).copied().unwrap_or(0))
     }), [["inner", "3"], ["inner", "13"]]);
 }
 #[test]
-fn an_optimistic_cell() { assert_eq!(shown(|cx, n| { let d = cx.optimistic(move |cx| cx[n] + density(cx)); Box::new(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
+fn an_optimistic_cell() { assert_eq!(shown(|cx, n| { let d = cx.optimistic(move |cx| cx[n] + density(cx)); cx.alloc(move |cx| cx[d]) }), [["inner", "3"], ["inner", "13"]]) }
 
 /// A write staged by a mutation, applied when its future has finished.
 #[test]
@@ -147,7 +147,7 @@ fn a_staged_write() {
                 Ok::<(), ()>(())
             }, |_, _| ());
         });
-        Box::new(move |cx| cx[d])
+        cx.alloc(move |cx| cx[d])
     }), [["inner", "0"], ["inner", "13"]]);
 }
 

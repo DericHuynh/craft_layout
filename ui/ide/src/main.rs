@@ -240,12 +240,12 @@ impl<'b> Studio<'b> {
             views: cx.keyed(),
             addons: addons::Addons::new(cx),
             lsp: lsp::LanguageService::new(cx),
-            root: cx.alloc(root),
-            terminal: cx.alloc(RefCell::new(None)),
+            root: cx.alloc_owned(root),
+            terminal: cx.alloc_owned(RefCell::new(None)),
             term_focus: cx.node_ref(),
             term_stream: cx.alloc(std::cell::Cell::new(None)),
             lookup: cx.input(None),
-            job: cx.alloc(Arc::new(AtomicUsize::new(0))),
+            job: cx.alloc_owned(Arc::new(AtomicUsize::new(0))),
             request: cx.input(None),
         }
     }
@@ -327,7 +327,7 @@ impl<'b> Studio<'b> {
         let buffer = cx.cells_of(self.documents, &id);
         let d = Doc {
             id,
-            path: cx.alloc(path),
+            path: cx.alloc_owned(path),
             buffer: cx.alloc(buffer),
             focus: [cx.focus_handle(), cx.focus_handle()],
         };

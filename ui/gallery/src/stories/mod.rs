@@ -1260,7 +1260,7 @@ pub(super) fn mac_keys<'b>(cx: &mut rx::Ui<'b>) -> rx::Input<'b, bool> {
     }
     let mac = cx.input(false);
     cx.effect(move |cx| cx[mac], |_, mac| craft_ui::env::set(craft_ui::env::PrimaryIsCommand, Some(mac)));
-    cx.alloc(HostKeys);
+    cx.alloc_owned(HostKeys);
     mac
 }
 

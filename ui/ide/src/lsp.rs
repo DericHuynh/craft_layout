@@ -237,7 +237,7 @@ impl<'b> LanguageService<'b> {
     pub fn new(cx: &mut Ui<'b>) -> Self {
         Self {
             state: cx.model_ref(LanguageServiceState::default()),
-            server: cx.alloc(RefCell::new(None)),
+            server: cx.alloc_owned(RefCell::new(None)),
         }
     }
     pub fn toggle(self, cx: &mut Ui<'b>, studio: Studio<'b>) {

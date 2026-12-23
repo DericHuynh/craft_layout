@@ -105,7 +105,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use rx::components::{Button, Switch, spinner};
     use rx::components::TextInput;
     // The server's copy, and the resource that reads it.
-    let server: &'b RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![craft_ui::strings::text(&M::Milk), craft_ui::strings::text(&M::Bread)]));
+    let server: &'b RefCell<Vec<String>> = cx.alloc_owned(RefCell::new(vec![craft_ui::strings::text(&M::Milk), craft_ui::strings::text(&M::Bread)]));
     let list = cx.resource(|_| (), move |()| async move { sleep(LATENCY / 2.0).await; server.borrow().clone() });
     // What shows: the server's list, or an action's optimistic one.
     let shown = cx.optimistic(move |cx| cx[list.value].clone().unwrap_or_default());

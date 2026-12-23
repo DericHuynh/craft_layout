@@ -80,7 +80,7 @@ fn an_effects_allocation_lives_as_long_as_its_borrow() {
     craft_planes::fresh_shared(|cx| {
         let log = cx.input(0u64);
         let kept: Input<Option<&Arc<()>>, _> = cx.input(None);
-        cx.effect(move |cx| cx[log], move |cx, v| if v > 0 { let new = cx.alloc(h.clone()); cx[kept] = Some(new); });
+        cx.effect(move |cx| cx[log], move |cx, v| if v > 0 { let new = cx.alloc_owned(h.clone()); cx[kept] = Some(new); });
         cx.flush_in(Pool::of(2));
         let (child, ()) = cx.scope(|cx| { cx[log] = 3; cx.flush_in(Pool::of(2)); });
         cx.dispose(child);

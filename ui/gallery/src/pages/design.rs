@@ -217,8 +217,8 @@ struct Env<'b> {
     /// The selection, read per shape: a new selection runs the old and
     /// the new shape's rules alone.
     selected: rx::Which<'b, u32>,
-    undo: RefCell<Vec<Snapshot>>,
-    redo: RefCell<Vec<Snapshot>>,
+    undo: &'b RefCell<Vec<Snapshot>>,
+    redo: &'b RefCell<Vec<Snapshot>>,
     /// Rule runs per panel, and scopes alive per kind (plain counters:
     /// counting must not itself be a change the rules hear).
     runs: [Cell<u32>; 3],
@@ -264,7 +264,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
         let doc = cx.model(doc);
         let whole = cx.input(false);
         let selected = cx.which(move |cx| cx[doc.selected]);
-        cx.alloc(Env { doc, shapes, whole, selected, undo: RefCell::new(Vec::new()), redo: RefCell::new(Vec::new()), runs: Default::default(), live: Default::default() })
+        let (undo, redo) = (cx.alloc_owned(RefCell::default()), cx.alloc_owned(RefCell::default()));
+        cx.alloc(Env { doc, shapes, whole, selected, undo, redo, runs: Default::default(), live: Default::default() })
     };
     craft_ui::keymap::rebind(EditorAction::Undo, [craft_ui::shortcut!("mod-z")]);
     craft_ui::keymap::rebind(EditorAction::Redo, [craft_ui::shortcut!("mod-shift-z"), craft_ui::shortcut!("mod-y")]);

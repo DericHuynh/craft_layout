@@ -475,7 +475,7 @@ fn row16_a_complete_editable_dialog_from_the_kit() {
         let open = cx.input(false);
         let name = cx.input(String::from("Ada"));
         let public = cx.input(false);
-        let s = s.clone();
+        let s = cx.alloc_owned(s.clone());
         // Kept by this scope, run from the dialog's (inside it).
         let save: craft_ui::rx::Callback<'_, '_> = cx.alloc(craft_ui::rx::callback(move |cx| { *s.borrow_mut() = Some((cx[name].clone(), cx[public])); cx[open] = false; }));
         column()

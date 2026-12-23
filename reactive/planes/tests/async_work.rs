@@ -676,7 +676,7 @@ fn root_allocations_outlive_pending_fresh_job_destructors() {
 
     let order = Rc::new(RefCell::new(Vec::new()));
     craft_planes::fresh(|cx| {
-        let owner = cx.alloc(Record("allocation", order.clone()));
+        let owner = cx.alloc_owned(Record("allocation", order.clone()));
         let task = Record("task", order.clone());
         cx.task(
             async move {
@@ -694,7 +694,7 @@ fn root_allocations_outlive_pending_fresh_job_destructors() {
                 drop(action);
             },
         );
-        let _ = cx.alloc(Record("later allocation", order.clone()));
+        let _ = cx.alloc_owned(Record("later allocation", order.clone()));
     });
     let order = order.borrow();
     assert_eq!(order.len(), 4);
@@ -823,7 +823,7 @@ fn self_disposing_stream_drops_before_its_owner_on_return_and_panic() {
             let stream_dropped = Rc::new(Cell::new(false));
             let (_child, ()) = cx.scope(|cx| {
                 let owner = cx.this().unwrap();
-                let lifetime = cx.alloc(Observed {
+                let lifetime = cx.alloc_owned(Observed {
                     stream_dropped: stream_dropped.clone(),
                     observed: observed.clone(),
                 });

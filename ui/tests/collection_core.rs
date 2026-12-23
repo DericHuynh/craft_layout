@@ -250,8 +250,8 @@ fn an_outline_follows_groups_and_a_selection() {
         let open = cx.filter(items, |_, i| !i.hidden);
         let groups = cx.group_by(open, |_, i| i.kind);
         let sorted = cx.sort_by(open, |_, i| i.rank);
-        let grouped: &RefCell<Outline<u32, u8, ()>> = cx.alloc(RefCell::new(Outline::new().with_headers().with_empty()));
-        let ranked: &RefCell<Outline<u32, (), (u16, ())>> = cx.alloc(RefCell::new(Outline::new()));
+        let grouped: &RefCell<Outline<u32, u8, ()>> = cx.alloc_owned(RefCell::new(Outline::new().with_headers().with_empty()));
+        let ranked: &RefCell<Outline<u32, (), (u16, ())>> = cx.alloc_owned(RefCell::new(Outline::new()));
         let seen = seen.clone();
         cx.effect(move |cx| {
             grouped.borrow_mut().follow(cx, groups);

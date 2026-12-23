@@ -17,7 +17,7 @@ fn reload_refreshes_mounted_rules_and_preserves_the_edited_count() {
     let revision = Rc::new(Cell::new(false));
     let code = revision.clone();
     let mut app = Harness::rx(320., 200., move |cx| {
-        let revised = cx.alloc(code);
+        let revised = cx.alloc_owned(code);
         let count = cx.input(1);
         let words = cx.input([String::from("Original"), String::from("Revised")]);
         column()

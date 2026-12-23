@@ -781,7 +781,7 @@ warmups per process. Timing ends at CPU scene generation and app settling.
 | `lens` (a part of a place by closures) | yes: over any handle `cx` indexes (`Lens`); a model's `Field` handles are its fields' lenses |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
-| scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
+| scopes: `alloc`, `alloc_slice`, `alloc_owned` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; freed when it ends). A destructor may run among values already gone, and reach them through a cell in no order that helps, so only a value that borrows nothing of the scope may have one (`alloc_owned`) |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write), and Solid 2.0's `affects` (what is pending is declared; `reload` is always quiet) | yes (`src/actions.rs`, `tests/actions.rs`) |
 | async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` | yes (`tests/transitions.rs`, differences below) |

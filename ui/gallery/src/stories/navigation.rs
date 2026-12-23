@@ -794,7 +794,7 @@ fn tree_transfers_demo<'b>(cx: &mut rx::Ui<'b>, root_only: bool, many: bool) -> 
     let selected = cx.input(Picked::<u32>::none());
     let drops = cx.input(0usize);
     let copies = cx.input(0u32);
-    let source_items: &'b [TreeItem<u32>] = cx.alloc(tree_transfer_items());
+    let source_items: &'b [TreeItem<u32>] = cx.alloc_owned(tree_transfer_items());
     let source = Tree::new(source_focus, move |_| source_items.to_vec())
         .label(M::TreeTransferSource).mode(Mode::None)
         .drag_handles(move |key| M::TreeDragItem(tree_transfer_find(source_items, *key)

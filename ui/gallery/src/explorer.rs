@@ -464,7 +464,7 @@ fn snake(name: &str) -> String {
 #[view]
 pub fn card<'b>(story: Story) {
     rx::view(move |cx| {
-        let tests: &'b [&'static Test] = cx.alloc(of(story));
+        let tests: &'b [&'static Test] = cx.alloc_owned(of(story));
         if tests.is_empty() {
             rx::id_scope(story, empty_count())
         } else {
@@ -477,7 +477,7 @@ pub fn card<'b>(story: Story) {
 #[view]
 pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let all: Vec<&'static Test> = tests::all().iter().collect();
-    let tests: &'b [&'static Test] = cx.alloc(all);
+    let tests: &'b [&'static Test] = cx.alloc_owned(all);
     // The page persists when hidden, so its controls need their own ids
     // even when the current story embeds the same explorer.
     let body = if tests.is_empty() {

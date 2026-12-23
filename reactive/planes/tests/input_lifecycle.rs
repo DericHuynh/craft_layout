@@ -33,7 +33,7 @@ fn child_inputs_drop_once_before_their_allocations_and_slots_are_reused() {
         let before = cx.__slots().0;
         for _ in 0..3 {
             let (scope, ()) = cx.scope(|cx| {
-                let allocation = cx.alloc(Allocation(log.clone()));
+                let allocation = cx.alloc_owned(Allocation(log.clone()));
                 let value = |name| Borrower {
                     _allocation: allocation,
                     log: log.clone(),
@@ -58,7 +58,7 @@ fn child_inputs_drop_once_before_their_allocations_and_slots_are_reused() {
 fn fresh_root_drops_live_inputs_and_skips_holes() {
     let log = Log::default();
     fresh(|cx| {
-        let allocation = cx.alloc(Allocation(log.clone()));
+        let allocation = cx.alloc_owned(Allocation(log.clone()));
         cx.input(Borrower {
             _allocation: allocation,
             log: log.clone(),
@@ -82,7 +82,7 @@ fn disposal_during_delivery_keeps_inputs_and_allocations_alive_until_burial() {
     let log = Log::default();
     fresh(|cx| {
         let (scope, ()) = cx.scope(|cx| {
-            let allocation = cx.alloc(Allocation(log.clone()));
+            let allocation = cx.alloc_owned(Allocation(log.clone()));
             cx.input(Borrower {
                 _allocation: allocation,
                 log: log.clone(),

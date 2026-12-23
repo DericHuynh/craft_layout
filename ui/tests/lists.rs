@@ -397,8 +397,8 @@ fn splices_replayed_give_the_order() {
         let groups = cx.group_by(items, |_, i| i.kind);
         let orders: Vec<Box<dyn Order<'_, u32> + '_>> = vec![open.order().unwrap(), sorted.order().unwrap(), groups.group(1).order().unwrap()];
         for order in orders {
-            let order: &dyn Order<'_, u32> = &**cx.alloc(order);
-            let model: &RefCell<Vec<u32>> = cx.alloc(RefCell::new(Vec::new()));
+            let order: &dyn Order<'_, u32> = Box::leak(order);
+            let model: &RefCell<Vec<u32>> = cx.alloc_owned(RefCell::new(Vec::new()));
             let since: &Cell<u64> = cx.alloc(Cell::new(0));
             let (seen, replayed) = (seen.clone(), replayed.clone());
             cx.effect(move |cx| order.stamp(cx), move |cx, _| {

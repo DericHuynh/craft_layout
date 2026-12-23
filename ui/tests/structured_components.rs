@@ -48,8 +48,8 @@ fn parent_can_read_write_and_derive_from_a_child_without_remounting_it() {
     let m = mounts.clone();
     let c = cleanups.clone();
     let mut app = Harness::rx(320.0, 300.0, move |cx| {
-        let m = cx.alloc(m);
-        let c = cx.alloc(c);
+        let m = cx.alloc_owned(m);
+        let c = cx.alloc_owned(c);
         let counter = Counter::new(cx, m, c);
         cx[counter.count] = 2;
         let view: View = counter.into();
@@ -80,8 +80,8 @@ fn parent_state_survives_conditional_views_and_local_state_does_not() {
     let m = mounts.clone();
     let c = cleanups.clone();
     let mut app = Harness::rx(320.0, 300.0, move |cx| {
-        let m = cx.alloc(m);
-        let c = cx.alloc(c);
+        let m = cx.alloc_owned(m);
+        let c = cx.alloc_owned(c);
         let counter = Counter::new(cx, m, c);
         let visible = cx.input(true);
         column()
@@ -150,7 +150,7 @@ impl<'b, T: AsRef<str>> Component<'b> for Borrowed<'b, T> {
 fn components_support_generics_noncopy_state_and_view_styles() {
     #[view]
     fn app(cx: &mut Ui) {
-        let title = cx.alloc(String::from("Borrowed"));
+        let title = cx.alloc_owned(String::from("Borrowed"));
         let title_card: View = CardTitle::<_, 3> { title: String::from("Title") }.into_view();
         column().items_start()
             .child(title_card.w(px(180.0)))

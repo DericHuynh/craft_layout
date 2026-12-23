@@ -3,6 +3,7 @@ use craft_planes::fresh;
 use std::{
     cell::Cell,
     panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
 };
 
 #[test]
@@ -101,17 +102,17 @@ fn a_panicking_mailbox_edit_releases_both_delivery_guards() {
 
 #[test]
 fn a_private_family_releases_its_capture_before_scope_storage() {
-    struct Log<'a>(&'a Cell<u8>, u8);
-    impl Drop for Log<'_> {
+    struct Log(Rc<Cell<u8>>, u8);
+    impl Drop for Log {
         fn drop(&mut self) {
             self.0.set(self.0.get() * 10 + self.1);
         }
     }
-    let log = Cell::new(0);
+    let log = Rc::new(Cell::new(0));
     fresh(|cx| {
         let (child, ()) = cx.scope(|cx| {
-            let storage = cx.alloc(Log(&log, 2));
-            let capture = Log(&log, 1);
+            let storage = cx.alloc_owned(Log(log.clone(), 2));
+            let capture = Log(log.clone(), 1);
             let _family = cx.family(move |_, _: &u32| {
                 let _ = &capture;
                 storage.1

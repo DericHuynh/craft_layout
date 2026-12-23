@@ -22,7 +22,7 @@ impl<'b> Addons<'b> {
                 installed: extensions::list().unwrap_or_default(),
                 ..Default::default()
             }),
-            host: cx.alloc(RefCell::new(None)),
+            host: cx.alloc_owned(RefCell::new(None)),
         }
     }
     pub fn commands(self, cx: &Ctx<'b>) -> Vec<Choice> {

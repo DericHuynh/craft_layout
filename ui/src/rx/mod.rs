@@ -473,6 +473,16 @@ impl<'b> Ui<'b> {
     /// [`reader`](Self::reader), for a read that takes arguments.
     #[inline(always)]
     pub fn reader_with<A, T, F: Fn(&Ctx<'b>, A) -> T>(&self, f: F) -> F { f }
+    /// [`Ctx::alloc`] for the view layer's own values, a destructor or not:
+    /// a closure the app gave, the state it works on. The scope drops them
+    /// before its other values, the last made first, so a value such a
+    /// closure holds may read those as it goes. Ours are read with a
+    /// context, which a destructor has not; those that are not (a row's
+    /// entry) are made before the app's code runs in the scope.
+    pub(crate) fn alloc<X: 'b>(&mut self, value: X) -> &'b X {
+        // SAFETY: as above.
+        unsafe { self.0.__alloc_first(value) }
+    }
     /// A computation. With std a future is tracked across polls as well
     /// as during construction. Use `latest` for an explicit first read.
     #[track_caller]

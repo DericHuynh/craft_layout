@@ -44,14 +44,19 @@ pub(crate) type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
 enum AtEnd<M: Mode, B: Brand> { Run(Cleanup<M, B>), Cancel { action: bool, index: u32, generation: u32 } }
 
 // Cx::alloc at the root must survive not only the root's cleanups but
-// also pending jobs and the graph's columns. Keep reverse allocation order.
+// also pending jobs and the graph's columns.
 #[derive(Default)]
-pub(crate) struct RootAllocations(Vec<Allocation>);
+pub(crate) struct RootAllocations(Allocations);
+
+/// A scope's values ([`Cx::alloc`]), each with its destructor. `first`:
+/// those whose destructors may read the others (`__alloc_first`).
+#[derive(Default)]
+struct Allocations { first: Vec<Allocation>, rest: Vec<Allocation> }
 
 type Allocation = (*mut (), unsafe fn(*mut ()));
 
-fn free_allocations(values: &mut Vec<Allocation>) {
-    while let Some((ptr, free)) = values.pop() {
+fn free_allocations(values: &mut Allocations) {
+    while let Some((ptr, free)) = values.first.pop().or_else(|| values.rest.pop()) {
         // SAFETY: alloc pairs each Box with its matching destructor once.
         unsafe { free(ptr) };
     }
@@ -84,7 +89,7 @@ struct Rec<M: Mode, B: Brand> {
     retired: bool,
     pins: usize,
     /// Released explicitly, after consumers in the graph and on the stack.
-    allocations: Vec<Allocation>,
+    allocations: Allocations,
     /// Its children, each with its generation; and how many of those have
     /// ended apart from it (off the list once they are half of it).
     children: Vec<(u32, u32)>,
@@ -406,9 +411,80 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
 
     /// A value owned by the scope being built (at the root: by the
     /// context), handed out for the scope's lifetime: a closure or object
-    /// its closures share. It is dropped when the scope ends (after its
+    /// its closures share. It goes when the scope ends (after its
     /// cleanups; its cells, which may hold the reference, run no more).
+    ///
+    /// It has no destructor: one would run among the scope's other values,
+    /// some of them gone, and could read those through a cell. A value with
+    /// one goes by [`alloc_owned`](Self::alloc_owned) if it borrows nothing
+    /// of the scope (a `String`, a `RefCell<Vec<u32>>`), a list of handles by
+    /// [`alloc_slice`](Self::alloc_slice), another in a cell
+    /// ([`input`](Self::input)), dropped before any of these.
+    ///
+    /// ```compile_fail
+    /// use core::cell::Cell;
+    /// struct Reader<'s>(Cell<Option<&'s String>>);
+    /// impl Drop for Reader<'_> { fn drop(&mut self) { println!("{:?}", self.0.get()); } }
+    /// craft_planes::fresh(|cx| {
+    ///     let reader = cx.alloc(Reader(Cell::new(None)));
+    ///     reader.0.set(Some(cx.alloc_owned(String::from("freed before it"))));
+    /// });
+    /// ```
     pub fn alloc<X: Holds<M> + 's>(&mut self, value: X) -> &'s X {
+        const { assert!(!core::mem::needs_drop::<X>(), "a value with a destructor: `alloc_owned` takes one that borrows nothing of the scope, `alloc_slice` a list, `input` any other") };
+        // SAFETY: no destructor.
+        unsafe { self.allocate(value, false) }
+    }
+
+    /// [`alloc`](Self::alloc) for a value with a destructor, which borrows
+    /// nothing of the scope: so nothing its destructor could read of it.
+    ///
+    /// ```
+    /// craft_planes::fresh(|cx| {
+    ///     let log = cx.alloc_owned(core::cell::RefCell::new(Vec::new()));
+    ///     cx.on_cleanup(move |_| log.borrow_mut().push("ended"));
+    /// });
+    /// ```
+    pub fn alloc_owned<X: Holds<M> + 'static>(&mut self, value: X) -> &'s X {
+        // SAFETY: `'static`: its destructor holds no reference of the scope.
+        unsafe { self.allocate(value, false) }
+    }
+
+    /// [`alloc`](Self::alloc) for a list, freed with the scope: of handles
+    /// the scope made, say.
+    ///
+    /// ```
+    /// craft_planes::fresh(|cx| {
+    ///     let made = (0..3).map(|n| cx.input(n)).collect();
+    ///     let cells = cx.alloc_slice(made);
+    ///     let sum = cx.derive(move |cx| cells.iter().map(|&c| cx[c]).sum::<i32>());
+    ///     assert_eq!(cx[sum], 3);
+    /// });
+    /// ```
+    pub fn alloc_slice<X: 's>(&mut self, values: Vec<X>) -> &'s [X] where Vec<X>: Holds<M> {
+        const { assert!(!core::mem::needs_drop::<X>(), "items with a destructor: `alloc_owned` takes a `Vec` that borrows nothing of the scope, `input` any other") };
+        // SAFETY: its destructor frees the list, and reads no item.
+        unsafe { self.allocate(values, false) }
+    }
+
+    /// [`alloc`](Self::alloc) for a host's own value with a destructor that
+    /// may borrow of the scope (a user's closure kept). Dropped before the
+    /// scope's others, the last made first.
+    ///
+    /// # Safety
+    ///
+    /// Its destructor reads none of these made after it, and no other's
+    /// made before it can come to read this one.
+    #[doc(hidden)]
+    pub unsafe fn __alloc_first<X: Holds<M> + 's>(&mut self, value: X) -> &'s X {
+        // SAFETY: the caller's.
+        unsafe { self.allocate(value, core::mem::needs_drop::<X>()) }
+    }
+
+    /// # Safety
+    /// `value`'s destructor reads nothing of the scope gone before it:
+    /// nothing of it at all, or, for a `first`, no `first` made after it.
+    unsafe fn allocate<X: 's>(&mut self, value: X, first: bool) -> &'s X {
         self.assert_building_live();
         let p = Box::into_raw(Box::new(value));
         let g = self.g.get_mut();
@@ -419,7 +495,8 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
         };
         // SAFETY: each erasure retains its matching destructor. The root
         // outlives the graph; a child outlives its cells and owner frames.
-        values.push((p.cast(), |ptr| drop(unsafe { Box::from_raw(ptr.cast::<X>()) })));
+        let value: Allocation = (p.cast(), |ptr| drop(unsafe { Box::from_raw(ptr.cast::<X>()) }));
+        if first { values.first.push(value) } else { values.rest.push(value) }
         // SAFETY: the brand keeps references inside that owner.
         unsafe { &*p }
     }
@@ -550,7 +627,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 i
             }
             None => {
-                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), left: 0, cells: Vec::new(), stopped: 0, fams: Vec::new(), cleanups: Vec::new(), sweep: 0 });
+                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Allocations::default(), children: Vec::new(), left: 0, cells: Vec::new(), stopped: 0, fams: Vec::new(), cleanups: Vec::new(), sweep: 0 });
                 sc.recs.len() as u32 - 1
             }
         };
