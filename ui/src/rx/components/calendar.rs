@@ -791,8 +791,9 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 .aria_label(name).child(crate::rx::label(short)).flex_1());
         }
         // A row per week by position: its cells stay as the month turns, each
-        // following the day it shows, so a focused cell keeps focus.
-        let days = crate::rx::for_each(move |cx| cx[shown_weeks].iter().enumerate().map(|(i, row)| (i, row.len())).collect::<Vec<_>>()).row(move |w| {
+        // following the day it shows, so a focused cell keeps focus. A week of
+        // another length is another row: its cells are as many as its days.
+        let days = crate::rx::for_each(move |cx| cx[shown_weeks].iter().enumerate().map(|(i, row)| (i, row.len())).collect::<Vec<_>>()).key(|week| *week).row(move |w| {
             let (week, columns) = w.cx[w.item];
             let mut row = crate::rx::row().role(Role::Row);
             for d in 0..columns {

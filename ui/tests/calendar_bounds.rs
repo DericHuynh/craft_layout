@@ -2,7 +2,7 @@
 
 use craft_ui::intl::Date;
 use craft_ui::prelude::*;
-use craft_ui::rx::components::{Calendar, CalendarView};
+use craft_ui::rx::components::{Button, Calendar, CalendarDuration, CalendarView};
 
 fn day(year: i32, month: u8, date: u8) -> Date { Date::new(year, month, date).unwrap() }
 
@@ -81,4 +81,24 @@ fn zero_padded_hours_in_twelve_hour_mode() {
     assert_eq!(read("Hour"), 1.0);
     assert_eq!(read("Minute"), 30.0);
     assert_eq!(read("AM or PM"), 1.0);
+}
+
+/// A duration that changes on a mounted calendar leaves no cell of the one
+/// before: each day shown has its share of the width.
+#[test]
+fn a_changed_duration_has_a_cell_for_each_of_its_days() {
+    let mut app = Harness::rx(360.0, 410.0, |cx| {
+        let days = cx.input(0u8);
+        column()
+            .child(Button::new(Text::untranslated("Fewer")).on_click(move |cx| cx[days] = if cx[days] == 0 { 3 } else { cx[days] - 1 }))
+            .child(Calendar::new(cx.input(None::<Date>)).today(day(2026, 9, 17))
+                .visible_duration_with(move |cx| if cx[days] == 0 { CalendarDuration::Month } else { CalendarDuration::Days(cx[days]) }))
+            .into()
+    });
+    for days in [3, 2, 1] {
+        app.click("Fewer");
+        let cells: Vec<_> = app.accessibility().into_iter().filter(|node| node.role == Role::GridCell).map(|node| (node.name, node.bounds.width.round())).collect();
+        let shown: Vec<_> = (1..=days).map(|n| (format!("{}", 17 - (days - 1) / 2 + n - 1), (256.0 / days as f32).round())).collect();
+        assert_eq!(cells, shown, "{days} days");
+    }
 }
