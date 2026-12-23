@@ -133,7 +133,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selecti
 /// depends on the others).
 pub struct Slice<'b, K, V> {
     source: Keyed<'b, K, V>,
-    keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
+    keys: &'b dyn Fn(&Ctx<'b>) -> Vec<K>,
 }
 
 impl<'b, K, V> Slice<'b, K, V> {
@@ -524,7 +524,9 @@ impl<'b> Ui<'b> {
     /// `cx.window(sorted, move |cx| cx[page] * 20, 20)`), in its order.
     pub fn window<K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>(&mut self, selection: &'b Selection<'b, K, V, S>, start: impl Fn(&Ctx<'b>) -> usize + 'b, n: usize) -> &'b Slice<'b, K, V> {
         let start = rule(start);
-        self.alloc(Slice { source: selection.source, keys: Box::new(move |cx| selection.range(cx, start(cx), n)) })
+        // Apart: `source` is read without a context.
+        let keys = self.alloc(move |cx: &Ctx<'b>| selection.range(cx, start(cx), n));
+        self.0.alloc(Slice { source: selection.source, keys })
     }
     /// The first `n` entries of `selection`, in its order (the 8 most
     /// recent: `cx.first(by_recency, 8)`).
@@ -568,7 +570,8 @@ impl<'b> Ui<'b> {
     /// board's columns by status), each group in `source`'s order.
     pub fn group_by<Q: Query<'b>, G: Ord + Clone + 'static>(&mut self, source: Q, by: impl Fn(&Ctx<'b>, &Q::Value) -> G + 'b) -> &'b Groups<'b, Q::Key, Q::Value, G, Q::Rank> {
         let of = source.collection().incremental_iter().filter_map(move |cx, k, v| source.rank(cx, k).map(|r| (by(cx, v), r))).collect(&mut self.0);
-        self.alloc(Groups { source: source.collection(), of, tally: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) })
+        // SAFETY: its keys, groups and ranks are `'static`, the rest handles.
+        unsafe { self.alloc_state(Groups { source: source.collection(), of, tally: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) }) }
     }
     /// What `f` makes of each entry `source` keeps, per key, made again
     /// only for an entry that changed (or whose cells `f` read did):
@@ -587,6 +590,7 @@ impl<'b> Ui<'b> {
     fn ranked<K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>(&mut self, source: Keyed<'b, K, V>, pick: impl Fn(&Ctx<'b>, &K, &V) -> Option<S> + 'b) -> &'b Selection<'b, K, V, S> {
         let ranks = source.incremental_iter().filter_map(pick).collect(&mut self.0);
         let kept = ranks.incremental_iter().filter_map(|_, _, _| Some(())).collect(&mut self.0);
-        self.alloc(Selection { source, ranks, kept, order: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) })
+        // SAFETY: its keys and ranks are `'static`, the rest handles.
+        unsafe { self.alloc_state(Selection { source, ranks, kept, order: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) }) }
     }
 }

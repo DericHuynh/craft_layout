@@ -477,11 +477,24 @@ impl<'b> Ui<'b> {
     /// a closure the app gave, the state it works on. The scope drops them
     /// before its other values, the last made first, so a value such a
     /// closure holds may read those as it goes. Ours are read with a
-    /// context, which a destructor has not; those that are not (a row's
-    /// entry) are made before the app's code runs in the scope.
+    /// context, which a destructor has not; those that are not go by
+    /// [`alloc_state`](Self::alloc_state), or are made before the app's code
+    /// runs in the scope (a row's entry).
     pub(crate) fn alloc<X: 'b>(&mut self, value: X) -> &'b X {
         // SAFETY: as above.
         unsafe { self.0.__alloc_first(value) }
+    }
+    /// [`alloc`](Self::alloc) for state the app can read without a context
+    /// (`for_each_in(selection)`), so in a destructor too: it goes after
+    /// every closure the app gave.
+    ///
+    /// # Safety
+    ///
+    /// Its destructor reads nothing it borrows: it holds handles,
+    /// references and `'static` values, no closure.
+    pub(crate) unsafe fn alloc_state<X: 'b>(&mut self, value: X) -> &'b X {
+        // SAFETY: the caller's.
+        unsafe { self.0.__alloc_state(value) }
     }
     /// A computation. With std a future is tracked across polls as well
     /// as during construction. Use `latest` for an explicit first read.

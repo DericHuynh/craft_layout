@@ -481,6 +481,18 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
         unsafe { self.allocate(value, core::mem::needs_drop::<X>()) }
     }
 
+    /// [`alloc_owned`](Self::alloc_owned) for a host's own value that
+    /// borrows of the scope (its state, with handles in it).
+    ///
+    /// # Safety
+    ///
+    /// Its destructor reads nothing it borrows.
+    #[doc(hidden)]
+    pub unsafe fn __alloc_state<X: Holds<M> + 's>(&mut self, value: X) -> &'s X {
+        // SAFETY: the caller's.
+        unsafe { self.allocate(value, false) }
+    }
+
     /// # Safety
     /// `value`'s destructor reads nothing of the scope gone before it:
     /// nothing of it at all, or, for a `first`, no `first` made after it.

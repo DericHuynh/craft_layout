@@ -55,33 +55,32 @@ pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
 /// focused or disabled (React Aria's render props for a row), each read
 /// per row, so a change runs the cells of the rows whose answer flips.
 pub struct RowState<'b, K: 'static> {
-    key: K,
+    row: crate::rx::drag::RowStates<'b, K>,
     this: crate::rx::Owner<'b>,
     advance: &'b dyn Fn(&mut Ui<'b>, bool),
     selection: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     cursor: crate::rx::Which<'b, Option<K>>,
     off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
-    zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
 }
 
 impl<K: Clone> Clone for RowState<'_, K> {
-    fn clone(&self) -> Self { RowState { key: self.key.clone(), ..*self } }
+    fn clone(&self) -> Self { RowState { row: self.row.clone(), ..*self } }
 }
 
 impl<'b, K: Ord + Clone + 'static> RowState<'b, K> {
     /// The row's key.
-    pub fn key(&self) -> &K { &self.key }
+    pub fn key(&self) -> &K { self.row.key() }
     /// Whether the row is selected.
-    pub fn is_selected<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.selection.is(cx, &self.key) && !self.is_disabled(cx) }
+    pub fn is_selected<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.selection.is(cx, self.key()) && !self.is_disabled(cx) }
     /// Whether focus is on the row (or one of its cells).
-    pub fn is_focused<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.cursor.is(cx, &Some(self.key.clone())) }
+    pub fn is_focused<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.cursor.is(cx, &Some(self.key().clone())) }
     /// Whether the row is disabled.
-    pub fn is_disabled<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { (self.off)(crate::rx::outer(cx), &self.key) }
+    pub fn is_disabled<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { (self.off)(crate::rx::outer(cx), self.key()) }
     /// A named grip for this row. Add it to a cell built with
     /// [`Columns::view_with_row`]. The grip receives clicks and can be
     /// the only place on the row that starts a pointer drag.
     pub fn drag_handle<'c>(&self, label: impl Into<Text>) -> Option<crate::rx::Element<'c>> where 'b: 'c {
-        crate::rx::drag::RowStates::new(self.zone, self.key.clone()).drag_handle(label)
+        self.row.drag_handle(label)
     }
 }
 
@@ -1689,7 +1688,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     let tree = tree.filter(|_| !is_footer);
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
-    let state = RowState { key: k.clone(), this, advance, selection: members, cursor, off, zone };
+    let state = RowState { row: crate::rx::drag::RowStates::new(zone, k.clone()), this, advance, selection: members, cursor, off };
     let lead = move |cx: &Ctx<'c>| usize::from(checks || touch_checks.is_some_and(|visible| cx[visible]));
     let st = state.clone();
     let is_selected = move |cx: &Ctx<'c>| !is_footer && st.is_selected(cx);
@@ -1901,7 +1900,8 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let words = div().min_w_0().child(crate::rx::text(move |cx| f(crate::rx::outer(cx), collection, &k)));
             cell = cell.child(if wraps[i] { words.text_wrap().py_2() } else { words.text_no_wrap().overflow_hidden().text_ellipsis() });
         } else if let Some(f) = &views[i] {
-            let state = &*cx.alloc(state.clone());
+            // SAFETY: its key is `'static`, the rest handles and references.
+            let state = unsafe { cx.alloc_state(state.clone()) };
             cell = cell.child(f(cx, entry, state));
         }
         if pins[i] != ColumnPin::Free {

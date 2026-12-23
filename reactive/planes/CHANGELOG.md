@@ -52,6 +52,8 @@ at 0.x a new minor version may break code. `craft_planes::host` and
   own's, and what was made by it could be read after its end. To end the
   scope being built, `let this = cx.this().unwrap(); cx.dispose(this);`.
   craft_ui's `Ui::this` takes `&mut cx` too.
+- **craft_ui's `PlaceMut::direct_input` is gone**, hidden and called by
+  nothing: it read a place without a context, so after it was freed too.
 - **The `deliver` of a host's `bindings` and `site` takes `&Cx`**: the flush runs
   it from the root, so what it made there outlived what it borrowed.
 - **`cx.alloc` takes no value with a destructor**: one could read, through a

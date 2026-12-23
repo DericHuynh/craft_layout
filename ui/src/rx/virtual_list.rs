@@ -188,7 +188,8 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             kept: Kept::new(),
             follow,
         };
-        cx.alloc(window)
+        // SAFETY: its keys are `'static`, the rest handles and references.
+        unsafe { cx.alloc_state(window) }
     }
 
     /// Its keys come from `source`'s order (or plain keys): set once, as

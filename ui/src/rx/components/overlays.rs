@@ -489,7 +489,8 @@ impl<'b> Toasts<'b> {
         let return_to = cx.node_ref();
         let pending_focus = cx.input(false);
         let leaving = cx.input(Vec::new());
-        cx.alloc(Toasts { list, next, paused, focused, region, return_to, pending_focus, label, leaving, limit, newest_first })
+        // SAFETY: its label is `'static`, the rest handles.
+        unsafe { cx.alloc_state(Toasts { list, next, paused, focused, region, return_to, pending_focus, label, leaving, limit, newest_first }) }
     }
     /// Show `notification`, replacing one with the same id. Its key.
     pub fn push<'c>(&self, cx: &mut Ctx<'c>, notification: crate::components::Notification) -> u64 where 'b: 'c {

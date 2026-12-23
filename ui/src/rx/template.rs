@@ -591,7 +591,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Rekey<'b, K> for Rekeys<'b, K, V>
 /// shared ones.
 pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K, V>, build: Build<'b, K, V>, list: impl FnOnce(super::regions::RowFn<'b, K>, Option<&'b dyn Rekey<'b, K>>) -> View<'b> + 'b) -> View<'b> {
     View(Inner::Component(Box::new(move |cx: &mut Ui<'b>| {
-        let rows: &'b Rows<K> = cx.alloc(Rows::new());
+        let rows: &'b Rows<K> = cx.alloc_owned(Rows::new());
         // The rows' table: a row is a slot, its one edge the entry it is
         // of; the table and its sites end with this scope, after its rows.
         let table: Table<'b> = cx.0.row_table();

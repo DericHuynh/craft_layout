@@ -19,10 +19,6 @@ pub trait Place<'b> {
 
 /// A place that can be written.
 pub trait PlaceMut<'b>: Place<'b> {
-    /// A direct input, when available, for host APIs that require a cell.
-    #[doc(hidden)]
-    fn direct_input(&self) -> Option<Input<'b, Self::Value>> where Self::Value: Sized { None }
-
     /// Its value, to write in `cx` (its readers run again).
     fn get_mut_in<'a, 'c>(&self, cx: &'a mut Ctx<'c>) -> &'a mut Self::Value where 'b: 'c;
 }
@@ -49,8 +45,6 @@ impl<'s: 'b, 'b, T: 'static> Place<'b> for Input<'s, T> {
     fn get_in<'a, 'c>(&self, cx: &'a Ctx<'c>) -> &'a T where 'b: 'c { &cx[*self] }
 }
 impl<'s: 'b, 'b, T: 'static> PlaceMut<'b> for Input<'s, T> {
-    fn direct_input(&self) -> Option<Input<'b, T>> { Some(self.within()) }
-
     #[inline]
     fn get_mut_in<'a, 'c>(&self, cx: &'a mut Ctx<'c>) -> &'a mut T where 'b: 'c { &mut cx[*self] }
 }

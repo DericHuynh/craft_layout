@@ -819,15 +819,29 @@ struct Press<K> {
 /// over the rows runs again only the rules of rows whose answer flips.
 pub struct RowStates<'b, K: 'static> {
     zone: Option<&'b Zone<'b, K>>,
+    grip: Option<&'b Grip<'b>>,
     key: K,
 }
 
+/// What [`RowStates::drag_handle`] asks of a zone whose items drag: kept
+/// apart, as it has no context and so may run after the zone has gone.
+struct Grip<'b> {
+    this: Owner<'b>,
+    /// Pointers drag by the handle alone.
+    pointer: bool,
+    /// Folders open and rows show an indicator: the handle hides at times.
+    hides: bool,
+}
+
 impl<K: Clone> Clone for RowStates<'_, K> {
-    fn clone(&self) -> Self { RowStates { zone: self.zone, key: self.key.clone() } }
+    fn clone(&self) -> Self { RowStates { zone: self.zone, grip: self.grip, key: self.key.clone() } }
 }
 
 impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
-    pub(crate) fn new(zone: Option<&'b Zone<'b, K>>, key: K) -> Self { RowStates { zone, key } }
+    pub(crate) fn new(zone: Option<&'b Zone<'b, K>>, key: K) -> Self {
+        RowStates { zone, grip: zone.and_then(|z| z.grip), key }
+    }
+    pub(crate) fn key(&self) -> &K { &self.key }
     /// Whether the row's item is being dragged.
     pub fn is_dragging<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.zone.is_some_and(|z| z.members.is(cx, &self.key)) }
     /// Whether a drag is over the row's item, to drop on it.
@@ -836,7 +850,7 @@ impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
     /// what it drags, such as "Drag Cat". Returns no control when dragging
     /// is not configured on the collection.
     pub fn drag_handle<'c>(&self, label: impl Into<Text>) -> Option<Element<'c>> where 'b: 'c {
-        let zone = self.zone.filter(|z| z.cfg.drags)?;
+        let (zone, grip) = (self.zone?, self.grip?);
         let key = self.key.clone();
         let drag = key.clone();
         let label_key = key.clone();
@@ -851,11 +865,11 @@ impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
                 let origin = event.accessibility_target.map(ElementRef);
                 if origin.is_none() && crate::events::current_press().is_some() { return; }
                 let drag = drag.clone();
-                crate::rx::enter(cx, zone.this, move |cx| if let Some(origin) = origin {
+                crate::rx::enter(cx, grip.this, move |cx| if let Some(origin) = origin {
                     zone.start_with_origin(cx, &drag, DragInput::Accessible, Modifiers::default(), Some(origin))
                 } else { zone.start(cx, &drag, DragInput::Keyboard, Modifiers::default()) });
             });
-        if zone.w.folder.is_some() && zone.cfg.indicator_cell.is_some() {
+        if grip.hides {
             let source = self.key.clone();
             handle = handle.style_with(move |cx, style| if zone.handle_shown(crate::rx::outer(cx), &source) { style } else { style.hidden() });
         }
@@ -863,11 +877,11 @@ impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
         handle = handle.on(crate::rx::KeyDown, move |cx, event| {
             if event.key != Key::Enter || event.repeat || event.modifiers != Modifiers::default() { return; }
             let key = key.clone();
-            if crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &key, DragInput::Keyboard, Modifiers::default())).unwrap_or(false) {
+            if crate::rx::enter(cx, grip.this, move |cx| zone.start(cx, &key, DragInput::Keyboard, Modifiers::default())).unwrap_or(false) {
                 event.stop_propagation();
             }
         });
-        Some(if zone.cfg.pointer_from_handle { zone.pointer_source(handle, self.key.clone(), None) } else { handle.pointer_events_none() })
+        Some(if grip.pointer { zone.pointer_source(grip.this, handle, self.key.clone(), None) } else { handle.pointer_events_none() })
     }
 }
 
@@ -877,6 +891,8 @@ pub(crate) struct Zone<'b, K: 'static> {
     id: u64,
     cfg: DragAndDrop<'b, K>,
     w: Wiring<'b, K>,
+    /// None when nothing drags.
+    grip: Option<&'b Grip<'b>>,
     target: Input<'b, Option<DropTarget<K>>>,
     /// Which target, asked per row.
     which: Which<'b, Option<DropTarget<K>>>,
@@ -945,10 +961,12 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
     let keyboard_explore = cx.input(keyboard_dragging());
     let live_node = cx.node_ref();
     let drop_instructions = cx.node_ref();
+    let grip = cfg.drags.then(|| &*cx.0.alloc(Grip { this, pointer: cfg.pointer_from_handle, hides: w.folder.is_some() && cfg.indicator_cell.is_some() }));
     let zone: &'b Zone<'b, K> = cx.alloc(Zone {
         id,
         cfg,
         w,
+        grip,
         target,
         which,
         dragged,
@@ -2017,7 +2035,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             });
             cx.on_cleanup(move |_| if let Some(el) = registered.take() { zone.accessible_sources.borrow_mut().retain(|&source| el != source); });
         }
-        if self.cfg.drags && !self.cfg.pointer_from_handle { self.pointer_source(el, key, touch_selects) } else { el }
+        if self.cfg.drags && !self.cfg.pointer_from_handle { self.pointer_source(self.this, el, key, touch_selects) } else { el }
     }
 
     fn exposes_drop_row(&self, cx: &Ctx<'b>, key: &K) -> bool {
@@ -2028,9 +2046,8 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             .any(|at| self.valid(cx, flow, &incoming, &DropTarget::Item(key.clone(), at))))
     }
 
-    fn pointer_source<'c>(&'b self, el: Element<'c>, key: K, touch_selects: Option<ItemPredicate<'b, K>>) -> Element<'c> where 'b: 'c {
+    fn pointer_source<'c>(&'b self, this: Owner<'b>, el: Element<'c>, key: K, touch_selects: Option<ItemPredicate<'b, K>>) -> Element<'c> where 'b: 'c {
         let zone = self;
-        let this = self.this;
         el.bind(move |h, cx| {
             let key = key.clone();
             let down = cx.handler(move |cx, e: &PointerEvent| {
