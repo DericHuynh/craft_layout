@@ -51,6 +51,9 @@ at 0.x a new minor version may break code. `craft_planes::host` and
   read from a scope inside its own was given that scope's name typed as its
   own's, and what was made by it could be read after its end. To end the
   scope being built, `let this = cx.this().unwrap(); cx.dispose(this);`.
+  craft_ui's `Ui::this` takes `&mut cx` too.
+- **The `deliver` of a host's `bindings` and `site` takes `&Cx`**: the flush runs
+  it from the root, so what it made there outlived what it borrowed.
 - **`cx.alloc` takes no value with a destructor**: one could read, through a
   cell, a value of the scope freed before it. `cx.alloc_owned` takes those that
   borrow nothing of the scope (a `String`, a `RefCell<Vec<u32>>`, an `Rc`),
