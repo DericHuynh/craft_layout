@@ -199,6 +199,11 @@ impl<B: Brand> Clone for Scope<B> { fn clone(&self) -> Self { *self } }
 impl<B: Brand> Copy for Scope<B> {}
 impl<B: Brand> PartialEq for Scope<B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) } }
 impl<B: Brand> Eq for Scope<B> {}
+impl<B: Brand> Scope<B> {
+    /// Its place among its context's scopes, another's once it has ended.
+    #[doc(hidden)]
+    pub fn __place(self) -> u32 { self.index }
+}
 
 impl<M: Mode, B: Persistent> Cx<M, B> {
     /// Runs `build` in a new scope (under the scope being built, if any),

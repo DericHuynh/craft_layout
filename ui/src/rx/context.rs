@@ -36,11 +36,30 @@ pub(super) fn with_part_owner<R>(owner: Option<crate::name::Id>, f: impl FnOnce(
 
 // Values provided to a subtree ([`provide`]), innermost last; rows mounted
 // later get the list their region was built under.
-pub(super) type Contexts = Rc<Vec<(core::any::TypeId, Rc<dyn core::any::Any>)>>;
+pub(super) type Contexts = Rc<Provided>;
+type Value = (core::any::TypeId, Rc<dyn core::any::Any>);
+pub(crate) struct Provided {
+    values: Vec<Value>,
+    /// The owner given under them in each scope that asked (`Ui::this`), by
+    /// the scope's place.
+    pub(super) owners: RefCell<BTreeMap<Option<u32>, Owner<'static>>>,
+}
+
+impl Provided {
+    fn new(values: Vec<Value>) -> Contexts { Rc::new(Provided { values, owners: RefCell::default() }) }
+    /// These with `value` over them.
+    pub(super) fn with(&self, value: Value) -> Contexts {
+        let mut values = Vec::with_capacity(self.values.len() + 1);
+        values.extend_from_slice(&self.values);
+        values.push(value);
+        Self::new(values)
+    }
+    pub(super) fn is_empty(&self) -> bool { self.values.is_empty() }
+}
 
 crate::local::ui_local! {
     pub(super) static CONTEXTS: RefCell<Contexts> = RefCell::new(NONE.with(|none| none.clone()));
-    static NONE: Contexts = Rc::new(Vec::new());
+    static NONE: Contexts = Provided::new(Vec::new());
 }
 
 // The style a view was given (`impl Styled for View`), on its way to the
@@ -191,7 +210,7 @@ pub(crate) fn provide<'b, T: 'static>(value: T, view: impl IntoView<'b>) -> View
 /// ([`provide`]); `None` if there is none. Read while building (in a
 /// component, `view(|cx| ..)`).
 pub(crate) fn context<T: 'static>() -> Option<Rc<T>> {
-    CONTEXTS.with(|c| c.borrow().iter().rev().find(|(t, _)| *t == core::any::TypeId::of::<T>()).map(|(_, v)| v.clone()))
+    CONTEXTS.with(|c| c.borrow().values.iter().rev().find(|(t, _)| *t == core::any::TypeId::of::<T>()).map(|(_, v)| v.clone()))
         .and_then(|v| v.downcast::<T>().ok())
 }
 
@@ -244,13 +263,9 @@ pub(crate) fn provide_icons<'b>(base: Option<crate::inherit::Inherit<crate::comp
 /// finds.
 pub(crate) fn design_view<'b>(design: crate::design::Design, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
     View(Inner::Component(Box::new(move |_| {
-        let mut list: Vec<_> = CONTEXTS.with(|c| c.borrow().as_ref().clone());
+        let mut contexts = captured();
         // Each part over what is above, in order.
-        for part in design.rx_parts() {
-            let (ty, value) = with_contexts(Rc::new(list.clone()), || part());
-            list.push((ty, value));
-        }
-        let contexts: Contexts = Rc::new(list);
+        for part in design.rx_parts() { contexts = contexts.with(with_captured(&contexts, || part())); }
         View(Inner::Contexts(contexts, Box::new(View(Inner::Component(Box::new(children))))))
     })))
 }

@@ -72,8 +72,7 @@ impl Row {
     /// both for its builder and for bindings that run after it returns.
     pub(super) fn preview<'c>(self, build: impl FnOnce() -> View<'c>) -> View<'c> {
         if self == Self::NONE { return build(); }
-        let mut contexts = super::context::captured();
-        Rc::make_mut(&mut contexts).push((core::any::TypeId::of::<Row>(), Rc::new(self)));
+        let contexts = super::context::captured().with((core::any::TypeId::of::<Row>(), Rc::new(self)));
         let view = super::context::with_contexts(contexts.clone(), build);
         View(Inner::Contexts(contexts, Box::new(view)))
     }

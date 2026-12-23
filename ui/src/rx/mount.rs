@@ -491,9 +491,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             work.push(Work::Mount(*view, parent));
         }
         Inner::Provided(ty, value, view) => {
-            let mut list: Vec<_> = CONTEXTS.with(|c| c.borrow().as_ref().clone());
-            list.push((ty, value));
-            work.push(Work::RestoreContexts(CONTEXTS.with(|c| c.replace(Rc::new(list)))));
+            let contexts = super::context::captured().with((ty, value));
+            work.push(Work::RestoreContexts(CONTEXTS.with(|c| c.replace(contexts))));
             work.push(Work::Mount(*view, parent));
         }
         Inner::IdScope(name, view) => {

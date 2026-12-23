@@ -312,12 +312,6 @@ pub type Scope<'b> = craft_planes::Scope<Brand<'b>>;
 #[derive(Clone, Copy)]
 pub struct Owner<'b> { scope: Option<Scope<'b>>, contexts: Option<&'b Contexts> }
 
-crate::local::window_local! {
-    /// The last owner given: asked for again there (by a handler, each time
-    /// it runs), it is given again, and its values are kept once.
-    static OWNER: core::cell::Cell<Option<Owner<'static>>> = core::cell::Cell::new(None);
-}
-
 impl Owner<'_> {
     /// `f` with the values provided where it is.
     fn within<R>(self, f: impl FnOnce() -> R) -> R {
@@ -507,12 +501,15 @@ impl<'b> Ui<'b> {
         let (scope, contexts) = (self.0.this(), captured());
         // Nothing is made in a scope that has ended (this is its cleanup).
         if contexts.is_empty() || scope.is_some_and(|s| !self.0.is_live(s)) { return Owner { scope, contexts: None }; }
-        // SAFETY: read below only where it is of this scope, alive.
-        let last: Option<Owner<'b>> = unsafe { erase(OWNER.with(|o| o.get())) };
-        if let Some(last) = last && last.scope == scope && last.contexts.is_some_and(|c| Rc::ptr_eq(c, &contexts)) { return last; }
-        let this = Owner { scope, contexts: Some(self.alloc(contexts)) };
+        // Asked for again there (by a handler, each time it runs), it is
+        // given again, and its values are kept once.
+        let place = scope.map(|s| s.__place());
+        // SAFETY: used below only where it is of this scope, alive.
+        let given: Option<Owner<'b>> = unsafe { erase(contexts.owners.borrow().get(&place).copied()) };
+        if let Some(given) = given && given.scope == scope { return given; }
+        let this = Owner { scope, contexts: Some(self.alloc(contexts.clone())) };
         // SAFETY: as above.
-        OWNER.with(|o| o.set(unsafe { erase(Some(this)) }));
+        contexts.owners.borrow_mut().insert(place, unsafe { erase(this) });
         this
     }
     /// A derived cell whose rule edits its value in place
