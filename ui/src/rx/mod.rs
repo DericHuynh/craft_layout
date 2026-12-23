@@ -725,12 +725,12 @@ pub(crate) fn after_settle(id: HandlerId<()>) { SETTLED.with(|s| s.borrow_mut().
 ///
 /// ```
 /// use craft_ui::prelude::*;
-/// # use craft_ui::rx::enter;
+/// # use craft_ui::rx::{components::Button, enter};
 /// #[view]
-/// fn saved(cx: &mut Ui, on: Input<u32>) {
+/// fn saved<'b>(cx: &mut Ui<'b>, on: Input<'b, u32>) {
 ///     let this = cx.this();
 ///     let times = cx.input(0u32);
-///     Button::new("Watch").on_click(move |cx| {
+///     Button::new(Text::untranslated("Watch")).on_click(move |cx| {
 ///         enter(cx, this, |cx| cx.effect(move |cx| cx[on], move |cx, _| cx[times] += 1));
 ///     })
 /// }
@@ -743,7 +743,7 @@ pub(crate) fn after_settle(id: HandlerId<()>) { SETTLED.with(|s| s.borrow_mut().
 /// let _ = Harness::rx(9.0, 9.0, |cx| {
 ///     let (outer, on) = (cx.this(), cx.input(true));
 ///     column().child(show(move |cx| cx[on]).then(move |craft_ui::rx::Row { cx, .. }| {
-///         let part: &String = cx.alloc(String::from("the shown part's"));
+///         let part: &String = cx.alloc_owned(String::from("the shown part's"));
 ///         craft_ui::rx::enter(cx, outer, |cx| cx.effect(move |cx| cx[on], move |_, _| drop(part.clone())));
 ///         text(|_| Text::data("shown")).into()
 ///     })).into()
