@@ -47,6 +47,22 @@ fn accessible_stepper_actions_change_the_value_once_each() {
     assert_eq!(&*changes.borrow(), &[1025.0, 1024.0]);
 }
 
+/// The field is as wide as its words, so what is typed must not be written
+/// out in full while a press on a button beside it goes on: the button
+/// would move from under the pointer, and the click be lost.
+#[test]
+fn the_first_press_of_a_button_steps_what_was_typed() {
+    let mut app = Harness::rx(340.0, 180.0, |cx| {
+        let value = cx.input(1.0);
+        column().items_start()
+            .child(NumberInput::new(value).label(Text::untranslated("Amount")).stepper(0.0, 9000.0, 1.0).fraction_digits(2))
+            .into()
+    });
+    app.press(Key::Tab).press_with(Key::Char('a'), Modifiers { control: true, ..Default::default() }).type_text("1500");
+    app.click(Target::Named("Increase"));
+    Check::value("Amount", 1501.0).holds(&app).unwrap();
+}
+
 #[test]
 fn a_held_stepper_stops_when_its_button_becomes_disabled() {
     let changes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));

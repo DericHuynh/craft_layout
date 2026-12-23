@@ -2078,7 +2078,9 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                     });
                 });
                 let button = |up| Button::icon_only(if up { crate::components::IconName::ChevronUp } else { crate::components::IconName::ChevronDown }, if up { crate::strings::KitMessage::Increase } else { crate::strings::KitMessage::Decrease })
-                    .compact().ghost().node_ref(if up { increase } else { decrease })
+                    // What is typed stays as typed while a button is pressed: written
+                    // out, it would push the button from under the pointer.
+                    .compact().ghost().keeps_focus().node_ref(if up { increase } else { decrease })
                     .disabled(move |cx| button_disabled(cx, up))
                     .on_click(move |cx| fire(cx, up))
                     .on_long_press(move |cx| {
