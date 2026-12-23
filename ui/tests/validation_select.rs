@@ -123,3 +123,20 @@ fn select_all_in_a_multi_select_skips_disabled_options() {
     assert_eq!(selected, ["Rust", "Ruby"]);
     assert!(!field(&app).value_text.unwrap().contains("Go"));
 }
+
+/// Each tag of a multi-select says the option it stands for, whichever
+/// came or left before it.
+#[test]
+fn a_multi_selects_tags_follow_what_is_chosen() {
+    let mut app = Harness::rx(500.0, 300.0, |cx| {
+        let choices = cx.input(vec!["Rust", "Go", "Ruby"]);
+        column()
+            .child(Button::new(Text::untranslated("Drop the first")).on_click(move |cx| { cx[choices].remove(0); }))
+            .child(Select::new(choices).items(["Rust", "Go", "Ruby"])
+                .accessibility_label(Text::untranslated("Language")).id(Ids::Language).w(px(220.0)))
+            .into()
+    });
+    assert_eq!(app.text(Ids::Language), "Rust Go Ruby");
+    app.click("Drop the first");
+    assert_eq!(app.text(Ids::Language), "Go Ruby");
+}

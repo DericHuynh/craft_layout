@@ -1411,8 +1411,10 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             }
         })
         .child(if V::MANY {
-            // Several: a tag for each, or the placeholder.
-            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(crate::rx::outer(row.cx), &row.cx[row.item])).with_size(super::Size::XSmall).into());
+            // Several: a tag for each, or the placeholder. A tag's words are
+            // its own: other words are another tag.
+            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen().iter().map(|v| name(cx, v)).enumerate().collect::<Vec<_>>()).key(|(at, name)| (*at, name.words()))
+                .row(move |row| super::Tag::new(row.cx.untracked(row.item).1.clone()).with_size(super::Size::XSmall).into());
             crate::rx::row().gap_1().flex_wrap().min_w_0()
                 .child(tags)
                 .child(crate::rx::show(move |cx| cx[chosen].chosen().is_empty()).then(move |_| div().look(&placeholder_look).child(shown_placeholder.clone().element()).into()))
