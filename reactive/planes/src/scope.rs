@@ -453,11 +453,15 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
         A::outside(|| outer.enter(scope, f))
     }
 
-    /// Runs `f` at the context's root, whatever scope is being built: what
-    /// it makes lives as long as the context (a window's view of a store
-    /// shared across windows), typed by the root's brand, so it may be kept
-    /// anywhere in the context and holds only what outlives it (`'r`).
-    pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r, A>>) -> R) -> R {
+    /// [`at_root`](Self::at_root), for the host that made the context
+    /// (`__fresh_root`).
+    ///
+    /// # Safety
+    ///
+    /// What `f` makes is typed by the root's lifetime, which every root of
+    /// `__fresh_root`'s shares: no handle of it reaches another root.
+    #[doc(hidden)]
+    pub unsafe fn __at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r, A>>) -> R) -> R {
         self.in_owner(ROOT, |cx| {
             // SAFETY: the same layout, with the context's own lifetime.
             f(unsafe { &mut *(cx as *mut Self as *mut Cx<M, Fresh<'r, 'r, 'r, A>>) })
@@ -472,6 +476,18 @@ impl<'r, 's, 'p, M: Mode, A: crate::Around> Cx<M, Fresh<'r, 's, 'p, A>> {
         // cells are its own, freed when it ends, and no handle outside the
         // scope names them (its brand).
         unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 's, 's, A>>) }
+    }
+}
+
+// Not for a host's roots (`__fresh_root`), whose `'r` is `'static` for all.
+impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
+    /// Runs `f` at the context's root, whatever scope is being built: what
+    /// it makes lives as long as the context (a window's view of a store
+    /// shared across windows), typed by the root's brand, so it may be kept
+    /// anywhere in the context and holds only what outlives it (`'r`).
+    pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r>>) -> R) -> R {
+        // SAFETY: `'r` is this context's alone (`fresh` gives each its own).
+        unsafe { self.__at_root(f) }
     }
 }
 

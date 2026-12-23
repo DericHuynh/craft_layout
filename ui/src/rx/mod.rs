@@ -272,7 +272,16 @@ pub type Brand<'b> = SubBrand<'b, 'b>;
 /// was provided where they were made (`Made`).
 pub(crate) type SubBrand<'b, 'p> = Fresh<'static, 'b, 'p, Made>;
 /// The context of scope `'b`: what its rules read through, and its
-/// handlers and effects write through.
+/// handlers and effects write through. A window's cells stay in it; what
+/// windows share is a [`Shared`] store.
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// let _ = Harness::rx(9.0, 9.0, |cx| {
+///     let _of_any_window: Input<'static, u32> = cx.at_root(|cx| cx.input(0));
+///     text(|_| Text::data("")).into()
+/// });
+/// ```
 pub type Ctx<'b> = Cx<Local, Brand<'b>>;
 /// The cell handles components keep and pass around: ids (`Copy`), of
 /// the scope that made them. The scope lifetime is covariant: an ordinary
@@ -736,7 +745,7 @@ pub fn enter<'b, 'c, R>(cx: &mut Ctx<'c>, owner: Owner<'b>, f: impl FnOnce(&mut 
         // The root's: what `f` makes lives as long as the window.
         // SAFETY: an owner with no scope comes only from a component at the
         // root (`Ui::this`), so `'b` is the root's own.
-        None => Some(cx.at_root(|root| owner.within(|| f(ui(unsafe { &mut *(root as *mut Ctx<'static> as *mut Ctx<'b>) }))))),
+        None => Some(unsafe { cx.__at_root(|root| owner.within(|| f(ui(&mut *(root as *mut Ctx<'static> as *mut Ctx<'b>))))) }),
     }
 }
 

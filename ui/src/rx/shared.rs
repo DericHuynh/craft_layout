@@ -194,7 +194,8 @@ impl<'b> Ui<'b> {
         keyed
         };
         // Under no values: it outlives the part that asked for it first.
-        let keyed = with_none(|| self.0.at_root(make));
+        // SAFETY: the root is this window's, as is `VIEWS`.
+        let keyed = with_none(|| unsafe { self.0.__at_root(make) });
         keyed.within()
     }
 }

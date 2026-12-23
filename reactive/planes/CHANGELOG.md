@@ -75,7 +75,9 @@ at 0.x a new minor version may break code. `craft_planes::host` and
   members something reads.
 - `cx.settle_for(&pool, cells)`: settle what these cells need.
 - `Scope: Eq`: whether two name the same scope.
-- `cx.at_root`: make a cell that outlives the scope being built.
+- `cx.at_root`: make a cell that outlives the scope being built. Not in a
+  host's fresh contexts (craft_ui's `Ctx`): their roots share a lifetime, so a
+  cell of one window's could be read in another's.
 - `cx.is_alive`, and `cx.cell_of` to name one key's cell for `explain`,
   `is_observed` and `on_change`.
 - First reads of chains of any length on native targets with `std`.
