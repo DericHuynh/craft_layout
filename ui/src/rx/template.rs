@@ -89,10 +89,8 @@ crate::local::ui_local! {
 /// Runs `f` as row `row`'s (a shared compute's run).
 pub(super) fn in_row<R>(row: Row, f: impl FnOnce() -> R) -> R {
     if row == Row::NONE { return f(); }
-    let outer = CURRENT.with(|c| c.replace(row));
-    let out = f();
-    CURRENT.with(|c| c.set(outer));
-    out
+    let _row = InRow::enter(row);
+    f()
 }
 
 /// The row whose compute or handler is running.

@@ -29,14 +29,19 @@ pub(crate) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> 
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
     // Dropped before `root` when a panic unwinds.
     let _blame = crate::blame::Root;
+    // Not running any more, also when a panic unwinds: the thread's next
+    // window makes a root of its own.
+    struct Done;
+    impl Drop for Done { fn drop(&mut self) { BUSY.with(|b| b.set(false)); } }
     BUSY.with(|b| b.set(true));
+    let done = Done;
     let out = f(&mut root);
     loop {
         let jobs = QUEUED.with(|q| core::mem::take(&mut *q.borrow_mut()));
         if jobs.is_empty() { break; }
         for job in jobs { job(&mut root); }
     }
-    BUSY.with(|b| b.set(false));
+    drop(done);
     ROOT.with(|slot| *slot.borrow_mut() = Some(root));
     Some(out)
 }
@@ -323,13 +328,15 @@ pub(crate) fn unmount(app: Child<'static>) {
 
 pub(super) fn mount_under(parent: El, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> Option<Child<'static>> {
     ensure_root();
-    let child = with_root(|cx| {
+    // Under no values: one opened while another window is built is none of
+    // its views, and may outlive them.
+    let child = with_none(|| with_root(|cx| {
         cx.scope(|scoped| {
             let cx = sub(scoped);
             let view = app(cx);
             mount_view(cx, view, parent);
         }).0
-    });
+    }));
     crate::app::settle();
     child
 }

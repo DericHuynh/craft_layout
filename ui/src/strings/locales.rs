@@ -308,9 +308,8 @@ pub(crate) fn note_locale_read() {
 /// Record ambient reads in this computation only. A nested derived value
 /// owns its dependencies and the caller already tracks that derived value.
 pub(crate) fn track_locale_reads<T>(cx: &rx::Ctx<'_>, f: impl FnOnce() -> T) -> T {
-    let before = READ.with(|read| read.replace(false));
-    let result = f();
-    if READ.with(|read| read.replace(before)) {
+    let (result, read) = rx::with_set(&READ, false, || (f(), READ.with(|read| read.get())));
+    if read {
         env::get(cx, Clock);
     }
     result

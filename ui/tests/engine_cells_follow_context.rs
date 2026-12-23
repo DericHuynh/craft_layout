@@ -2,6 +2,8 @@
 //! was made, whoever reads it first and whenever it runs again.
 use craft_ui::env::{self, EnvKey};
 use craft_ui::prelude::*;
+use craft_ui::tasks::sleep;
+use std::{cell::Cell, panic::{AssertUnwindSafe, catch_unwind}};
 
 struct Density;
 impl EnvKey for Density {
@@ -56,3 +58,47 @@ fn what_an_effect_told_of_a_change_reads() {
         Box::new(move |cx| cx[d])
     }), [["inner", "0"], ["inner", "13"]])
 }
+
+/// A rule that reads an answer not here yet unwinds: what is provided
+/// where it is read stays as it was.
+#[test]
+fn a_rule_that_waits_puts_back_its_readers_context() {
+    let mut app = Harness::rx(300.0, 200.0, move |cx| {
+        let slow = &*cx.alloc(Cell::new(None));
+        let ready = cx.input(false);
+        let seen = &*cx.alloc(Cell::new(0));
+        let reader = cx.derive(move |cx| if cx[ready] { let v: u32 = cx[slow.get().unwrap()]; seen.set(density(cx)); v } else { 9 });
+        let after = cx.derive(move |cx| (cx[reader], seen.get(), density(cx)));
+        column()
+            .child(env::provide(Density, 3, move |cx| {
+                let answer = cx.derive(|_| async { sleep(1.0).await; 5u32 });
+                slow.set(Some(cx.loading(move |cx| cx[answer], |_| 0)));
+                cx[ready] = true;
+                text(|_| Text::data("inner"))
+            }))
+            .child(text(move |cx| Text::data(format!("{:?}", cx[after]))))
+            .into()
+    });
+    assert_eq!(app.texts()[1], "(0, 1, 1)");
+    app.advance(50.0);
+    assert_eq!(app.texts()[1], "(5, 1, 1)");
+}
+
+/// What the next window on the thread is built with, after a panic in
+/// `part` has ended one: as at first.
+fn after_a_panic(part: impl for<'b> Fn(&mut Ui<'b>) -> View<'b> + Clone + 'static) {
+    let ended = catch_unwind(AssertUnwindSafe(|| drop(Harness::rx(100.0, 100.0, move |_| env::provide(Density, 3, part.clone())))));
+    assert!(ended.is_err());
+    let next = Harness::rx(100.0, 100.0, |cx| { let d = density(cx); text(move |_| Text::data(d.to_string())).into() });
+    assert_eq!(next.texts(), ["1"]);
+}
+
+#[test]
+fn a_rule_that_panics_leaves_no_context() {
+    after_a_panic(|cx| {
+        cx.effect(|cx| if density(cx) == 3 { panic!("a rule's") } else { 0u8 }, |_, _| ());
+        text(|_| Text::data("x")).into()
+    });
+}
+#[test]
+fn a_component_that_panics_leaves_no_context() { after_a_panic(|_| panic!("a component's")) }

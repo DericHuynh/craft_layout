@@ -388,10 +388,13 @@ pub(crate) fn note(read: Read) {
 
 /// `f`'s result, and what it read (`note`).
 fn recording<R>(f: impl FnOnce() -> R) -> (R, Vec<Read>) {
-    let outer = READS.with(|r| r.replace(Some(Vec::new())));
+    struct Outer(Option<Vec<Read>>);
+    impl Drop for Outer {
+        fn drop(&mut self) { READS.with(|r| *r.borrow_mut() = self.0.take()); }
+    }
+    let _outer = Outer(READS.with(|r| r.replace(Some(Vec::new()))));
     let out = f();
-    let reads = READS.with(|r| r.replace(outer)).unwrap_or_default();
-    (out, reads)
+    (out, READS.with(|r| r.take()).unwrap_or_default())
 }
 
 /// Reads the members of what a measure read.

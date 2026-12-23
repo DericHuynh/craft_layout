@@ -19,10 +19,7 @@ crate::local::ui_local! {
 }
 
 pub(super) fn with_insert<R>(at: Option<(El, El)>, f: impl FnOnce() -> R) -> R {
-    let outer = INSERT.with(|i| i.replace(at));
-    let out = f();
-    INSERT.with(|i| i.set(outer));
-    out
+    with_set(&INSERT, at, f)
 }
 
 pub(super) fn create(kind: NodeKind, parent: El) -> Option<El> {
@@ -73,6 +70,27 @@ pub(super) enum Work<'b> {
     RestoreStyle(Option<Rc<StyleRefinement>>),
 }
 
+impl Work<'_> {
+    /// Puts back what it holds; nothing for the rest.
+    fn restore(self) {
+        match self {
+            Work::Mount(..) | Work::Remove(_) => {}
+            Work::RestoreOwner(owner) => PART_OWNER.with(|o| o.set(owner)),
+            Work::RestoreContexts(contexts) => CONTEXTS.with(|c| *c.borrow_mut() = contexts),
+            Work::RestoreIdScope(scope) => ID_SCOPE.with(|s| s.set(scope)),
+            Work::RestoreOpener(opener) => OPENER.with(|o| o.set(opener)),
+            Work::RestoreStyle(style) => VIEW_STYLE.with(|s| *s.borrow_mut() = style),
+        }
+    }
+}
+
+/// The work left of a mount: one that unwinds puts back what it had set.
+struct Left<'b>(Vec<Work<'b>>);
+
+impl Drop for Left<'_> {
+    fn drop(&mut self) { while let Some(work) = self.0.pop() { work.restore(); } }
+}
+
 crate::local::window_local! {
     /// The element a portal being mounted was opened from: its top
     /// elements record it, so app events go on from them to it.
@@ -88,19 +106,15 @@ pub(super) fn mount_view<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
 fn mount_all<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
     // A view mounted from inside another's mount (a component's own) is
     // not given the style of the view around it.
-    let mut work = alloc::vec![Work::RestoreStyle(VIEW_STYLE.with(|s| s.take())), Work::Mount(view, parent)];
-    while let Some(next) = work.pop() {
+    let mut work = Left(alloc::vec![Work::RestoreStyle(VIEW_STYLE.with(|s| s.take())), Work::Mount(view, parent)]);
+    while let Some(next) = work.0.pop() {
         match next {
-            Work::Mount(view, parent) => mount_step(cx, view, parent, &mut work),
+            Work::Mount(view, parent) => mount_step(cx, view, parent, &mut work.0),
             // After its children's, so it runs first (cleanups run newest
             // first): the subtree goes at once, and effect layers in it
             // recomposite instead of the canvas repainting where it showed.
             Work::Remove(el) => cx.on_cleanup(move |_| graph::send(Command::Remove(el))),
-            Work::RestoreOwner(owner) => PART_OWNER.with(|o| o.set(owner)),
-            Work::RestoreContexts(contexts) => CONTEXTS.with(|c| *c.borrow_mut() = contexts),
-            Work::RestoreIdScope(scope) => ID_SCOPE.with(|s| s.set(scope)),
-            Work::RestoreOpener(opener) => OPENER.with(|o| o.set(opener)),
-            Work::RestoreStyle(style) => VIEW_STYLE.with(|s| *s.borrow_mut() = style),
+            restore => restore.restore(),
         }
     }
 }

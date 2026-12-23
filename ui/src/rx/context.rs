@@ -4,6 +4,17 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Runs `f` with `cell` holding `value`, then puts back what it held: also
+/// when `f` unwinds, as a rule does that waits for an answer.
+pub(crate) fn with_set<T: Copy + 'static, R>(cell: &'static crate::local::Store<core::cell::Cell<T>>, value: T, f: impl FnOnce() -> R) -> R {
+    struct Back<T: Copy + 'static>(&'static crate::local::Store<core::cell::Cell<T>>, T);
+    impl<T: Copy> Drop for Back<T> {
+        fn drop(&mut self) { self.0.with(|c| c.set(self.1)); }
+    }
+    let _back = Back(cell, cell.with(|c| c.replace(value)));
+    f()
+}
+
 // The id scope views mount in: what `.id(key)` puts `key` under.
 crate::local::ui_local! {
     pub(super) static ID_SCOPE: core::cell::Cell<Option<crate::name::Id>> = core::cell::Cell::new(None);
@@ -11,10 +22,7 @@ crate::local::ui_local! {
 
 /// Runs `f` with ids under `scope`.
 pub(super) fn with_id_scope<R>(scope: Option<crate::name::Id>, f: impl FnOnce() -> R) -> R {
-    let outer = ID_SCOPE.with(|s| s.replace(scope));
-    let out = f();
-    ID_SCOPE.with(|s| s.set(outer));
-    out
+    with_set(&ID_SCOPE, scope, f)
 }
 
 // The owner a portal's parts are named under (`Element::part`).
@@ -23,10 +31,7 @@ crate::local::ui_local! {
 }
 
 pub(super) fn with_part_owner<R>(owner: Option<crate::name::Id>, f: impl FnOnce() -> R) -> R {
-    let outer = PART_OWNER.with(|o| o.replace(owner));
-    let out = f();
-    PART_OWNER.with(|o| o.set(outer));
-    out
+    with_set(&PART_OWNER, owner, f)
 }
 
 // Values provided to a subtree ([`provide`]), innermost last; rows mounted
@@ -34,7 +39,8 @@ pub(super) fn with_part_owner<R>(owner: Option<crate::name::Id>, f: impl FnOnce(
 pub(super) type Contexts = Rc<Vec<(core::any::TypeId, Rc<dyn core::any::Any>)>>;
 
 crate::local::ui_local! {
-    pub(super) static CONTEXTS: RefCell<Contexts> = RefCell::new(Rc::new(Vec::new()));
+    pub(super) static CONTEXTS: RefCell<Contexts> = RefCell::new(NONE.with(|none| none.clone()));
+    static NONE: Contexts = Rc::new(Vec::new());
 }
 
 // The style a view was given (`impl Styled for View`), on its way to the
@@ -71,6 +77,11 @@ impl Here {
 /// later (a rule's `theme()`, strings and recipes are its subtree's).
 pub(super) fn captured() -> Contexts {
     CONTEXTS.with(|c| c.borrow().clone())
+}
+
+/// `f`, with no values provided.
+pub(super) fn with_none<R>(f: impl FnOnce() -> R) -> R {
+    with_captured(&NONE.with(|none| none.clone()), f)
 }
 
 /// A lazy rule may first be read under a different provider. Even an
@@ -133,10 +144,7 @@ impl Drop for RuleRunning {
 /// the tree reads it, under the tree's revision (`rx::layout`); no other
 /// rule may.
 pub(crate) fn layout_stratum<R>(f: impl FnOnce() -> R) -> R {
-    let outer = RULES.with(|r| r.replace(0));
-    let out = f();
-    RULES.with(|r| r.set(outer));
-    out
+    with_set(&RULES, 0, f)
 }
 
 /// Whether a rule is running (debug builds): a rule reads cells, never the
@@ -147,18 +155,20 @@ pub(crate) fn in_rule() -> bool { RULES.with(|r| r.get()) != 0 }
 
 #[inline(always)]
 pub(super) fn with_contexts<R>(contexts: Contexts, f: impl FnOnce() -> R) -> R {
-    let outer = enter_contexts(contexts);
-    let out = f();
-    leave_contexts(outer);
-    out
+    let _outer = Outer(enter_contexts(contexts));
+    f()
+}
+
+/// The contexts `with_contexts` replaced: back as it ends, or unwinds.
+struct Outer(Contexts);
+
+impl Drop for Outer {
+    fn drop(&mut self) { CONTEXTS.with(|c| core::mem::swap(&mut *c.borrow_mut(), &mut self.0)); }
 }
 
 /// `with_contexts`' entry, shared by every caller: the contexts it
 /// replaced.
 fn enter_contexts(contexts: Contexts) -> Contexts { CONTEXTS.with(|c| c.replace(contexts)) }
-
-/// `with_contexts`' exit: `outer` back.
-fn leave_contexts(outer: Contexts) { CONTEXTS.with(|c| *c.borrow_mut() = outer) }
 
 /// `view` with `value` provided to it: what it builds finds it with
 /// [`context`] (the nearest one of its type), portals and rows mounted later
