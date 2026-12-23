@@ -40,8 +40,10 @@ engine() {
 }
 ui() {
   (cd ui && cargo build --quiet --release --locked --example bench_gate) >&2
-  CRAFT_THREADS=1 grind "--toggle-collect=*gate_*" "$(built ui release/examples/bench_gate)"
-  # The counts of each operation with what it calls.
+  CRAFT_THREADS=1 grind "$(built ui release/examples/bench_gate)"
+  # The counts of each operation with what it calls. (Not by toggling the
+  # collection at one: a generic function made for it has its name too, and
+  # toggles it off again unless it was inlined.)
   callgrind_annotate --inclusive=yes --threshold=100 "$tmp/out" |
     sed -n 's/^ *\([0-9,]*\) .*:bench_gate::gate_\([a-z0-9_]*\)\( .*\)\{0,1\}$/ui\/\2 \1/p' | tr -d , | sort -u
 }
